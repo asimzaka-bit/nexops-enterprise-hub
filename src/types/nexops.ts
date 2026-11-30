@@ -647,6 +647,7 @@ export type NavSection =
   | 'leaves'
   | 'meetings'
   | 'calendar'
+  | 'org_chart'
   | 'mailchat'
   | 'workspace'
   | 'audit'
@@ -783,8 +784,13 @@ export interface TeamMember {
   lastActive: string;
   lastActiveAt?: string | null;
   outOfOffice?: boolean;
+  oooStartDate?: string;
+  oooEndDate?: string;
+  oooNote?: string;
   delegateApproverId?: string;
   delegateApproverName?: string;
+  reportsToId?: string;
+  reportsToName?: string;
 }
 
 export interface AuthSession {
@@ -1064,6 +1070,21 @@ export type FontStyleOption = 'calibri' | 'segoe' | 'inter' | 'system';
 export type TextScaleOption = '95' | '100' | '105';
 export type TemperatureUnit = 'C' | 'F';
 export type TimeFormatOption = '12h' | '24h';
+export type FocusSnoozeDuration = '30m' | '1h' | 'until_off';
+
+export interface FocusModeState {
+  enabled: boolean;
+  duration: FocusSnoozeDuration;
+  startedAt?: string;
+  untilAt?: string;
+  snoozedNotificationIds: string[];
+}
+
+export const DEFAULT_FOCUS_MODE: FocusModeState = {
+  enabled: false,
+  duration: '1h',
+  snoozedNotificationIds: [],
+};
 
 export interface UserPreferences {
   density: InterfaceDensity;
@@ -1077,6 +1098,7 @@ export interface UserPreferences {
   weatherUnit: TemperatureUnit;
   timeFormat: TimeFormatOption;
   timezone: string;
+  focusMode?: FocusModeState;
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -1091,4 +1113,5 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   weatherUnit: 'C',
   timeFormat: '12h',
   timezone: 'Asia/Karachi',
+  focusMode: { ...DEFAULT_FOCUS_MODE },
 };

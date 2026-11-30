@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Building2,
+  CalendarOff,
   Check,
   CheckCircle2,
   Clock,
@@ -12,6 +13,7 @@ import {
   HardDrive,
   Loader2,
   Lock,
+  Network,
   Palette,
   Plus,
   RefreshCw,
@@ -51,15 +53,17 @@ import {
 import {
   calculateVaultStorageStats,
   formatDateTime,
+  formatOooWindow,
   formatStorageSize,
   getRecycleBinDaysLeft,
+  isMemberOutOfOfficeActive,
   isSuperAdminEmail,
   isSuperAdminEmployeeId,
   parseSystemBackupJson,
   resolveLivePresenceOverride,
   SUPER_ADMIN_EMPLOYEE_ID,
 } from '../utils/storage';
-import { PresenceBadge } from './StatusIndicator';
+import { DeadlineStatusBadge, PresenceBadge } from './StatusIndicator';
 import { UserAvatar } from './UserAvatar';
 
 interface TeamSettingsViewProps {
@@ -107,6 +111,7 @@ interface TeamSettingsViewProps {
   pendingEditorChanges?: PendingEditorChange[];
   onApproveEditorChange?: (changeId: string) => Promise<void> | void;
   onRejectEditorChange?: (changeId: string, reason?: string) => Promise<void> | void;
+  onOpenOrgChart?: () => void;
 }
 
 const ROLES: Role[] = ['Admin', 'Editor', 'Viewer'];
@@ -215,6 +220,7 @@ export function TeamSettingsView({
   pendingEditorChanges = [],
   onApproveEditorChange,
   onRejectEditorChange,
+  onOpenOrgChart,
 }: TeamSettingsViewProps) {
   const isAdmin = activeRole === 'Admin';
   const isSuperAdminOperator = isAdmin && isSuperAdminEmail(currentUserEmail);
@@ -682,6 +688,18 @@ export function TeamSettingsView({
                           <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                             {chg.itemLabel}
                           </span>
+                          <DeadlineStatusBadge
+                            dueDate={new Date(new Date(chg.submittedAt).getTime() + 24 * 3600 * 1000)
+                              .toISOString()
+                              .slice(0, 10)}
+                            completed={chg.status !== 'pending'}
+                            completedLabel={chg.status === 'approved' ? 'Approved' : 'Rejected'}
+                            slaBreached={
+                              chg.status === 'pending' &&
+                              Date.now() - new Date(chg.submittedAt).getTime() > 24 * 3600 * 1000
+                            }
+                            compact
+                          />
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-400">
                           Submitted by{' '}
@@ -1678,20 +1696,32 @@ export function TeamSettingsView({
               {teamMembers.filter((m) => !m.active).length} inactive
             </p>
           </div>
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => {
-                setNewEmployeeId(generateNextEmployeeId(teamMembers));
-                setFormError(null);
-                setShowAddForm((prev) => !prev);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap"
-            >
-              <UserPlus className="h-3.5 w-3.5" />
-              <span>Invite / Create Employee Account</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenOrgChart && (
+              <button
+                type="button"
+                onClick={onOpenOrgChart}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Network className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Open Org Chart</span>
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setNewEmployeeId(generateNextEmployeeId(teamMembers));
+                  setFormError(null);
+                  setShowAddForm((prev) => !prev);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>Invite / Create Employee Account</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Invite / Create Employee Account Form (Admin-Only) */}
@@ -1914,9 +1944,26 @@ export function TeamSettingsView({
                               Super Admin
                             </span>
                           )}
-                          {member.outOfOffice && member.delegateApproverName && (
-                            <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
-                              OOO → {member.delegateApproverName}
+                          {isMemberOutOfOfficeActive(member) && (
+                            <span
+                              title={[
+                                formatOooWindow(member),
+                                member.delegateApproverName
+                                  ? `Cover: ${member.delegateApproverName}`
+                                  : undefined,
+                                member.oooNote,
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                              className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300"
+                            >
+                              <CalendarOff className="h-2.5 w-2.5 shrink-0" />
+                              <span>
+                                OOO
+                                {member.delegateApproverName
+                                  ? ` → ${member.delegateApproverName}`
+                                  : ''}
+                              </span>
                             </span>
                           )}
                         </div>

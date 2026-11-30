@@ -36,7 +36,7 @@ import {
   isSuperAdminEmail,
   normalizeActionItemStatus,
 } from '../utils/storage';
-import { PendingApprovalBadge, PriorityBadge } from './StatusIndicator';
+import { DeadlineStatusBadge, PendingApprovalBadge, PriorityBadge } from './StatusIndicator';
 
 export interface CreateMeetingPayload {
   title: string;
@@ -476,7 +476,7 @@ export function MeetingsMomView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search MoM Code (MOM-2026-014), title, facilitator, action owner..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 
@@ -838,12 +838,12 @@ export function MeetingsMomView({
                                 <div className="flex flex-wrap items-center gap-2">
                                   {renderActionStatusBadge(mom.id, item)}
                                   <PriorityBadge priority={item.priority} />
-                                  {overdue && (
-                                    <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-300">
-                                      <AlertTriangle className="h-3 w-3 shrink-0" />
-                                      <span>Overdue</span>
-                                    </span>
-                                  )}
+                                  <DeadlineStatusBadge
+                                    dueDate={item.dueDate}
+                                    completed={!open}
+                                    completedLabel={item.status}
+                                    compact
+                                  />
                                   <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
                                     Assignee:{' '}
                                     <strong className="text-slate-900 dark:text-slate-100">

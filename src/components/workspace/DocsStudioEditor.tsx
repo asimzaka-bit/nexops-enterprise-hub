@@ -34,6 +34,7 @@ import {
   syncTextToGoogleDoc,
 } from '../../services/googleWorkspaceService';
 import { DocStudioContent } from '../../types/nexops';
+import { sanitizeExternalHttpUrl } from '../../utils/storage';
 
 interface DocsStudioEditorProps {
   docId: string;
@@ -79,11 +80,211 @@ const HIGHLIGHT_COLORS = [
   '#FECACA',
 ];
 
+const ALLOWED_FONT_VALUES = new Set(FONT_OPTIONS.map((f) => f.value));
+
+function resolveSafeFontFamily(rawFont?: string | null): string {
+  if (rawFont && ALLOWED_FONT_VALUES.has(rawFont)) {
+    return rawFont;
+  }
+  return FONT_OPTIONS[0].value;
+}
+
+const ALLOWED_DOC_TAGS = new Set([
+  'P',
+  'DIV',
+  'SPAN',
+  'BR',
+  'B',
+  'STRONG',
+  'I',
+  'EM',
+  'U',
+  'S',
+  'STRIKE',
+  'SUB',
+  'SUP',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'BLOCKQUOTE',
+  'PRE',
+  'CODE',
+  'UL',
+  'OL',
+  'LI',
+  'TABLE',
+  'THEAD',
+  'TBODY',
+  'TFOOT',
+  'TR',
+  'TH',
+  'TD',
+  'HR',
+  'A',
+  'FONT',
+]);
+
+const STRIP_TREE_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'IFRAME',
+  'OBJECT',
+  'EMBED',
+  'SVG',
+  'MATH',
+  'FORM',
+  'INPUT',
+  'TEXTAREA',
+  'SELECT',
+  'BUTTON',
+  'META',
+  'LINK',
+  'BASE',
+  'AUDIO',
+  'VIDEO',
+  'SOURCE',
+]);
+
+const SAFE_CSS_PROPERTIES = new Set([
+  'color',
+  'background',
+  'background-color',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-family',
+  'text-decoration',
+  'text-align',
+  'margin',
+  'margin-top',
+  'margin-bottom',
+  'margin-left',
+  'margin-right',
+  'padding',
+  'padding-top',
+  'padding-bottom',
+  'padding-left',
+  'padding-right',
+  'border',
+  'border-collapse',
+  'width',
+  'line-height',
+]);
+
+function sanitizeInlineStyle(rawStyle: string): string {
+  if (!rawStyle) return '';
+  const safeDecls: string[] = [];
+  for (const decl of rawStyle.split(';')) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx <= 0) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!SAFE_CSS_PROPERTIES.has(prop) || !val) continue;
+    const valLower = val.toLowerCase();
+    if (
+      valLower.includes('url(') ||
+      valLower.includes('expression(') ||
+      valLower.includes('@import') ||
+      valLower.includes('javascript:') ||
+      valLower.includes('behavior:') ||
+      /[<>]/.test(val)
+    ) {
+      continue;
+    }
+    safeDecls.push(`${prop}:${val}`);
+  }
+  return safeDecls.join(';');
+}
+
+function sanitizeSafeAnchorHref(rawHref?: string | null): string | null {
+  const trimmed = (rawHref ?? '').trim();
+  if (!trimmed) return null;
+  if (/^mailto:[^\s<>"']+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return sanitizeExternalHttpUrl(trimmed);
+}
+
 function sanitizeLoadedHtml(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/\son\w+\s*=\s*"[^"]*"/gi, '')
-    .replace(/\son\w+\s*=\s*'[^']*'/gi, '');
+  if (!html || typeof html !== 'string') return '';
+  if (typeof DOMParser === 'undefined') {
+    return escapeHtml(html);
+  }
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(html, 'text/html');
+
+  const cleanNode = (node: Node): Node | null => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.textContent ?? '');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+    const el = node as Element;
+    const tag = el.tagName.toUpperCase();
+    if (STRIP_TREE_TAGS.has(tag)) {
+      return null;
+    }
+
+    if (!ALLOWED_DOC_TAGS.has(tag)) {
+      const frag = document.createDocumentFragment();
+      el.childNodes.forEach((child) => {
+        const cleanedChild = cleanNode(child);
+        if (cleanedChild) frag.appendChild(cleanedChild);
+      });
+      return frag;
+    }
+
+    const outEl = document.createElement(tag.toLowerCase());
+    const styleAttr = el.getAttribute('style');
+    if (styleAttr) {
+      const safeStyle = sanitizeInlineStyle(styleAttr);
+      if (safeStyle) outEl.setAttribute('style', safeStyle);
+    }
+
+    if (tag === 'A') {
+      const safeHref = sanitizeSafeAnchorHref(el.getAttribute('href'));
+      if (safeHref) {
+        outEl.setAttribute('href', safeHref);
+        outEl.setAttribute('target', '_blank');
+        outEl.setAttribute('rel', 'noopener noreferrer');
+      }
+    } else if (tag === 'FONT') {
+      const color = el.getAttribute('color');
+      const face = el.getAttribute('face');
+      const size = el.getAttribute('size');
+      if (color && /^#[0-9a-f]{3,8}$|^[a-z]+$/i.test(color.trim())) {
+        outEl.setAttribute('color', color.trim());
+      }
+      if (face && !/[<>;"()]/.test(face)) {
+        outEl.setAttribute('face', face.trim());
+      }
+      if (size && /^[1-7]$/.test(size.trim())) {
+        outEl.setAttribute('size', size.trim());
+      }
+    } else if (tag === 'TD' || tag === 'TH') {
+      const colSpan = el.getAttribute('colspan');
+      const rowSpan = el.getAttribute('rowspan');
+      if (colSpan && /^\d{1,2}$/.test(colSpan)) outEl.setAttribute('colspan', colSpan);
+      if (rowSpan && /^\d{1,2}$/.test(rowSpan)) outEl.setAttribute('rowspan', rowSpan);
+    }
+
+    el.childNodes.forEach((child) => {
+      const cleanedChild = cleanNode(child);
+      if (cleanedChild) outEl.appendChild(cleanedChild);
+    });
+    return outEl;
+  };
+
+  const container = document.createElement('div');
+  parsed.body.childNodes.forEach((child) => {
+    const cleaned = cleanNode(child);
+    if (cleaned) container.appendChild(cleaned);
+  });
+  return container.innerHTML;
 }
 
 function escapeHtml(text: string): string {
@@ -91,7 +292,8 @@ function escapeHtml(text: string): string {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function DocsStudioEditor({
@@ -135,7 +337,7 @@ export function DocsStudioEditor({
     const local = dataService.workspaceStudio.loadLocal<DocStudioContent>('docs', docId);
     const resolvedHtml = local?.html ? sanitizeLoadedHtml(local.html) : initialHtml;
     setHtmlContent(resolvedHtml);
-    if (local?.defaultFont) setDefaultFont(local.defaultFont);
+    if (local?.defaultFont) setDefaultFont(resolveSafeFontFamily(local.defaultFont));
     if (local?.updatedAt) setLastSavedAt(local.updatedAt);
 
     if (editorRef.current) {
@@ -148,7 +350,7 @@ export function DocsStudioEditor({
         if (!active || !cloud?.html) return;
         const safe = sanitizeLoadedHtml(cloud.html);
         setHtmlContent(safe);
-        if (cloud.defaultFont) setDefaultFont(cloud.defaultFont);
+        if (cloud.defaultFont) setDefaultFont(resolveSafeFontFamily(cloud.defaultFont));
         setLastSavedAt(cloud.updatedAt);
         if (editorRef.current && editorRef.current.innerHTML !== safe) {
           editorRef.current.innerHTML = safe;
@@ -166,9 +368,11 @@ export function DocsStudioEditor({
       if (readOnly) return;
       setSaveState('saving');
       const now = new Date().toISOString();
+      const safeHtml = sanitizeLoadedHtml(nextHtml);
+      const safeFont = resolveSafeFontFamily(nextFont);
       const payload: DocStudioContent = {
-        html: nextHtml,
-        defaultFont: nextFont,
+        html: safeHtml,
+        defaultFont: safeFont,
         updatedAt: now,
         updatedBy: actorName,
       };
@@ -227,10 +431,11 @@ export function DocsStudioEditor({
   };
 
   const handleFontChange = (fontVal: string) => {
-    setDefaultFont(fontVal);
-    execCommand('fontName', fontVal);
+    const safeFont = resolveSafeFontFamily(fontVal);
+    setDefaultFont(safeFont);
+    execCommand('fontName', safeFont);
     if (editorRef.current) {
-      scheduleSave(editorRef.current.innerHTML, fontVal);
+      scheduleSave(editorRef.current.innerHTML, safeFont);
     }
   };
 
@@ -244,14 +449,20 @@ export function DocsStudioEditor({
     if (readOnly) return;
     const cleanUrl = linkUrl.trim();
     if (!cleanUrl) return;
-    const normalizedUrl =
-      cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')
-        ? cleanUrl
-        : `https://${cleanUrl}`;
-    const label = linkText.trim() || normalizedUrl;
+    const candidate = /^[a-z]+:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`;
+    const safeUrl = sanitizeExternalHttpUrl(candidate);
+    if (!safeUrl) {
+      onNotify(
+        'Invalid Link URL',
+        'Please enter a valid http:// or https:// web address.',
+        'warning',
+      );
+      return;
+    }
+    const label = linkText.trim() || safeUrl;
     restoreSelection();
     const anchorHtml = `<a href="${escapeHtml(
-      normalizedUrl,
+      safeUrl,
     )}" target="_blank" rel="noopener noreferrer" style="color:#0B57D0;text-decoration:underline;">${escapeHtml(
       label,
     )}</a>&nbsp;`;
@@ -288,7 +499,8 @@ export function DocsStudioEditor({
   };
 
   const handlePrint = () => {
-    const content = editorRef.current?.innerHTML ?? htmlContent;
+    const content = sanitizeLoadedHtml(editorRef.current?.innerHTML ?? htmlContent);
+    const safeFont = resolveSafeFontFamily(defaultFont);
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -304,7 +516,7 @@ export function DocsStudioEditor({
       doc.write(
         `<!doctype html><html><head><title>${escapeHtml(
           title,
-        )}</title><style>body{font-family:${defaultFont};color:#1F1F1F;padding:36px;line-height:1.6;}h1,h2,h3{margin:12px 0 6px;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid #cbd5e1;padding:6px 10px;}</style></head><body>${content}</body></html>`,
+        )}</title><style>body{font-family:${safeFont};color:#1F1F1F;padding:36px;line-height:1.6;}h1,h2,h3{margin:12px 0 6px;}table{border-collapse:collapse;width:100%;}th,td{border:1px solid #cbd5e1;padding:6px 10px;}</style></head><body>${content}</body></html>`,
       );
       doc.close();
       window.setTimeout(() => {
@@ -329,10 +541,11 @@ export function DocsStudioEditor({
       return;
     }
 
-    const htmlBody = editorRef.current?.innerHTML ?? htmlContent;
+    const htmlBody = sanitizeLoadedHtml(editorRef.current?.innerHTML ?? htmlContent);
+    const safeFont = resolveSafeFontFamily(defaultFont);
     const docMarkup = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(
       title,
-    )}</title><style>body{font-family:${defaultFont};font-size:11pt;color:#1F1F1F;line-height:1.5;}</style></head><body>${htmlBody}</body></html>`;
+    )}</title><style>body{font-family:${safeFont};font-size:11pt;color:#1F1F1F;line-height:1.5;}</style></head><body>${htmlBody}</body></html>`;
     const blob = new Blob(['\ufeff', docMarkup], { type: 'application/msword;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -13,6 +13,7 @@ import {
   FormSubmissionItem,
   WorkspaceDocToolType,
 } from '../types/nexops';
+import { sanitizeExternalHttpUrl } from '../utils/storage';
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
@@ -598,7 +599,9 @@ export function getGoogleEmbedUrl(
   }
   if (toolType === 'forms') {
     if (url.includes('/forms/d/e/')) {
-      const cleanBase = url.split('?')[0].replace(/\/(edit|viewform)$/, '');
+      const safeFormsUrl = sanitizeExternalHttpUrl(url);
+      if (!safeFormsUrl) return '';
+      const cleanBase = safeFormsUrl.split('?')[0].replace(/\/(edit|viewform)$/, '');
       return `${cleanBase}/viewform?embedded=true`.replace(
         '/viewform/viewform',
         '/viewform',
@@ -610,7 +613,7 @@ export function getGoogleEmbedUrl(
         : `https://docs.google.com/forms/d/${fileId}/edit`;
     }
   }
-  return url;
+  return sanitizeExternalHttpUrl(url) ?? '';
 }
 
 export async function createGoogleDoc(

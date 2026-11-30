@@ -8,12 +8,15 @@ import {
   CompanyAsset,
   CorporateMailMessage,
   CurrencyCode,
+  DEFAULT_FOCUS_MODE,
   DEFAULT_SHIFT_CONFIG,
   DEFAULT_SLA_POLICY,
   DEFAULT_USER_PREFERENCES,
   DbAccessRole,
   DepartmentShiftConfig,
   DocumentVaultItem,
+  FocusModeState,
+  FocusSnoozeDuration,
   FontStyleOption,
   LeaveRequest,
   LeaveStatus,
@@ -23,6 +26,7 @@ import {
   NavSection,
   NexOpsState,
   OperationalRequest,
+  PendingEditorChange,
   PermissionKey,
   PermissionMatrix,
   Priority,
@@ -31,6 +35,7 @@ import {
   RequestStatus,
   Role,
   SlaPolicyConfig,
+  SopDocument,
   TeamChatMessage,
   TeamMember,
   TemperatureUnit,
@@ -125,8 +130,7 @@ export function generateNextRequestId(requests: OperationalRequest[]): string {
   return `REQ-${year}-${nextNum}`;
 }
 
-export function getTodayDateString(): string {
-  const now = new Date();
+export function getTodayDateString(now: Date = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
@@ -1525,6 +1529,23 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
       ? obj.timeFormat
       : DEFAULT_USER_PREFERENCES.timeFormat;
 
+  const rawFocus = obj.focusMode;
+  const focusDuration: FocusSnoozeDuration =
+    rawFocus?.duration === '30m' ||
+    rawFocus?.duration === '1h' ||
+    rawFocus?.duration === 'until_off'
+      ? rawFocus.duration
+      : DEFAULT_FOCUS_MODE.duration;
+  const focusMode: FocusModeState = {
+    enabled: Boolean(rawFocus?.enabled),
+    duration: focusDuration,
+    startedAt: typeof rawFocus?.startedAt === 'string' ? rawFocus.startedAt : undefined,
+    untilAt: typeof rawFocus?.untilAt === 'string' ? rawFocus.untilAt : undefined,
+    snoozedNotificationIds: Array.isArray(rawFocus?.snoozedNotificationIds)
+      ? rawFocus.snoozedNotificationIds.filter((id): id is string => typeof id === 'string')
+      : [],
+  };
+
   return {
     density,
     fontStyle,
@@ -1555,6 +1576,7 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
       typeof obj.timezone === 'string' && obj.timezone.trim()
         ? obj.timezone.trim()
         : DEFAULT_USER_PREFERENCES.timezone,
+    focusMode,
   };
 }
 
@@ -2251,7 +2273,7 @@ export function getDocumentExpiryInfo(
 
 export function sanitizeExternalHttpUrl(rawUrl?: string | null): string | null {
   const raw = (rawUrl ?? '').trim();
-  if (!raw) return null;
+  if (!raw || /[\u0000-\u001F\u007F]/.test(raw)) return null;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
@@ -2261,6 +2283,90 @@ export function sanitizeExternalHttpUrl(rawUrl?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+const SAFE_UPLOAD_DATA_URL_REGEX =
+  /^data:(?:application\/pdf|image\/(?:png|jpeg|jpg|webp|gif)|text\/(?:plain|csv)|application\/msword|application\/zip|application\/vnd\.(?:ms-excel|openxmlformats-officedocument\.(?:wordprocessingml\.document|spreadsheetml\.sheet)))(?:;[a-z0-9.+-]+=[^;,]+)*;base64,[A-Za-z0-9+/=]+$/i;
+
+export function sanitizeSafeUploadDataUrl(rawUrl?: string | null): string | null {
+  const raw = (rawUrl ?? '').trim();
+  if (!raw || /[\u0000-\u001F\u007F]/.test(raw)) return null;
+  if (raw.startsWith('blob:')) {
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'blob:' ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+  if (SAFE_UPLOAD_DATA_URL_REGEX.test(raw)) {
+    return raw;
+  }
+  return null;
+}
+
+export function sanitizeUserFacingErrorText(
+  rawMessage?: string | null,
+  fallback = 'Something went wrong while completing your request. Please try again.',
+): string {
+  const raw = (rawMessage ?? '').trim();
+  if (!raw) return fallback;
+  const lower = raw.toLowerCase();
+
+  if (
+    lower.includes('invalid login credentials') ||
+    lower.includes('invalid email or password') ||
+    lower.includes('email not confirmed')
+  ) {
+    return raw;
+  }
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('err_network') ||
+    lower.includes('timeout') ||
+    lower.includes('timed out')
+  ) {
+    return 'Unable to reach the cloud service right now. Changes remain saved locally.';
+  }
+  if (
+    lower.includes('permission denied') ||
+    lower.includes('row-level security') ||
+    lower.includes('rls') ||
+    lower.includes('jwt') ||
+    lower.includes('unauthorized') ||
+    lower.includes('not authorized')
+  ) {
+    return 'You do not have permission to perform this action, or your session needs to be refreshed.';
+  }
+  if (lower.includes('duplicate key') || lower.includes('unique constraint')) {
+    return 'A record with these details already exists.';
+  }
+  if (
+    lower.includes('pgrst') ||
+    lower.includes('postgres') ||
+    lower.includes('relation "') ||
+    lower.includes('column "') ||
+    lower.includes('syntax error at or near') ||
+    lower.includes('schema cache') ||
+    lower.includes('stack trace') ||
+    /\bat\s+[^\s]+\s+\([^)]+:\d+:\d+\)/.test(raw)
+  ) {
+    return 'Unable to complete the cloud sync operation. Changes are safely preserved locally.';
+  }
+
+  const scrubbed = raw
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[redacted]')
+    .replace(/\b((?:api[_-]?key|apikey|token|secret|password)\s*[:=]\s*)[^\s,;)"']+/gi, '$1[redacted]')
+    .replace(/([?&](?:apikey|api_key|token|access_token|secret)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!scrubbed || scrubbed.startsWith('{') || scrubbed.startsWith('[')) {
+    return fallback;
+  }
+  return scrubbed.length > 180 ? `${scrubbed.slice(0, 177)}...` : scrubbed;
 }
 
 export interface CalendarConflictItem {
@@ -2456,6 +2562,7 @@ export function sanitizeQuickBookmarks(
     'meetings',
     'calendar',
     'mailchat',
+    'org_chart',
     'workspace',
     'user_settings',
     ...(isSuperAdmin && role === 'Admin' ? (['audit', 'settings'] as NavSection[]) : []),
@@ -2740,3 +2847,356 @@ export function exportAttendanceSummaryCsv(params: {
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+// ---------------------------------------------------------------------------
+// 8. Focus / DND Mode, Smart Deadline Badges, OOO Coverage & Bottleneck Radar
+// ---------------------------------------------------------------------------
+
+export function isFocusModeCurrentlyActive(
+  focusMode?: FocusModeState,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!focusMode?.enabled) return false;
+  if (focusMode.duration === 'until_off' || !focusMode.untilAt) return true;
+  const untilMs = new Date(focusMode.untilAt).getTime();
+  if (Number.isNaN(untilMs)) return true;
+  return nowMs < untilMs;
+}
+
+export function getFocusRemainingLabel(
+  focusMode?: FocusModeState,
+  nowMs: number = Date.now(),
+): string {
+  if (!isFocusModeCurrentlyActive(focusMode, nowMs)) return 'Off';
+  if (!focusMode || focusMode.duration === 'until_off' || !focusMode.untilAt) {
+    return 'Until Off';
+  }
+  const diffMs = Math.max(0, new Date(focusMode.untilAt).getTime() - nowMs);
+  const mins = Math.max(1, Math.ceil(diffMs / 60_000));
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    const rem = mins % 60;
+    return rem > 0 ? `${hrs}h ${rem}m left` : `${hrs}h left`;
+  }
+  return `${mins}m left`;
+}
+
+export type DeadlineBadgeKind =
+  | 'Overdue'
+  | 'Due Today'
+  | 'Due Soon'
+  | 'On Track'
+  | 'Completed';
+
+export interface DeadlineBadgeInfo {
+  kind: DeadlineBadgeKind;
+  label: string;
+  tone: 'red' | 'amber' | 'emerald' | 'neutral';
+  detail: string;
+}
+
+export function getDeadlineBadgeStatus(params: {
+  dueDate?: string;
+  completed?: boolean;
+  completedLabel?: string;
+  slaBreached?: boolean;
+  slaApproaching?: boolean;
+  nowMs?: number;
+}): DeadlineBadgeInfo {
+  const {
+    dueDate,
+    completed = false,
+    completedLabel = 'Completed',
+    slaBreached = false,
+    slaApproaching = false,
+    nowMs = Date.now(),
+  } = params;
+
+  if (completed) {
+    return {
+      kind: 'Completed',
+      label: completedLabel,
+      tone: 'neutral',
+      detail: 'Completed / Closed',
+    };
+  }
+
+  const todayStr = getTodayDateString(new Date(nowMs));
+  const cleanDue = (dueDate || '').slice(0, 10);
+
+  if (slaBreached || (cleanDue && cleanDue < todayStr)) {
+    const days = cleanDue ? getOverdueDays(cleanDue) : 0;
+    return {
+      kind: 'Overdue',
+      label: days > 0 ? `Overdue · ${days}d` : 'Overdue',
+      tone: 'red',
+      detail: cleanDue ? `Due ${cleanDue} (${days > 0 ? `${days}d overdue` : 'SLA breached'})` : 'SLA breached',
+    };
+  }
+
+  if (cleanDue && cleanDue === todayStr) {
+    return {
+      kind: 'Due Today',
+      label: 'Due Today',
+      tone: 'amber',
+      detail: `Due today (${cleanDue})`,
+    };
+  }
+
+  if (cleanDue) {
+    const todayMs = new Date(`${todayStr}T00:00:00`).getTime();
+    const dueMs = new Date(`${cleanDue}T00:00:00`).getTime();
+    const diffDays =
+      !Number.isNaN(todayMs) && !Number.isNaN(dueMs)
+        ? Math.round((dueMs - todayMs) / (1000 * 60 * 60 * 24))
+        : 99;
+    if (slaApproaching || (diffDays >= 1 && diffDays <= 2)) {
+      return {
+        kind: 'Due Soon',
+        label: diffDays <= 1 ? 'Due Soon · 1d' : `Due Soon · ${diffDays}d`,
+        tone: 'amber',
+        detail: `Due ${cleanDue} (${diffDays}d remaining)`,
+      };
+    }
+    return {
+      kind: 'On Track',
+      label: 'On Track',
+      tone: 'emerald',
+      detail: `Due ${cleanDue} (${diffDays}d remaining)`,
+    };
+  }
+
+  if (slaApproaching) {
+    return {
+      kind: 'Due Soon',
+      label: 'Due Soon',
+      tone: 'amber',
+      detail: 'Approaching SLA deadline',
+    };
+  }
+
+  return {
+    kind: 'On Track',
+    label: 'On Track',
+    tone: 'emerald',
+    detail: 'Within SLA target',
+  };
+}
+
+export function isMemberOutOfOfficeActive(
+  member: Pick<TeamMember, 'outOfOffice' | 'oooStartDate' | 'oooEndDate'>,
+  todayStr: string = getTodayDateString(),
+): boolean {
+  if (!member.outOfOffice) return false;
+  if (member.oooStartDate && member.oooStartDate > todayStr) return false;
+  if (member.oooEndDate && member.oooEndDate < todayStr) return false;
+  return true;
+}
+
+export function formatOooWindow(
+  member: Pick<TeamMember, 'oooStartDate' | 'oooEndDate'>,
+): string {
+  const start = member.oooStartDate?.trim();
+  const end = member.oooEndDate?.trim();
+  if (start && end) {
+    return `${formatShortDate(start)} – ${formatShortDate(end)}`;
+  }
+  if (end) return `Until ${formatShortDate(end)}`;
+  if (start) return `From ${formatShortDate(start)}`;
+  return 'Active until turned off';
+}
+
+export interface DepartmentHotspotRow {
+  department: string;
+  openRequests: number;
+  overdueRequests: number;
+  pendingLeaves: number;
+  openActionItems: number;
+  oooWithoutBackupCount: number;
+  hotspotScore: number;
+}
+
+export interface BottleneckRadarHotspot {
+  id: string;
+  title: string;
+  subtitle: string;
+  count: number;
+  severity: 'critical' | 'warning' | 'healthy';
+  targetSection: NavSection;
+  actionLabel: string;
+}
+
+export interface BottleneckRadarSummary {
+  totalPendingApprovals: number;
+  totalOverdueItems: number;
+  oooCoverageGaps: number;
+  hotspotDepartment: DepartmentHotspotRow | null;
+  departmentHotspots: DepartmentHotspotRow[];
+  hotspots: BottleneckRadarHotspot[];
+}
+
+export function buildBottleneckRadarSummary(params: {
+  requests: OperationalRequest[];
+  pendingEditorChanges: PendingEditorChange[];
+  leaves: LeaveRequest[];
+  teamMembers: TeamMember[];
+  meetings: MeetingMinute[];
+  sops: SopDocument[];
+  vaultDocuments: DocumentVaultItem[];
+  departments: string[];
+  slaPolicy?: SlaPolicyConfig;
+  nowMs?: number;
+}): BottleneckRadarSummary {
+  const {
+    requests,
+    pendingEditorChanges,
+    leaves,
+    teamMembers,
+    meetings,
+    sops,
+    vaultDocuments,
+    departments,
+    slaPolicy = DEFAULT_SLA_POLICY,
+    nowMs = Date.now(),
+  } = params;
+  const todayStr = getTodayDateString(new Date(nowMs));
+
+  const openRequests = requests.filter(
+    (r) => r.status !== 'Approved' && r.status !== 'Rejected',
+  );
+  const pendingApprovalRequests = openRequests.filter(
+    (r) =>
+      r.status === 'Submitted' ||
+      r.status === 'Under QA Review' ||
+      r.status === 'Revision Required',
+  );
+  const overdueRequests = openRequests.filter(
+    (r) => getRequestSlaStatus(r, slaPolicy, nowMs).breached,
+  );
+  const pendingEditorCount = pendingEditorChanges.filter((c) => c.status === 'pending').length;
+  const pendingLeaves = leaves.filter((l) => isLeavePendingStatus(l.status));
+  const pendingUsersCount = teamMembers.filter(
+    (m) => (m.approvalStatus ?? 'approved') === 'pending',
+  ).length;
+  const pendingSopWorkflows = sops.filter(
+    (s) => s.workflowStatus === 'Submitted' || s.workflowStatus === 'Under Review',
+  ).length;
+  const pendingVaultWorkflows = vaultDocuments.filter(
+    (d) => d.workflowStatus === 'Submitted' || d.workflowStatus === 'Under Review',
+  ).length;
+
+  const openActionItems = meetings.flatMap((m) =>
+    m.actionItems.filter((a) => a.status !== 'Done' && a.status !== 'Completed'),
+  );
+  const overdueActionItems = openActionItems.filter(
+    (a) => Boolean(a.dueDate && a.dueDate < todayStr),
+  );
+  const expiredVaultDocs = vaultDocuments.filter(
+    (d) => Boolean(d.expiryDate && d.expiryDate < todayStr),
+  );
+
+  const oooWithoutBackupMembers = teamMembers.filter(
+    (m) =>
+      m.active !== false &&
+      isMemberOutOfOfficeActive(m, todayStr) &&
+      !m.delegateApproverId &&
+      !m.delegateApproverName,
+  );
+
+  const deptSet = new Set<string>(departments);
+  openRequests.forEach((r) => deptSet.add(r.department));
+  pendingLeaves.forEach((l) => deptSet.add(l.department));
+
+  const departmentHotspots: DepartmentHotspotRow[] = Array.from(deptSet)
+    .map((dept) => {
+      const deptOpen = openRequests.filter((r) => r.department === dept).length;
+      const deptOverdue = overdueRequests.filter((r) => r.department === dept).length;
+      const deptLeaves = pendingLeaves.filter((l) => l.department === dept).length;
+      const deptActions = openActionItems.filter((a) => a.department === dept).length;
+      const deptOooGaps = oooWithoutBackupMembers.filter((m) => m.department === dept).length;
+      const hotspotScore =
+        deptOverdue * 4 + deptOpen * 2 + deptLeaves * 2 + deptActions + deptOooGaps * 3;
+      return {
+        department: dept,
+        openRequests: deptOpen,
+        overdueRequests: deptOverdue,
+        pendingLeaves: deptLeaves,
+        openActionItems: deptActions,
+        oooWithoutBackupCount: deptOooGaps,
+        hotspotScore,
+      };
+    })
+    .sort((a, b) => b.hotspotScore - a.hotspotScore);
+
+  const hotspotDepartment =
+    departmentHotspots.find((d) => d.hotspotScore > 0) ?? null;
+
+  const totalPendingApprovals =
+    pendingApprovalRequests.length +
+    pendingEditorCount +
+    pendingLeaves.length +
+    pendingUsersCount +
+    pendingSopWorkflows +
+    pendingVaultWorkflows;
+
+  const totalOverdueItems =
+    overdueRequests.length + overdueActionItems.length + expiredVaultDocs.length;
+
+  const hotspots: BottleneckRadarHotspot[] = [
+    {
+      id: 'overdue-requests',
+      title: 'Overdue SLA Requests',
+      subtitle:
+        overdueRequests.length > 0
+          ? `${overdueRequests.length} request${overdueRequests.length === 1 ? '' : 's'} breached SLA target`
+          : 'Zero overdue operational requests',
+      count: overdueRequests.length,
+      severity: overdueRequests.length > 0 ? 'critical' : 'healthy',
+      targetSection: 'requests',
+      actionLabel: 'Open Queue',
+    },
+    {
+      id: 'editor-approvals',
+      title: 'Maker-Checker & Access Queue',
+      subtitle: `${pendingEditorCount} editor change${pendingEditorCount === 1 ? '' : 's'} · ${pendingUsersCount} account approval${pendingUsersCount === 1 ? '' : 's'}`,
+      count: pendingEditorCount + pendingUsersCount,
+      severity: pendingEditorCount + pendingUsersCount > 0 ? 'warning' : 'healthy',
+      targetSection: 'settings',
+      actionLabel: 'Review Approvals',
+    },
+    {
+      id: 'leave-approvals',
+      title: 'Pending Leave Requests',
+      subtitle:
+        pendingLeaves.length > 0
+          ? `${pendingLeaves.length} leave application${pendingLeaves.length === 1 ? '' : 's'} awaiting decision`
+          : 'All leave approvals up to date',
+      count: pendingLeaves.length,
+      severity: pendingLeaves.length > 0 ? 'warning' : 'healthy',
+      targetSection: 'leaves',
+      actionLabel: 'Inspect Leaves',
+    },
+    {
+      id: 'mom-overdue',
+      title: 'Overdue MoM Action Items',
+      subtitle:
+        overdueActionItems.length > 0
+          ? `${overdueActionItems.length} action item${overdueActionItems.length === 1 ? '' : 's'} past due date`
+          : 'All meeting action items on schedule',
+      count: overdueActionItems.length,
+      severity: overdueActionItems.length > 0 ? 'critical' : 'healthy',
+      targetSection: 'meetings',
+      actionLabel: 'View MoM',
+    },
+  ];
+
+  return {
+    totalPendingApprovals,
+    totalOverdueItems,
+    oooCoverageGaps: oooWithoutBackupMembers.length,
+    hotspotDepartment,
+    departmentHotspots,
+    hotspots,
+  };
+}
+

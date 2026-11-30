@@ -343,6 +343,7 @@ import {
   normalizeShiftRosters,
   pruneExpiredRecycleBin,
   sanitizePostgrestEmailFilter,
+  sanitizeUserFacingErrorText,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_EMPLOYEE_ID,
   toDbRole,
@@ -1048,8 +1049,13 @@ export function buildMemberFromSupabaseUser(
     lastActive: existing?.lastActiveAt || '',
     lastActiveAt: existing?.lastActiveAt || undefined,
     outOfOffice: existing?.outOfOffice,
+    oooStartDate: existing?.oooStartDate,
+    oooEndDate: existing?.oooEndDate,
+    oooNote: existing?.oooNote,
     delegateApproverId: existing?.delegateApproverId,
     delegateApproverName: existing?.delegateApproverName,
+    reportsToId: existing?.reportsToId,
+    reportsToName: existing?.reportsToName,
   };
 }
 
@@ -2150,46 +2156,38 @@ const SHARED_SYSTEM_STATE_KEYS = [
 ] as const;
 
 export function extractSupabaseErrorMessage(err: unknown): string {
+  const defaultFallback = 'Saved locally; unable to sync with the cloud right now.';
   if (err instanceof Error && err.message) {
-    return err.message;
+    return sanitizeUserFacingErrorText(err.message, defaultFallback);
   }
   if (err && typeof err === 'object') {
     const e = err as {
       code?: unknown;
       message?: unknown;
-      details?: unknown;
-      hint?: unknown;
       error_description?: unknown;
     };
-    const parts: string[] = [];
-    if (typeof e.code === 'string' && e.code.trim()) {
-      parts.push(`[${e.code.trim()}]`);
+    const code = typeof e.code === 'string' ? e.code.trim().toUpperCase() : '';
+    if (code === '42501' || code === 'PGRST301') {
+      return 'You do not have permission for this cloud action, or your session needs to be refreshed.';
     }
-    if (typeof e.message === 'string' && e.message.trim()) {
-      parts.push(e.message.trim());
-    } else if (typeof e.error_description === 'string' && e.error_description.trim()) {
-      parts.push(e.error_description.trim());
+    if (code === '23505') {
+      return 'A record with these details already exists.';
     }
-    if (typeof e.details === 'string' && e.details.trim()) {
-      parts.push(e.details.trim());
+    const rawMsg =
+      typeof e.message === 'string' && e.message.trim()
+        ? e.message.trim()
+        : typeof e.error_description === 'string' && e.error_description.trim()
+          ? e.error_description.trim()
+          : '';
+    if (rawMsg) {
+      return sanitizeUserFacingErrorText(rawMsg, defaultFallback);
     }
-    if (typeof e.hint === 'string' && e.hint.trim()) {
-      parts.push(`Hint: ${e.hint.trim()}`);
-    }
-    if (parts.length > 0) {
-      return parts.join(' — ');
-    }
-    try {
-      const json = JSON.stringify(err);
-      if (json && json !== '{}') return json;
-    } catch {
-      // Ignore JSON serialization error
-    }
+    return defaultFallback;
   }
   if (typeof err === 'string' && err.trim()) {
-    return err.trim();
+    return sanitizeUserFacingErrorText(err, defaultFallback);
   }
-  return 'Saved locally; unable to reach Supabase.';
+  return defaultFallback;
 }
 
 async function retrySupabaseWrite<T>(
@@ -2608,8 +2606,13 @@ function mapProfileRowToMember(
     lastActive: resolvedLastActive,
     lastActiveAt: resolvedLastActive || undefined,
     outOfOffice: existing?.outOfOffice,
+    oooStartDate: existing?.oooStartDate,
+    oooEndDate: existing?.oooEndDate,
+    oooNote: existing?.oooNote,
     delegateApproverId: existing?.delegateApproverId,
     delegateApproverName: existing?.delegateApproverName,
+    reportsToId: existing?.reportsToId,
+    reportsToName: existing?.reportsToName,
   };
 }
 
@@ -2709,15 +2712,19 @@ export const dataService = {
     },
 
     async verifyKey(plainKey: string, configOverride?: MasterKeyConfig | null): Promise<boolean> {
-      const candidateHash = await hashMasterKeySecret(plainKey);
-      const silentBackendSecret =
-        import.meta.env.VITE_NEXOPS_MASTER_KEY || 'NEXOPS-MM-2026-ASIM-9941';
-      const defaultHash = await hashMasterKeySecret(silentBackendSecret);
+      const trimmedCandidate = plainKey.trim();
+      if (!trimmedCandidate) return false;
+      const candidateHash = await hashMasterKeySecret(trimmedCandidate);
       const config = configOverride ?? readMasterKeyConfigSync();
       if (config?.keyHash && candidateHash === config.keyHash) {
         return true;
       }
-      return candidateHash === defaultHash;
+      const envMasterKey = String(import.meta.env.VITE_NEXOPS_MASTER_KEY || '').trim();
+      if (!envMasterKey) {
+        return false;
+      }
+      const envHash = await hashMasterKeySecret(envMasterKey);
+      return candidateHash === envHash;
     },
   },
 
@@ -3267,126 +3274,130 @@ export const dataService = {
         status: reqRes.error ? 'error' : 'connected',
         rowCount: reqRes.error ? localSnapshot.requests.length : (reqRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: reqRes.error?.message,
+        errorMessage: reqRes.error ? extractSupabaseErrorMessage(reqRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[1],
         status: auditNewRes.error && auditRes.error ? 'error' : 'connected',
         rowCount: auditNewRes.error ? globalAuditLogs.length : (auditNewRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: auditNewRes.error?.message,
+        errorMessage: auditNewRes.error ? extractSupabaseErrorMessage(auditNewRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[2],
         status: projRes.error ? 'error' : 'connected',
         rowCount: projRes.error ? localSnapshot.projects.length : (projRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: projRes.error?.message,
+        errorMessage: projRes.error ? extractSupabaseErrorMessage(projRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[3],
         status: assetRes.error ? 'error' : 'connected',
         rowCount: assetRes.error ? localSnapshot.assets.length : (assetRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: assetRes.error?.message,
+        errorMessage: assetRes.error ? extractSupabaseErrorMessage(assetRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[4],
         status: sopRes.error ? 'error' : 'connected',
         rowCount: sopRes.error ? localSnapshot.sops.length : (sopRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: sopRes.error?.message,
+        errorMessage: sopRes.error ? extractSupabaseErrorMessage(sopRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[5],
         status: leaveRes.error ? 'error' : 'connected',
         rowCount: leaveRes.error ? localSnapshot.leaves.length : (leaveRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: leaveRes.error?.message,
+        errorMessage: leaveRes.error ? extractSupabaseErrorMessage(leaveRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[6],
         status: momRes.error ? 'error' : 'connected',
         rowCount: momRes.error ? localSnapshot.meetings.length : (momRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: momRes.error?.message,
+        errorMessage: momRes.error ? extractSupabaseErrorMessage(momRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[7],
         status: profileRes.error ? 'error' : 'connected',
         rowCount: profileRes.error ? localSnapshot.teamMembers.length : (profileRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: profileRes.error?.message,
+        errorMessage: profileRes.error ? extractSupabaseErrorMessage(profileRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[8],
         status: emailRes.error ? 'error' : 'connected',
         rowCount: emailRes.error ? localSnapshot.workspaceEmails.length : workspaceEmails.length,
         lastCheckedAt: checkedAt,
-        errorMessage: emailRes.error?.message,
+        errorMessage: emailRes.error ? extractSupabaseErrorMessage(emailRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[9],
         status: linkRes.error ? 'error' : 'connected',
         rowCount: linkRes.error ? localSnapshot.workspaceLinks.length : (linkRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: linkRes.error?.message,
+        errorMessage: linkRes.error ? extractSupabaseErrorMessage(linkRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[10],
         status: sysRes.error ? 'error' : 'connected',
         rowCount: sysRes.error ? 0 : (sysRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: sysRes.error?.message,
+        errorMessage: sysRes.error ? extractSupabaseErrorMessage(sysRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[11],
         status: notifRes.error ? 'error' : 'connected',
         rowCount: notifRes.error ? localSnapshot.notifications.length : (notifRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: notifRes.error?.message,
+        errorMessage: notifRes.error ? extractSupabaseErrorMessage(notifRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[12],
         status: attendanceRes.error ? 'error' : 'connected',
         rowCount: attendanceRes.error ? localSnapshot.attendanceLogs.length : (attendanceRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: attendanceRes.error?.message,
+        errorMessage: attendanceRes.error
+          ? extractSupabaseErrorMessage(attendanceRes.error)
+          : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[13],
         status: leaveNewRes.error ? 'error' : 'connected',
         rowCount: leaveNewRes.error ? localSnapshot.leaves.length : (leaveNewRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: leaveNewRes.error?.message,
+        errorMessage: leaveNewRes.error ? extractSupabaseErrorMessage(leaveNewRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[14],
         status: announcementRes.error ? 'error' : 'connected',
         rowCount: announcementRes.error ? localSnapshot.announcements.length : (announcementRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: announcementRes.error?.message,
+        errorMessage: announcementRes.error
+          ? extractSupabaseErrorMessage(announcementRes.error)
+          : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[15],
         status: commentRes.error ? 'error' : 'connected',
         rowCount: commentRes.error ? localSnapshot.taskComments.length : (commentRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: commentRes.error?.message,
+        errorMessage: commentRes.error ? extractSupabaseErrorMessage(commentRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[16],
         status: subtaskRes.error ? 'error' : 'connected',
         rowCount: subtaskRes.error ? localSnapshot.subtasks.length : (subtaskRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: subtaskRes.error?.message,
+        errorMessage: subtaskRes.error ? extractSupabaseErrorMessage(subtaskRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[17],
         status: vaultRes.error ? 'error' : 'connected',
         rowCount: vaultRes.error ? localSnapshot.vaultDocuments.length : (vaultRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: vaultRes.error?.message,
+        errorMessage: vaultRes.error ? extractSupabaseErrorMessage(vaultRes.error) : undefined,
       },
     ];
 
@@ -3471,7 +3482,7 @@ export const dataService = {
               status: error ? 'error' : 'connected',
               rowCount: error ? 0 : count ?? 0,
               lastCheckedAt: checkedAt,
-              errorMessage: error?.message,
+              errorMessage: error ? extractSupabaseErrorMessage(error) : undefined,
             } satisfies TableSyncStatus;
           }
           if (entry.tableKey === 'system_state') {
@@ -3484,7 +3495,7 @@ export const dataService = {
               status: error ? 'error' : 'connected',
               rowCount: error ? 0 : count ?? 0,
               lastCheckedAt: checkedAt,
-              errorMessage: error?.message,
+              errorMessage: error ? extractSupabaseErrorMessage(error) : undefined,
             } satisfies TableSyncStatus;
           }
           const { count, error } = await supabase!
@@ -3495,7 +3506,7 @@ export const dataService = {
             status: error ? 'error' : 'connected',
             rowCount: error ? 0 : count ?? 0,
             lastCheckedAt: checkedAt,
-            errorMessage: error?.message,
+            errorMessage: error ? extractSupabaseErrorMessage(error) : undefined,
           };
           return status;
         }),
@@ -5475,6 +5486,19 @@ export const dataService = {
       storagePath?: string;
       storageProvider: 'supabase_storage' | 'cloud_metadata';
     }> {
+      const lowerName = file.name.trim().toLowerCase();
+      const lowerMime = (file.type || '').trim().toLowerCase();
+      if (
+        lowerMime.includes('svg') ||
+        lowerMime.includes('html') ||
+        lowerMime.includes('javascript') ||
+        /\.(svg|html?|xhtml|js|mjs|cjs)$/i.test(lowerName)
+      ) {
+        throw new Error(
+          'Unsupported file type for security reasons. Please upload PDF, Office documents, CSV, ZIP, or standard PNG/JPG/WebP images.',
+        );
+      }
+
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const folderSlug = meta.folder.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       const deptSlug = meta.department.toLowerCase().replace(/[^a-z0-9]+/g, '-');
@@ -6151,8 +6175,13 @@ export const dataService = {
           | 'signOffTitle'
           | 'avatarUrl'
           | 'outOfOffice'
+          | 'oooStartDate'
+          | 'oooEndDate'
+          | 'oooNote'
           | 'delegateApproverId'
           | 'delegateApproverName'
+          | 'reportsToId'
+          | 'reportsToName'
         >
       >,
       auditEntry: AuditEvent,
@@ -6333,6 +6362,17 @@ export const dataService = {
   comms: {
     purgeLocalCache(): void {
       try {
+        for (const storage of [localStorage, sessionStorage]) {
+          for (let i = storage.length - 1; i >= 0; i -= 1) {
+            const key = storage.key(i);
+            if (
+              key &&
+              (key.startsWith('nexops_user_mails:') || key.startsWith('nexops_user_chats:'))
+            ) {
+              storage.removeItem(key);
+            }
+          }
+        }
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return;
         const parsed = JSON.parse(raw) as NexOpsState;

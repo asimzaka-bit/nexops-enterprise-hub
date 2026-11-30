@@ -22,6 +22,7 @@ import { Priority, RequestStatus, Role, SlaPolicyConfig } from '../types/nexops'
 import {
   formatPresenceStatus,
   getBudgetHealthTone,
+  getDeadlineBadgeStatus,
   getSlaCountdown,
 } from '../utils/storage';
 
@@ -416,5 +417,57 @@ export function PresenceBadge({
   );
 }
 
+export function DeadlineStatusBadge({
+  dueDate,
+  completed = false,
+  completedLabel = 'Completed',
+  slaBreached = false,
+  slaApproaching = false,
+  nowMs,
+  compact = false,
+}: {
+  dueDate?: string;
+  completed?: boolean;
+  completedLabel?: string;
+  slaBreached?: boolean;
+  slaApproaching?: boolean;
+  nowMs?: number;
+  compact?: boolean;
+}) {
+  const badge = getDeadlineBadgeStatus({
+    dueDate,
+    completed,
+    completedLabel,
+    slaBreached,
+    slaApproaching,
+    nowMs,
+  });
 
+  const toneClasses: Record<typeof badge.tone, string> = {
+    red: 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800/80 dark:bg-rose-950/60 dark:text-rose-300',
+    amber:
+      'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-300',
+    emerald:
+      'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300',
+    neutral:
+      'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+  };
 
+  return (
+    <span
+      title={badge.detail}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-md border font-semibold whitespace-nowrap tabular-nums ${
+        compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
+      } ${toneClasses[badge.tone]}`}
+    >
+      {badge.kind === 'Overdue' ? (
+        <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+      ) : badge.kind === 'Completed' ? (
+        <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+      ) : (
+        <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+      )}
+      <span>{badge.label}</span>
+    </span>
+  );
+}

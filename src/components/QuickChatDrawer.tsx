@@ -17,6 +17,7 @@ import {
   isDmParticipant,
   isStrictChatParticipant,
   resolveLivePresenceOverride,
+  sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import type { ViewportInfo } from '../hooks/useViewport';
 import { SendChatMessagePayload, StartGoogleMeetPayload } from './MailChatHubView';
@@ -38,8 +39,10 @@ interface QuickChatDrawerProps {
 }
 
 function openExternalUrlSafely(url: string) {
+  const safeUrl = sanitizeExternalHttpUrl(url);
+  if (!safeUrl) return;
   const anchor = document.createElement('a');
-  anchor.href = url;
+  anchor.href = safeUrl;
   anchor.target = '_blank';
   anchor.rel = 'noopener noreferrer';
   document.body.appendChild(anchor);
@@ -402,18 +405,22 @@ export function QuickChatDrawer({
                         </span>
                       </div>
                       <p className="mt-0.5 break-words whitespace-pre-wrap leading-relaxed">{msg.body}</p>
-                      {msg.meetInvite && (
-                        <a
-                          href={msg.meetInvite.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
-                        >
-                          <Video className="h-3 w-3" />
-                          <span>Join Meet</span>
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      )}
+                      {msg.meetInvite && (() => {
+                        const safeMeetUrl = sanitizeExternalHttpUrl(msg.meetInvite.url);
+                        if (!safeMeetUrl) return null;
+                        return (
+                          <a
+                            href={safeMeetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                          >
+                            <Video className="h-3 w-3" />
+                            <span>Join Meet</span>
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -430,7 +437,7 @@ export function QuickChatDrawer({
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={`Message ${activeRoom.label}...`}
-              className="max-h-24 min-h-[36px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="max-h-24 min-h-[36px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
             <button
               type="button"

@@ -13,6 +13,13 @@ const isProduction = process.env.NODE_ENV === 'production';
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/ai/status', (_req, res) => {
@@ -25,17 +32,22 @@ async function startServer() {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({
-        error:
-          'GEMINI_API_KEY is not configured in environment secrets. Using built-in rule-based executive analysis.',
+        error: 'AI executive brief service is not configured. Using built-in analysis.',
       });
       return;
     }
 
-    const requestData = req.body?.request;
-    if (!requestData || typeof requestData !== 'object') {
+    const requestData = req.body?.request as Record<string, unknown> | undefined;
+    if (!requestData || typeof requestData !== 'object' || Array.isArray(requestData)) {
       res.status(400).json({ error: 'Invalid request payload for AI review brief.' });
       return;
     }
+
+    const cleanField = (val: unknown, maxLen = 500, fallback = ''): string => {
+      if (typeof val === 'string') return val.trim().slice(0, maxLen) || fallback;
+      if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+      return fallback;
+    };
 
     try {
       const ai = new GoogleGenAI({
@@ -47,18 +59,23 @@ async function startServer() {
         },
       });
 
+      const checklistArr = Array.isArray(requestData.checklist)
+        ? requestData.checklist.slice(0, 40)
+        : [];
+      const auditArr = Array.isArray(requestData.auditTrail)
+        ? requestData.auditTrail.slice(-6)
+        : [];
+
       const prompt = [
         'Analyze this enterprise operational governance request and return a concise 3-bullet executive review brief.',
-        `Request ID: ${requestData.id}`,
-        `Title: ${requestData.title}`,
-        `Department: ${requestData.department} | Category: ${requestData.category}`,
-        `Priority: ${requestData.priority} | Status: ${requestData.status} | Due Date: ${requestData.dueDate} | Overdue: ${Boolean(req.body?.isOverdue)}`,
-        `Description: ${requestData.description}`,
-        `Deliverable URL: ${requestData.deliverableUrl || 'None provided'}`,
-        `Checklist Items: ${JSON.stringify(requestData.checklist || [])}`,
-        `Audit History Events (${(requestData.auditTrail || []).length}): ${JSON.stringify(
-          (requestData.auditTrail || []).slice(-6),
-        )}`,
+        `Request ID: ${cleanField(requestData.id, 64, 'REQ')}`,
+        `Title: ${cleanField(requestData.title, 200, 'Untitled')}`,
+        `Department: ${cleanField(requestData.department, 80)} | Category: ${cleanField(requestData.category, 80)}`,
+        `Priority: ${cleanField(requestData.priority, 40)} | Status: ${cleanField(requestData.status, 40)} | Due Date: ${cleanField(requestData.dueDate, 40)} | Overdue: ${Boolean(req.body?.isOverdue)}`,
+        `Description: ${cleanField(requestData.description, 2000)}`,
+        `Deliverable URL: ${cleanField(requestData.deliverableUrl, 500, 'None provided')}`,
+        `Checklist Items: ${JSON.stringify(checklistArr).slice(0, 3000)}`,
+        `Audit History Events (${Array.isArray(requestData.auditTrail) ? requestData.auditTrail.length : 0}): ${JSON.stringify(auditArr).slice(0, 3000)}`,
       ].join('\n');
 
       const response = await ai.models.generateContent({
@@ -101,8 +118,14 @@ async function startServer() {
         ...parsed,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Gemini API request failed.';
-      res.status(502).json({ error: message });
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number'
+          ? (err as { status: number }).status
+          : 502;
+      console.error('[AI Review Brief] Upstream generation error (status:', status, ')');
+      res.status(502).json({
+        error: 'Unable to generate AI review brief right now. Using built-in analysis.',
+      });
     }
   });
 

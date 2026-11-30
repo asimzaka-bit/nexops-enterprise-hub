@@ -40,6 +40,11 @@ interface UserProfileModalProps {
     userId: string,
     outOfOffice: boolean,
     delegateApproverId?: string,
+    oooMeta?: {
+      oooStartDate?: string;
+      oooEndDate?: string;
+      oooNote?: string;
+    },
   ) => void;
   onUpdatePassword: (newPassword: string) => Promise<void>;
 }
@@ -89,22 +94,22 @@ export function UserProfileModal({
   const [signOffTitle, setSignOffTitle] = useState(user.signOffTitle || user.title);
   const [signOffError, setSignOffError] = useState<string | null>(null);
 
-  const canDelegateApprovals = user.role === 'Admin';
+  const canDelegateApprovals = true;
   const eligibleDelegates = useMemo(
     () =>
       teamMembers.filter(
         (m) =>
           m.active &&
           ((m.approvalStatus ?? 'approved') === 'approved' || isSuperAdminEmail(m.email)) &&
-          m.id !== user.id &&
-          m.role === 'Admin',
+          m.id !== user.id,
       ),
     [teamMembers, user.id],
   );
   const [outOfOffice, setOutOfOffice] = useState(Boolean(user.outOfOffice));
-  const [delegateId, setDelegateId] = useState(
-    user.delegateApproverId || eligibleDelegates[0]?.id || '',
-  );
+  const [delegateId, setDelegateId] = useState(user.delegateApproverId || '');
+  const [oooStartDate, setOooStartDate] = useState(user.oooStartDate || '');
+  const [oooEndDate, setOooEndDate] = useState(user.oooEndDate || '');
+  const [oooNote, setOooNote] = useState(user.oooNote || '');
   const [delegationError, setDelegationError] = useState<string | null>(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -160,12 +165,23 @@ export function UserProfileModal({
 
   const handleSaveDelegation = (e: FormEvent) => {
     e.preventDefault();
-    if (outOfOffice && !delegateId) {
-      setDelegationError('Select an active backup Editor or Admin before enabling Out-of-Office.');
+    if (oooStartDate && oooEndDate && oooEndDate < oooStartDate) {
+      setDelegationError('Return / End date cannot be earlier than the Out-of-Office start date.');
       return;
     }
     setDelegationError(null);
-    onSaveDelegation(user.id, outOfOffice, outOfOffice ? delegateId : undefined);
+    onSaveDelegation(
+      user.id,
+      outOfOffice,
+      outOfOffice && delegateId ? delegateId : undefined,
+      outOfOffice
+        ? {
+            oooStartDate: oooStartDate.trim() || undefined,
+            oooEndDate: oooEndDate.trim() || undefined,
+            oooNote: oooNote.trim() || undefined,
+          }
+        : undefined,
+    );
   };
 
   const handlePasswordSubmit = async (e: FormEvent) => {
@@ -436,7 +452,7 @@ export function UserProfileModal({
             </div>
           </form>
 
-          {/* Out-of-Office / Delegate Approver Settings */}
+          {/* Out-of-Office Coverage Mode */}
           {canDelegateApprovals && (
             <form
               onSubmit={handleSaveDelegation}
@@ -446,18 +462,18 @@ export function UserProfileModal({
                 <div className="flex items-center gap-2">
                   <CalendarOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                    Out-of-Office &amp; Delegate Approver
+                    Out-of-Office (OOO) Coverage Mode
                   </h3>
                 </div>
                 {outOfOffice && (
                   <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
-                    OOO Delegation Active
+                    OOO Coverage Active
                   </span>
                 )}
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Automatically route incoming and pending approval requests ({pendingAssignedCount}{' '}
-                currently assigned to you) to a designated backup reviewer while on leave.
+                Publish your away schedule and optional backup colleague across Org Chart, Mail, and
+                Team Chat{user.role === 'Admin' && pendingAssignedCount > 0 ? ` (${pendingAssignedCount} pending approvals can auto-route)` : ''}.
               </p>
 
               <label className="mt-3.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -466,7 +482,7 @@ export function UserProfileModal({
                     Enable Out-of-Office Mode
                   </span>
                   <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                    Pending QA &amp; approval items transfer immediately to your backup approver
+                    Show OOO badge, dates, and coverage handoff note to teammates
                   </span>
                 </div>
                 <input
@@ -480,48 +496,109 @@ export function UserProfileModal({
                 />
               </label>
 
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="ooo-start-date"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Start Date (Optional)
+                  </label>
+                  <input
+                    id="ooo-start-date"
+                    type="date"
+                    value={oooStartDate}
+                    onChange={(e) => {
+                      setOooStartDate(e.target.value);
+                      setDelegationError(null);
+                    }}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="ooo-end-date"
+                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Return / End Date (Optional)
+                  </label>
+                  <input
+                    id="ooo-end-date"
+                    type="date"
+                    value={oooEndDate}
+                    onChange={(e) => {
+                      setOooEndDate(e.target.value);
+                      setDelegationError(null);
+                    }}
+                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
               <div className="mt-3">
                 <label
                   htmlFor="delegate-approver-select"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
                 >
-                  Backup Editor / Delegate Approver
+                  Backup / Cover Colleague (Optional)
                 </label>
                 <select
                   id="delegate-approver-select"
-                  disabled={eligibleDelegates.length === 0}
                   value={delegateId}
                   onChange={(e) => {
                     setDelegateId(e.target.value);
                     setDelegationError(null);
                   }}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:disabled:bg-slate-900"
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
-                  {eligibleDelegates.length === 0 ? (
-                    <option value="">No active backup Editors or Admins available</option>
-                  ) : (
-                    eligibleDelegates.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.role} · {m.department})
-                        {m.outOfOffice ? ' [Currently OOO]' : ''}
-                      </option>
-                    ))
-                  )}
+                  <option value="">No specific cover colleague (status notice only)</option>
+                  {eligibleDelegates.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.role} · {m.department})
+                      {m.outOfOffice ? ' [Currently OOO]' : ''}
+                    </option>
+                  ))}
                 </select>
+              </div>
+
+              <div className="mt-3">
+                <label
+                  htmlFor="ooo-handoff-note"
+                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Coverage / Handoff Note (Optional)
+                </label>
+                <input
+                  id="ooo-handoff-note"
+                  type="text"
+                  maxLength={180}
+                  value={oooNote}
+                  onChange={(e) => setOooNote(e.target.value)}
+                  placeholder="e.g., On annual leave; urgent client escalations covered by Operations."
+                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
                 {delegationError && (
-                  <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">{delegationError}</p>
+                  <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">
+                    {delegationError}
+                  </p>
                 )}
               </div>
 
-              {outOfOffice && delegateId && (
+              {outOfOffice && (
                 <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
                   <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>
-                    Approvals will route automatically to{' '}
-                    <strong>
-                      {eligibleDelegates.find((d) => d.id === delegateId)?.name || 'Backup Approver'}
-                    </strong>
-                    .
+                    {delegateId ? (
+                      <>
+                        Coverage routed to{' '}
+                        <strong>
+                          {eligibleDelegates.find((d) => d.id === delegateId)?.name || 'Backup Colleague'}
+                        </strong>
+                        .
+                      </>
+                    ) : (
+                      'Your OOO availability notice will display across Mail, Team Chat, and Org Chart.'
+                    )}
                   </span>
                 </div>
               )}
@@ -531,7 +608,7 @@ export function UserProfileModal({
                   type="submit"
                   className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
-                  Save Delegation Settings
+                  Save OOO Coverage
                 </button>
               </div>
             </form>

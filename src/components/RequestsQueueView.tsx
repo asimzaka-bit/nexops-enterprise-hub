@@ -36,6 +36,7 @@ import {
 } from '../utils/storage';
 import {
   AssetLinkBadge,
+  DeadlineStatusBadge,
   DelegatedBadge,
   OverdueBadge,
   PendingApprovalBadge,
@@ -399,7 +400,7 @@ export function RequestsQueueView({
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
             placeholder="Filter by Request ID (REQ-2026-001), Title, Category, or Submitter..."
-            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+            className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
           />
         </div>
 
@@ -736,15 +737,24 @@ export function RequestsQueueView({
                             <span className="truncate">{req.submittedBy}</span>
                           </div>
 
-                          <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                            <SlaCountdownPill
-                              dueDate={req.dueDate}
-                              status={req.status}
-                              createdAt={req.createdAt}
-                              priority={req.priority}
-                              slaPolicy={slaPolicy}
-                              nowMs={nowMs}
-                            />
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <SlaCountdownPill
+                                dueDate={req.dueDate}
+                                status={req.status}
+                                createdAt={req.createdAt}
+                                priority={req.priority}
+                                slaPolicy={slaPolicy}
+                                nowMs={nowMs}
+                              />
+                              <DeadlineStatusBadge
+                                dueDate={req.dueDate}
+                                completed={req.status === 'Approved' || req.status === 'Rejected'}
+                                completedLabel={req.status}
+                                slaBreached={getRequestSlaStatus(req, slaPolicy, nowMs).breached}
+                                compact
+                              />
+                            </div>
                             <div className="flex items-center gap-1.5">
                               <span className="font-mono text-slate-500 tabular-nums dark:text-slate-400">
                                 QA {doneChecks}/{req.checklist.length}
@@ -915,13 +925,22 @@ export function RequestsQueueView({
                       </td>
                       <td className="px-3 py-3.5 whitespace-nowrap">
                         <div className="flex flex-col items-start gap-1">
-                          <span
-                            className={`font-mono text-xs tabular-nums ${
-                              overdue ? 'font-semibold text-rose-700 dark:text-rose-400' : 'text-slate-600 dark:text-slate-400'
-                            }`}
-                          >
-                            {formatShortDate(req.dueDate)}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`font-mono text-xs tabular-nums ${
+                                overdue ? 'font-semibold text-rose-700 dark:text-rose-400' : 'text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {formatShortDate(req.dueDate)}
+                            </span>
+                            <DeadlineStatusBadge
+                              dueDate={req.dueDate}
+                              completed={req.status === 'Approved' || req.status === 'Rejected'}
+                              completedLabel={req.status}
+                              slaBreached={overdue}
+                              compact
+                            />
+                          </div>
                           <SlaCountdownPill
                             dueDate={req.dueDate}
                             status={req.status}

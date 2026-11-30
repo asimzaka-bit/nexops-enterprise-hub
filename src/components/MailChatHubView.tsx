@@ -1,4 +1,5 @@
 import {
+  CalendarOff,
   Check,
   Clock,
   Copy,
@@ -41,12 +42,15 @@ import {
   buildChannelRoomId,
   buildDmRoomId,
   formatDateTime,
+  formatOooWindow,
   formatPresenceStatus,
   isDmParticipant,
+  isMemberOutOfOfficeActive,
   isStrictChatParticipant,
   isStrictMailParticipant,
   isStrictMailRecipient,
   resolveLivePresenceOverride,
+  sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import { GmailColorIcon, GoogleGColorIcon, GoogleMeetColorIcon } from './GoogleWorkspaceIcons';
 import { UserAvatar } from './UserAvatar';
@@ -121,8 +125,10 @@ type HubViewMode = 'mail' | 'chat' | 'split';
 type MailFolder = 'inbox' | 'sent' | 'drafts' | 'gmail';
 
 function openExternalUrlSafely(url: string) {
+  const safeUrl = sanitizeExternalHttpUrl(url);
+  if (!safeUrl) return;
   const anchor = document.createElement('a');
-  anchor.href = url;
+  anchor.href = safeUrl;
   anchor.target = '_blank';
   anchor.rel = 'noopener noreferrer';
   document.body.appendChild(anchor);
@@ -140,19 +146,24 @@ function renderSafeLinkedText(text: string): ReactNode[] {
     if (match.index > lastIndex) {
       parts.push(text.slice(lastIndex, match.index));
     }
-    const href = match[1];
-    parts.push(
-      <a
-        key={`url-${idx++}`}
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="font-semibold text-indigo-600 underline decoration-indigo-400/60 underline-offset-2 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
-      >
-        {href}
-      </a>,
-    );
-    lastIndex = match.index + href.length;
+    const rawHref = match[1];
+    const safeHref = sanitizeExternalHttpUrl(rawHref);
+    if (safeHref) {
+      parts.push(
+        <a
+          key={`url-${idx++}`}
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-indigo-600 underline decoration-indigo-400/60 underline-offset-2 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+        >
+          {rawHref}
+        </a>,
+      );
+    } else {
+      parts.push(rawHref);
+    }
+    lastIndex = match.index + rawHref.length;
   }
   if (lastIndex < text.length) {
     parts.push(text.slice(lastIndex));
@@ -194,9 +205,12 @@ function GoogleMeetInviteCard({
 }) {
   const [copied, setCopied] = useState(false);
 
+  const safeInviteUrl = sanitizeExternalHttpUrl(invite.url);
+
   const handleCopy = async () => {
+    if (!safeInviteUrl) return;
     try {
-      await navigator.clipboard.writeText(invite.url);
+      await navigator.clipboard.writeText(safeInviteUrl);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
@@ -225,39 +239,41 @@ function GoogleMeetInviteCard({
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            title="Copy Meet Link"
-            className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-          >
-            {copied ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Copied</span>
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-                <span>Copy</span>
-              </>
-            )}
-          </button>
-          <a
-            href={invite.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-600"
-          >
-            <Video className="h-3.5 w-3.5 shrink-0" />
-            <span>Join Meet</span>
-            <ExternalLink className="h-3 w-3 shrink-0 opacity-85" />
-          </a>
-        </div>
+        {safeInviteUrl && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              title="Copy Meet Link"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-emerald-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              {copied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+            <a
+              href={safeInviteUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-600"
+            >
+              <Video className="h-3.5 w-3.5 shrink-0" />
+              <span>Join Meet</span>
+              <ExternalLink className="h-3 w-3 shrink-0 opacity-85" />
+            </a>
+          </div>
+        )}
       </div>
       <p className="mt-2 truncate font-mono text-[11px] text-emerald-800 dark:text-emerald-300">
-        {invite.url}
+        {safeInviteUrl || 'Invalid meeting link'}
       </p>
     </div>
   );
@@ -980,7 +996,7 @@ export function MailChatHubView({
             value={mailSearch}
             onChange={(e) => setMailSearch(e.target.value)}
             placeholder="Search emails, people, subjects..."
-            className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400"
           />
         </div>
       </div>
@@ -1338,7 +1354,7 @@ export function MailChatHubView({
                 value={chatDirectoryQuery}
                 onChange={(e) => setChatDirectoryQuery(e.target.value)}
                 placeholder="Search channels or teammates..."
-                className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                className="h-8 w-full rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400"
               />
             </div>
           </div>
@@ -1543,6 +1559,31 @@ export function MailChatHubView({
                 End-to-End Participant Private • Visible only to sender &amp; recipient
               </span>
             </div>
+            {activeRoomMeta.roomType === 'dm' &&
+              activeRoomMeta.peer &&
+              isMemberOutOfOfficeActive(activeRoomMeta.peer) && (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-amber-200 bg-amber-50/90 px-4 py-2 text-[11px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+                  <CalendarOff className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="font-bold">
+                    {activeRoomMeta.peer.name} is Out of Office
+                  </span>
+                  {formatOooWindow(activeRoomMeta.peer) && (
+                    <span className="font-mono text-[10px] font-semibold">
+                      ({formatOooWindow(activeRoomMeta.peer)})
+                    </span>
+                  )}
+                  {activeRoomMeta.peer.delegateApproverName && (
+                    <span>
+                      · Cover: <strong>{activeRoomMeta.peer.delegateApproverName}</strong>
+                    </span>
+                  )}
+                  {activeRoomMeta.peer.oooNote && (
+                    <span className="truncate text-amber-800 dark:text-amber-300">
+                      — {activeRoomMeta.peer.oooNote}
+                    </span>
+                  )}
+                </div>
+              )}
           </div>
 
           {/* Messages Scroll Area */}
@@ -1827,18 +1868,50 @@ export function MailChatHubView({
 
                 {showRecipientPicker && (
                   <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950">
-                    {activeTeammates.map((tm) => (
-                      <button
-                        key={tm.id}
-                        type="button"
-                        onClick={() => appendRecipientEmail(tm.email)}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                      >
-                        {tm.name} ({tm.department})
-                      </button>
-                    ))}
+                    {activeTeammates.map((tm) => {
+                      const oooActive = isMemberOutOfOfficeActive(tm);
+                      return (
+                        <button
+                          key={tm.id}
+                          type="button"
+                          onClick={() => appendRecipientEmail(tm.email)}
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                            oooActive
+                              ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {tm.name} ({tm.department})
+                          {oooActive ? ' · OOO' : ''}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
+                {(() => {
+                  const selectedEmails = parseEmailList(toInput);
+                  const oooRecipients = activeTeammates.filter(
+                    (tm) =>
+                      selectedEmails.includes(tm.email.trim().toLowerCase()) &&
+                      isMemberOutOfOfficeActive(tm),
+                  );
+                  if (oooRecipients.length === 0) return null;
+                  return (
+                    <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50/90 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+                      {oooRecipients.map((tm) => (
+                        <div key={tm.id} className="flex flex-wrap items-center gap-1.5">
+                          <CalendarOff className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span>
+                            <strong>{tm.name}</strong> is Out of Office
+                            {formatOooWindow(tm) ? ` (${formatOooWindow(tm)})` : ''}
+                            {tm.delegateApproverName ? ` · Cover: ${tm.delegateApproverName}` : ''}
+                            {tm.oooNote ? ` — ${tm.oooNote}` : ''}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {showCc && (

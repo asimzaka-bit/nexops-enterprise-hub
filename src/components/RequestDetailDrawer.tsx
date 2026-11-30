@@ -51,6 +51,7 @@ import {
   getOverdueDays,
   isRequestOverdue,
   requiresTwoTierApproval,
+  sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import {
   AssetLinkBadge,
@@ -748,19 +749,28 @@ export function RequestDetailDrawer({
                 {request.description}
               </p>
 
-              {request.deliverableUrl && (
-                <div className="mt-3">
-                  <a
-                    href={request.deliverableUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-indigo-400 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/60"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{request.deliverableUrl}</span>
-                  </a>
-                </div>
-              )}
+              {request.deliverableUrl && (() => {
+                const safeDeliverableUrl = sanitizeExternalHttpUrl(request.deliverableUrl);
+                return (
+                  <div className="mt-3">
+                    {safeDeliverableUrl ? (
+                      <a
+                        href={safeDeliverableUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-indigo-400 dark:hover:border-indigo-700 dark:hover:bg-indigo-950/60"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{safeDeliverableUrl}</span>
+                      </a>
+                    ) : (
+                      <span className="inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-400">
+                        <span className="truncate">{request.deliverableUrl}</span>
+                      </span>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Interactive QA Verification Checklist */}

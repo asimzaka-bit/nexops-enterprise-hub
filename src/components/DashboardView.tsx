@@ -1,8 +1,10 @@
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
   BarChart3,
+  CalendarOff,
   CheckCircle2,
   Clock,
   Download,
@@ -14,6 +16,8 @@ import {
   Pin,
   PinOff,
   Plus,
+  ShieldAlert,
+  ShieldCheck,
   Sun,
   Sunset,
   Trash2,
@@ -31,13 +35,20 @@ import {
   CompanyAnnouncement,
   CompanyProject,
   DEFAULT_SLA_POLICY,
+  DocumentVaultItem,
+  LeaveRequest,
+  MeetingMinute,
+  NavSection,
   OperationalRequest,
+  PendingEditorChange,
   RequestStatus,
   Role,
   SlaPolicyConfig,
+  SopDocument,
   TeamMember,
 } from '../types/nexops';
 import {
+  buildBottleneckRadarSummary,
   DepartmentScorecardRow,
   ExecutiveDepartmentAnalyticsRow,
   exportDepartmentScorecardCsv,
@@ -81,6 +92,11 @@ interface DashboardViewProps {
   projects: CompanyProject[];
   attendanceLogs: AttendanceLog[];
   announcements: CompanyAnnouncement[];
+  pendingEditorChanges?: PendingEditorChange[];
+  leaves?: LeaveRequest[];
+  meetings?: MeetingMinute[];
+  sops?: SopDocument[];
+  vaultDocuments?: DocumentVaultItem[];
   activeRole: Role;
   departments: string[];
   slaPolicy?: SlaPolicyConfig;
@@ -88,6 +104,7 @@ interface DashboardViewProps {
   onNavigateToQueue: (statusFilter?: RequestStatus | 'All') => void;
   onNavigateToOverdueQueue?: () => void;
   onNavigateToProjects?: () => void;
+  onNavigateToSection?: (section: NavSection) => void;
   onOpenExecutiveReport: () => void;
   onExportScorecardSuccess?: (deptCount: number) => void;
   onPublishAnnouncement: (payload: {
@@ -126,6 +143,11 @@ export function DashboardView({
   projects,
   attendanceLogs,
   announcements,
+  pendingEditorChanges = [],
+  leaves = [],
+  meetings = [],
+  sops = [],
+  vaultDocuments = [],
   activeRole,
   departments,
   slaPolicy = DEFAULT_SLA_POLICY,
@@ -133,6 +155,7 @@ export function DashboardView({
   onNavigateToQueue,
   onNavigateToOverdueQueue,
   onNavigateToProjects,
+  onNavigateToSection,
   onOpenExecutiveReport,
   onExportScorecardSuccess,
   onPublishAnnouncement,
@@ -149,6 +172,34 @@ export function DashboardView({
   const todayStr = getTodayDateString();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [dashboardTab, setDashboardTab] = useState<'overview' | 'analytics'>('overview');
+
+  const bottleneckRadar = useMemo(() => {
+    if (!isNoticeAdmin) return null;
+    return buildBottleneckRadarSummary({
+      requests,
+      pendingEditorChanges,
+      leaves,
+      teamMembers,
+      meetings,
+      sops,
+      vaultDocuments,
+      departments,
+      slaPolicy,
+      nowMs,
+    });
+  }, [
+    isNoticeAdmin,
+    requests,
+    pendingEditorChanges,
+    leaves,
+    teamMembers,
+    meetings,
+    sops,
+    vaultDocuments,
+    departments,
+    slaPolicy,
+    nowMs,
+  ]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -1384,6 +1435,168 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      {/* Workspace Health & Bottleneck Radar (Sole Super Admin Only) */}
+      {isNoticeAdmin && bottleneckRadar && (
+        <section
+          aria-label="Workspace Health and Bottleneck Radar"
+          className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
+                <Activity className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Workspace Health &amp; Bottleneck Radar
+                  </h2>
+                  <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/50 dark:text-indigo-300">
+                    Super Admin Governance
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Live operational bottlenecks, approval queues &amp; OOO coverage gaps (excludes
+                  private chats and mails)
+                </p>
+              </div>
+            </div>
+
+            {bottleneckRadar.hotspotDepartment ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span>
+                  Hotspot Dept: <strong>{bottleneckRadar.hotspotDepartment.department}</strong> (
+                  {bottleneckRadar.hotspotDepartment.overdueRequests} overdue ·{' '}
+                  {bottleneckRadar.hotspotDepartment.openRequests} open)
+                </span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <span>All Departments Clear</span>
+              </span>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Total Pending Approvals
+              </p>
+              <p className="mt-1 font-display text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                {bottleneckRadar.totalPendingApprovals}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Requests, Leaves, SOP/Vault &amp; Maker-Checker
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Overdue SLA &amp; Action Items
+              </p>
+              <p
+                className={`mt-1 font-display text-2xl font-bold tabular-nums ${
+                  bottleneckRadar.totalOverdueItems > 0
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {bottleneckRadar.totalOverdueItems}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Requests, MoM tasks &amp; expired Vault docs
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                OOO Coverage Gaps
+              </p>
+              <p
+                className={`mt-1 font-display text-2xl font-bold tabular-nums ${
+                  bottleneckRadar.oooCoverageGaps > 0
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-emerald-700 dark:text-emerald-400'
+                }`}
+              >
+                {bottleneckRadar.oooCoverageGaps}
+              </p>
+              <button
+                type="button"
+                onClick={() => onNavigateToSection?.('org_chart')}
+                className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                <CalendarOff className="h-3 w-3" />
+                <span>Inspect in Org Chart</span>
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Highest Load Department
+              </p>
+              <p className="mt-1 truncate font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                {bottleneckRadar.hotspotDepartment?.department ?? 'Balanced'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                {bottleneckRadar.hotspotDepartment
+                  ? `${bottleneckRadar.hotspotDepartment.openRequests} open · ${bottleneckRadar.hotspotDepartment.pendingLeaves} pending leaves`
+                  : 'No department backlog alerts'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {bottleneckRadar.hotspots.map((spot) => (
+              <div
+                key={spot.id}
+                className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3 ${
+                  spot.severity === 'critical'
+                    ? 'border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/20'
+                    : spot.severity === 'warning'
+                      ? 'border-amber-200 bg-amber-50/50 dark:border-amber-900/60 dark:bg-amber-950/20'
+                      : 'border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/50'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {spot.title}
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                        spot.severity === 'critical'
+                          ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                          : spot.severity === 'warning'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      }`}
+                    >
+                      {spot.count}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-600 dark:text-slate-400">
+                    {spot.subtitle}
+                  </p>
+                </div>
+                {onNavigateToSection && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateToSection(spot.targetSection)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span>{spot.actionLabel}</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
         </>
       )}

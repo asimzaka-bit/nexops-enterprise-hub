@@ -1,8 +1,10 @@
 import {
   Bell,
+  BellOff,
   Briefcase,
   Building2,
   CalendarClock,
+  CalendarOff,
   Camera,
   Check,
   CheckCircle2,
@@ -42,10 +44,13 @@ import {
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewportInfo } from '../hooks/useViewport';
 import {
+  AppNotification,
   AuthSession,
+  DEFAULT_FOCUS_MODE,
   Department,
   DocumentVaultFolder,
   DocumentVaultItem,
+  FocusSnoozeDuration,
   FontStyleOption,
   InterfaceDensity,
   Role,
@@ -60,7 +65,11 @@ import {
   calculateVaultStorageStats,
   evaluatePasswordStrength,
   formatDateTime,
+  formatOooWindow,
   formatStorageSize,
+  getFocusRemainingLabel,
+  isFocusModeCurrentlyActive,
+  isMemberOutOfOfficeActive,
   isSuperAdminEmail,
   resolveFontFamilyCss,
   TEN_GB_BYTES,
@@ -80,9 +89,11 @@ export type SettingsTabId =
 
 interface UserSettingsViewProps {
   currentUser: TeamMember;
+  teamMembers?: TeamMember[];
   activeRole: Role;
   departments: Department[];
   vaultDocuments: DocumentVaultItem[];
+  notifications?: AppNotification[];
   themePreference: ThemePreference;
   isDarkMode: boolean;
   onSetThemePreference: (pref: ThemePreference) => void;
@@ -94,6 +105,18 @@ interface UserSettingsViewProps {
   onRemoveAvatar: () => Promise<void>;
   onSaveSignOffTitle: (userId: string, signOffTitle: string) => void;
   onUpdateDepartment: (userId: string, department: Department) => void;
+  onSaveDelegation?: (
+    userId: string,
+    outOfOffice: boolean,
+    delegateApproverId?: string,
+    oooMeta?: {
+      oooStartDate?: string;
+      oooEndDate?: string;
+      oooNote?: string;
+    },
+  ) => void;
+  onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
+  onClearFocusCatchUp?: () => void;
   onUpdatePassword: (newPassword: string) => Promise<void>;
   authSession?: AuthSession | null;
   onSignOutAllDevices?: () => Promise<void> | void;
@@ -211,9 +234,11 @@ const TIMEZONE_OPTIONS = [
 
 export function UserSettingsView({
   currentUser,
+  teamMembers = [],
   activeRole,
   departments,
   vaultDocuments,
+  notifications = [],
   themePreference,
   isDarkMode,
   onSetThemePreference,
@@ -225,6 +250,9 @@ export function UserSettingsView({
   onRemoveAvatar,
   onSaveSignOffTitle,
   onUpdateDepartment,
+  onSaveDelegation,
+  onToggleFocusMode,
+  onClearFocusCatchUp,
   onUpdatePassword,
   authSession,
   onSignOutAllDevices,
@@ -1023,7 +1051,7 @@ export function UserSettingsView({
                       onChange={(e) =>
                         onUpdateDepartment(currentUser.id, e.target.value as Department)
                       }
-                      className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
                     >
                       {departmentOptions.map((dept) => (
                         <option key={dept} value={dept}>
@@ -1063,7 +1091,7 @@ export function UserSettingsView({
                   value={signOffTitle}
                   onChange={(e) => setSignOffTitle(e.target.value)}
                   placeholder="e.g., Head of Operations"
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400"
                 />
                 <button
                   type="submit"
@@ -1085,6 +1113,15 @@ export function UserSettingsView({
                 </p>
               )}
             </form>
+
+            {/* Out-of-Office Coverage Mode */}
+            {onSaveDelegation && (
+              <SettingsOooCoverageCard
+                currentUser={currentUser}
+                teamMembers={teamMembers}
+                onSaveDelegation={onSaveDelegation}
+              />
+            )}
 
             {/* Inline Change Password Form */}
             <form
@@ -1117,7 +1154,7 @@ export function UserSettingsView({
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       autoComplete="current-password"
                       placeholder="Current password"
-                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
                     />
                     <button
                       type="button"
@@ -1149,7 +1186,7 @@ export function UserSettingsView({
                       onChange={(e) => setNewPassword(e.target.value)}
                       autoComplete="new-password"
                       placeholder="Min 8 chars, letter & number"
-                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
                     />
                     <button
                       type="button"
@@ -1181,7 +1218,7 @@ export function UserSettingsView({
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       autoComplete="new-password"
                       placeholder="Re-enter password"
-                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-9 pl-3 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
                     />
                     <button
                       type="button"
@@ -1367,6 +1404,17 @@ export function UserSettingsView({
                 </div>
               </div>
 
+              {/* Focus / Do-Not-Disturb Mode & Smart Snooze */}
+              {onToggleFocusMode && (
+                <SettingsFocusDndCard
+                  currentUser={currentUser}
+                  preferences={preferences}
+                  notifications={notifications}
+                  onToggleFocusMode={onToggleFocusMode}
+                  onClearFocusCatchUp={onClearFocusCatchUp}
+                />
+              )}
+
               <div className="mt-4 space-y-3">
                 {(
                   [
@@ -1481,7 +1529,7 @@ export function UserSettingsView({
                     value={weatherCityInput}
                     onChange={(e) => setWeatherCityInput(e.target.value)}
                     placeholder="e.g., Lahore, Pakistan"
-                    className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                   <button
                     type="submit"
@@ -1610,7 +1658,7 @@ export function UserSettingsView({
                       `Timezone updated to ${e.target.value}`,
                     )
                   }
-                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                 >
                   {TIMEZONE_OPTIONS.map((tz) => (
                     <option key={tz.value} value={tz.value}>
@@ -1661,6 +1709,329 @@ export function UserSettingsView({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function SettingsOooCoverageCard({
+  currentUser,
+  teamMembers,
+  onSaveDelegation,
+}: {
+  currentUser: TeamMember;
+  teamMembers: TeamMember[];
+  onSaveDelegation: NonNullable<UserSettingsViewProps['onSaveDelegation']>;
+}) {
+  const [outOfOffice, setOutOfOffice] = useState(Boolean(currentUser.outOfOffice));
+  const [delegateId, setDelegateId] = useState(currentUser.delegateApproverId || '');
+  const [oooStartDate, setOooStartDate] = useState(currentUser.oooStartDate || '');
+  const [oooEndDate, setOooEndDate] = useState(currentUser.oooEndDate || '');
+  const [oooNote, setOooNote] = useState(currentUser.oooNote || '');
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    setOutOfOffice(Boolean(currentUser.outOfOffice));
+    setDelegateId(currentUser.delegateApproverId || '');
+    setOooStartDate(currentUser.oooStartDate || '');
+    setOooEndDate(currentUser.oooEndDate || '');
+    setOooNote(currentUser.oooNote || '');
+  }, [
+    currentUser.outOfOffice,
+    currentUser.delegateApproverId,
+    currentUser.oooStartDate,
+    currentUser.oooEndDate,
+    currentUser.oooNote,
+  ]);
+
+  const eligibleColleagues = useMemo(
+    () =>
+      teamMembers.filter(
+        (m) =>
+          m.active &&
+          ((m.approvalStatus ?? 'approved') === 'approved' || isSuperAdminEmail(m.email)) &&
+          m.id !== currentUser.id,
+      ),
+    [teamMembers, currentUser.id],
+  );
+
+  const activeOoo = isMemberOutOfOfficeActive(currentUser);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (oooStartDate && oooEndDate && oooEndDate < oooStartDate) {
+      setError('Return / End date cannot precede Start date.');
+      return;
+    }
+    setError(null);
+    onSaveDelegation(
+      currentUser.id,
+      outOfOffice,
+      outOfOffice && delegateId ? delegateId : undefined,
+      outOfOffice
+        ? {
+            oooStartDate: oooStartDate.trim() || undefined,
+            oooEndDate: oooEndDate.trim() || undefined,
+            oooNote: oooNote.trim() || undefined,
+          }
+        : undefined,
+    );
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 2000);
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/50"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <CalendarOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+          <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+            Out-of-Office (OOO) Coverage Mode
+          </h3>
+        </div>
+        {activeOoo && (
+          <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
+            Active · {formatOooWindow(currentUser)}
+          </span>
+        )}
+      </div>
+      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+        Display your away window, handoff note, and optional backup colleague across Org Chart, Mail,
+        and Team Chat.
+      </p>
+
+      <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/70">
+        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+          Enable Out-of-Office Coverage
+        </span>
+        <input
+          type="checkbox"
+          checked={outOfOffice}
+          onChange={(e) => {
+            setOutOfOffice(e.target.checked);
+            setError(null);
+          }}
+          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+        />
+      </label>
+
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="settings-ooo-start"
+            className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+          >
+            Start Date (Optional)
+          </label>
+          <input
+            id="settings-ooo-start"
+            type="date"
+            value={oooStartDate}
+            onChange={(e) => {
+              setOooStartDate(e.target.value);
+              setError(null);
+            }}
+            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
+          />
+        </div>
+        <div>
+          <label
+            htmlFor="settings-ooo-end"
+            className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+          >
+            Return Date (Optional)
+          </label>
+          <input
+            id="settings-ooo-end"
+            type="date"
+            value={oooEndDate}
+            onChange={(e) => {
+              setOooEndDate(e.target.value);
+              setError(null);
+            }}
+            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
+          />
+        </div>
+      </div>
+
+      <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="settings-ooo-cover"
+            className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+          >
+            Backup / Cover Colleague (Optional)
+          </label>
+          <select
+            id="settings-ooo-cover"
+            value={delegateId}
+            onChange={(e) => setDelegateId(e.target.value)}
+            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
+          >
+            <option value="">No specific cover colleague</option>
+            {eligibleColleagues.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.department})
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label
+            htmlFor="settings-ooo-note"
+            className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400"
+          >
+            Handoff Note (Optional)
+          </label>
+          <input
+            id="settings-ooo-note"
+            type="text"
+            maxLength={180}
+            value={oooNote}
+            onChange={(e) => setOooNote(e.target.value)}
+            placeholder="Coverage instructions..."
+            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-950"
+          />
+        </div>
+      </div>
+
+      {error && <p className="mt-2 text-xs font-medium text-rose-600 dark:text-rose-400">{error}</p>}
+
+      <div className="mt-3 flex justify-end">
+        <button
+          type="submit"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+        >
+          {saved ? (
+            <>
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Saved</span>
+            </>
+          ) : (
+            <span>Save OOO Coverage</span>
+          )}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SettingsFocusDndCard({
+  currentUser,
+  preferences,
+  notifications,
+  onToggleFocusMode,
+  onClearFocusCatchUp,
+}: {
+  currentUser: TeamMember;
+  preferences: UserPreferences;
+  notifications: AppNotification[];
+  onToggleFocusMode: (duration: FocusSnoozeDuration | 'off') => void;
+  onClearFocusCatchUp?: () => void;
+}) {
+  const focus = preferences.focusMode ?? DEFAULT_FOCUS_MODE;
+  const active = isFocusModeCurrentlyActive(focus);
+  const remainingLabel = getFocusRemainingLabel(focus);
+  const snoozedIds = focus.snoozedNotificationIds ?? [];
+
+  const visibleSnoozed = useMemo(() => {
+    if (snoozedIds.length === 0) return [];
+    const email = currentUser.email.trim().toLowerCase();
+    return notifications.filter((n) => {
+      if (!snoozedIds.includes(n.id)) return false;
+      if (n.recipientEmail && n.recipientEmail.trim().toLowerCase() !== email) return false;
+      if (n.recipientRole && n.recipientRole !== 'all' && n.recipientRole !== currentUser.role) {
+        return false;
+      }
+      return true;
+    });
+  }, [notifications, snoozedIds, currentUser.email, currentUser.role]);
+
+  return (
+    <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <BellOff
+            className={`h-4 w-4 ${
+              active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
+            }`}
+          />
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              Focus / Do-Not-Disturb Mode
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {active
+                ? `Active (${remainingLabel}) · Non-urgent alerts snoozed for catch-up`
+                : 'Pause non-urgent toast alerts and review a clean catch-up summary afterward'}
+            </p>
+          </div>
+        </div>
+        {active && (
+          <button
+            type="button"
+            onClick={() => onToggleFocusMode('off')}
+            className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300"
+          >
+            End Focus Now
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {(
+          [
+            { id: '30m', label: '30 min' },
+            { id: '1h', label: '1 hour' },
+            { id: 'until_off', label: 'Until Off' },
+          ] as { id: FocusSnoozeDuration; label: string }[]
+        ).map((opt) => {
+          const isSelected = active && focus.duration === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onToggleFocusMode(opt.id)}
+              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                isSelected
+                  ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {!active && visibleSnoozed.length > 0 && (
+        <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+              Snoozed Catch-Up Summary ({visibleSnoozed.length})
+            </span>
+            {onClearFocusCatchUp && (
+              <button
+                type="button"
+                onClick={onClearFocusCatchUp}
+                className="text-[11px] font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+          <ul className="mt-1.5 space-y-1 text-[11px] text-slate-700 dark:text-slate-300">
+            {visibleSnoozed.slice(0, 4).map((item) => (
+              <li key={item.id} className="truncate">
+                • <strong>{item.title}</strong> — {item.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

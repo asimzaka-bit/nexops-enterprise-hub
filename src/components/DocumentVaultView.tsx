@@ -48,9 +48,11 @@ import {
   getRecycleBinDaysLeft,
   getTodayDateString,
   isSuperAdminEmail,
+  sanitizeExternalHttpUrl,
+  sanitizeSafeUploadDataUrl,
   TEN_GB_BYTES,
 } from '../utils/storage';
-import { PendingApprovalBadge } from './StatusIndicator';
+import { DeadlineStatusBadge, PendingApprovalBadge } from './StatusIndicator';
 
 export interface VaultNewVersionPayload {
   version: string;
@@ -158,8 +160,9 @@ function getEmbedPreviewUrl(rawUrl: string): string | null {
 }
 
 function isImageMime(mime?: string, fileName?: string): boolean {
-  if (mime && mime.startsWith('image/')) return true;
-  if (fileName && /\.(png|jpe?g|gif|webp|svg)$/i.test(fileName)) return true;
+  const lowerMime = (mime ?? '').toLowerCase();
+  if (lowerMime.startsWith('image/') && !lowerMime.includes('svg')) return true;
+  if (fileName && /\.(png|jpe?g|gif|webp)$/i.test(fileName)) return true;
   return false;
 }
 
@@ -452,12 +455,30 @@ export function DocumentVaultView({
   };
 
   const resolveDownloadSource = (doc: DocumentVaultItem): string | undefined => {
-    return doc.fileDataUrl || doc.url || sessionBlobUrls[doc.id];
+    return (
+      sanitizeSafeUploadDataUrl(doc.fileDataUrl) ||
+      sanitizeExternalHttpUrl(doc.url) ||
+      sanitizeSafeUploadDataUrl(sessionBlobUrls[doc.id]) ||
+      undefined
+    );
   };
 
   const handleFilePicked = (file: File | undefined) => {
     setFormError('');
     if (!file) return;
+    const lowerMime = (file.type || '').toLowerCase();
+    if (
+      lowerMime.includes('svg') ||
+      lowerMime.includes('html') ||
+      lowerMime.includes('javascript') ||
+      /\.(svg|html?|xhtml|js|mjs|cjs)$/i.test(file.name)
+    ) {
+      setSelectedFile(null);
+      setFormError(
+        'Unsupported file type for security reasons. Please upload PDF, Office documents, CSV, ZIP, or PNG/JPG/WebP images.',
+      );
+      return;
+    }
     if (storageStats.usedBytes + file.size > TEN_GB_BYTES) {
       setSelectedFile(null);
       setFormError(
@@ -479,8 +500,10 @@ export function DocumentVaultView({
       setFormError('Document title is required.');
       return;
     }
-    if (sourceType !== 'uploaded_file' && !url.trim()) {
-      setFormError('Please provide a valid Google Drive or document URL.');
+    const safeExternalUrl =
+      sourceType !== 'uploaded_file' ? sanitizeExternalHttpUrl(url.trim()) : null;
+    if (sourceType !== 'uploaded_file' && !safeExternalUrl) {
+      setFormError('Please provide a valid http:// or https:// Google Drive or document URL.');
       return;
     }
     if (sourceType === 'uploaded_file') {
@@ -521,6 +544,10 @@ export function DocumentVaultView({
         }
       }
 
+      const resolvedExternalUrl = safeExternalUrl ?? undefined;
+      const resolvedUploadUrl = sanitizeExternalHttpUrl(uploadMeta?.url) ?? undefined;
+      const resolvedFileDataUrl = sanitizeSafeUploadDataUrl(uploadMeta?.fileDataUrl) ?? undefined;
+
       const newItem: DocumentVaultItem = {
         id: docId,
         title: title.trim(),
@@ -529,14 +556,14 @@ export function DocumentVaultView({
         description: description.trim(),
         accessTag,
         sourceType,
-        url: sourceType !== 'uploaded_file' ? url.trim() : uploadMeta?.url,
+        url: sourceType !== 'uploaded_file' ? resolvedExternalUrl : resolvedUploadUrl,
         fileName: sourceType === 'uploaded_file' ? selectedFile?.name : undefined,
         fileSize: sourceType === 'uploaded_file' ? selectedFile?.size : undefined,
         mimeType:
           sourceType === 'uploaded_file'
             ? selectedFile?.type || 'application/octet-stream'
             : undefined,
-        fileDataUrl: sourceType === 'uploaded_file' ? uploadMeta?.fileDataUrl : undefined,
+        fileDataUrl: sourceType === 'uploaded_file' ? resolvedFileDataUrl : undefined,
         storageBucket: uploadMeta?.storageBucket,
         storagePath: uploadMeta?.storagePath,
         storageProvider:
@@ -554,14 +581,14 @@ export function DocumentVaultView({
             updatedBy: currentUser.name,
             updatedByEmail: currentUser.email,
             changeNote: 'Initial release uploaded to Document Vault',
-            url: sourceType !== 'uploaded_file' ? url.trim() : uploadMeta?.url,
+            url: sourceType !== 'uploaded_file' ? resolvedExternalUrl : resolvedUploadUrl,
             fileName: sourceType === 'uploaded_file' ? selectedFile?.name : undefined,
             fileSize: sourceType === 'uploaded_file' ? selectedFile?.size : undefined,
             mimeType:
               sourceType === 'uploaded_file'
                 ? selectedFile?.type || 'application/octet-stream'
                 : undefined,
-            fileDataUrl: sourceType === 'uploaded_file' ? uploadMeta?.fileDataUrl : undefined,
+            fileDataUrl: sourceType === 'uploaded_file' ? resolvedFileDataUrl : undefined,
             storageBucket: uploadMeta?.storageBucket,
             storagePath: uploadMeta?.storagePath,
           },
@@ -637,8 +664,10 @@ export function DocumentVaultView({
       setVerError('Change summary note is required for version audit tracking.');
       return;
     }
-    if (verSourceType !== 'uploaded_file' && !verUrl.trim()) {
-      setVerError('Please provide a valid URL for this revision.');
+    const safeVerUrl =
+      verSourceType !== 'uploaded_file' ? sanitizeExternalHttpUrl(verUrl.trim()) : null;
+    if (verSourceType !== 'uploaded_file' && !safeVerUrl) {
+      setVerError('Please provide a valid http:// or https:// URL for this revision.');
       return;
     }
     if (verSourceType === 'uploaded_file' && !verFile) {
@@ -646,6 +675,16 @@ export function DocumentVaultView({
       return;
     }
     if (verSourceType === 'uploaded_file' && verFile) {
+      const lowerVerMime = (verFile.type || '').toLowerCase();
+      if (
+        lowerVerMime.includes('svg') ||
+        lowerVerMime.includes('html') ||
+        lowerVerMime.includes('javascript') ||
+        /\.(svg|html?|xhtml|js|mjs|cjs)$/i.test(verFile.name)
+      ) {
+        setVerError('Unsupported file type for security reasons.');
+        return;
+      }
       if (storageStats.usedBytes + verFile.size > TEN_GB_BYTES) {
         setVerError(
           `Quota Exceeded: File exceeds remaining 10.0 GB quota (${formatStorageSize(storageStats.remainingBytes)} free).`,
@@ -681,14 +720,20 @@ export function DocumentVaultView({
         changeNote: verNote.trim(),
         sourceType: verSourceType,
         expiryDate: verExpiryDate.trim() || undefined,
-        url: verSourceType !== 'uploaded_file' ? verUrl.trim() : uploadMeta?.url,
+        url:
+          verSourceType !== 'uploaded_file'
+            ? safeVerUrl ?? undefined
+            : sanitizeExternalHttpUrl(uploadMeta?.url) ?? undefined,
         fileName: verSourceType === 'uploaded_file' ? verFile?.name : undefined,
         fileSize: verSourceType === 'uploaded_file' ? verFile?.size : undefined,
         mimeType:
           verSourceType === 'uploaded_file'
             ? verFile?.type || 'application/octet-stream'
             : undefined,
-        fileDataUrl: verSourceType === 'uploaded_file' ? uploadMeta?.fileDataUrl : undefined,
+        fileDataUrl:
+          verSourceType === 'uploaded_file'
+            ? sanitizeSafeUploadDataUrl(uploadMeta?.fileDataUrl) ?? undefined
+            : undefined,
         storageBucket: uploadMeta?.storageBucket,
         storagePath: uploadMeta?.storagePath,
         storageProvider:
@@ -911,7 +956,7 @@ export function DocumentVaultView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search documents, descriptions, uploader or filenames..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-900"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 
@@ -1065,19 +1110,12 @@ export function DocumentVaultView({
                               <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-700 tabular-nums dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300">
                                 {doc.currentVersion || 'v1.0'}
                               </span>
-                              {expiryInfo.status !== 'none' && (
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                    expiryInfo.status === 'expired'
-                                      ? 'border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
-                                      : expiryInfo.status === 'expiring_soon'
-                                        ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                  }`}
-                                >
-                                  <CalendarClock className="h-3 w-3 shrink-0" />
-                                  <span>{expiryInfo.label}</span>
-                                </span>
+                              {doc.expiryDate && (
+                                <DeadlineStatusBadge
+                                  dueDate={doc.expiryDate}
+                                  slaBreached={expiryInfo.status === 'expired'}
+                                  compact
+                                />
                               )}
                               {signOffList.length > 0 && (
                                 <button
@@ -1866,7 +1904,10 @@ export function DocumentVaultView({
                     },
                   ]
               ).map((entry, idx) => {
-                const entryHref = entry.fileDataUrl || entry.url;
+                const entryHref =
+                  sanitizeSafeUploadDataUrl(entry.fileDataUrl) ||
+                  sanitizeExternalHttpUrl(entry.url) ||
+                  undefined;
                 return (
                   <div
                     key={`${entry.version}-${entry.updatedAt}-${idx}`}

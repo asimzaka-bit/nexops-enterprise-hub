@@ -10,6 +10,7 @@ import {
   FolderLock,
   LayoutDashboard,
   MessageSquare,
+  Network,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
@@ -33,6 +34,7 @@ import {
   GoogleFormsColorIcon,
   GoogleSheetsColorIcon,
 } from './GoogleWorkspaceIcons';
+import { formatOooWindow, isMemberOutOfOfficeActive } from '../utils/storage';
 import { NexOpsLogo } from './NexOpsLogo';
 import { UserAvatar } from './UserAvatar';
 
@@ -173,6 +175,11 @@ export function Sidebar({
       label: 'Calendar',
       icon: CalendarDays,
       badge: upcomingCalendarCount,
+    },
+    {
+      id: 'org_chart',
+      label: 'Org Chart',
+      icon: Network,
     },
     {
       id: 'mailchat',
@@ -496,9 +503,10 @@ export function Sidebar({
               {currentUser.signOffTitle || activeRole}
             </p>
             <p className="mt-0.5 truncate text-[11px] text-slate-400">{activeRole}</p>
-            {currentUser.outOfOffice && (
-              <p className="mt-1.5 rounded border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                OOO → {currentUser.delegateApproverName || 'Delegate Active'}
+            {isMemberOutOfOfficeActive(currentUser) && (
+              <p className="mt-1.5 truncate rounded border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                OOO ({formatOooWindow(currentUser)})
+                {currentUser.delegateApproverName ? ` · Cover: ${currentUser.delegateApproverName}` : ''}
               </p>
             )}
           </div>

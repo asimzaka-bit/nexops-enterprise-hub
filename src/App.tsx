@@ -20,6 +20,7 @@ import {
 import { CreateMeetingPayload, MeetingsMomView } from './components/MeetingsMomView';
 import { NexOpsLogo } from './components/NexOpsLogo';
 import { OfficialReportModal } from './components/OfficialReportModal';
+import { OrgChartView } from './components/OrgChartView';
 import { PendingApprovalScreen } from './components/PendingApprovalScreen';
 import { ProjectsDirectoryView } from './components/ProjectsDirectoryView';
 import { QuickChatDrawer } from './components/QuickChatDrawer';
@@ -55,6 +56,7 @@ import {
   CompanyBrandingConfig,
   CompanyProject,
   CorporateMailMessage,
+  DEFAULT_FOCUS_MODE,
   DEFAULT_SLA_POLICY,
   DEFAULT_USER_PREFERENCES,
   Department,
@@ -64,6 +66,7 @@ import {
   DocumentVaultItem,
   DocumentVersionEntry,
   EditorChangePayload,
+  FocusSnoozeDuration,
   LeaveRequest,
   MeetingActionItem,
   MeetingActionStatus,
@@ -133,6 +136,7 @@ import {
   isActionItemOpen,
   isAssetAlert,
   isDmParticipant,
+  isFocusModeCurrentlyActive,
   isLeavePendingStatus,
   isPrivateCommsAuditEvent,
   isStrictChatParticipant,
@@ -152,8 +156,10 @@ import {
   pruneExpiredRecycleBin,
   requiresTwoTierApproval,
   resolveEffectiveReviewer,
+  sanitizeExternalHttpUrl,
   sanitizePostgrestEmailFilter,
   sanitizeQuickBookmarks,
+  sanitizeSafeUploadDataUrl,
   saveQuickBookmarks,
   saveUserPreferences,
   SUPER_ADMIN_EMPLOYEE_ID,
@@ -424,7 +430,19 @@ export default function App() {
   }, []);
 
   const pushToast = useCallback(
-    (title: string, description?: string, variant: ToastMessage['variant'] = 'success') => {
+    (
+      title: string,
+      description?: string,
+      variant: ToastMessage['variant'] = 'success',
+      bypassFocusSuppression = false,
+    ) => {
+      if (
+        !bypassFocusSuppression &&
+        variant !== 'error' &&
+        isFocusModeCurrentlyActive(userPrefsRef.current.focusMode)
+      ) {
+        return;
+      }
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev, { id, title, description, variant }]);
       window.setTimeout(() => {
@@ -452,7 +470,7 @@ export default function App() {
   const handleCloudWriteError = useCallback(
     (err: unknown) => {
       const message = extractSupabaseErrorMessage(err);
-      console.error('[NexOps Cloud Sync Error]', message, err);
+      console.error('[NexOps Cloud Sync Error]', message);
       setLastSyncError(message);
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setIsOnline(false);
@@ -1036,6 +1054,65 @@ export default function App() {
       setActiveSection('dashboard');
     }
   }, [activeSection, isSuperAdminOperator]);
+
+  // Resolve QR audit verification deep-links (?section=requests&requestId=... or ?report=official) after authentication
+  const appliedDeepLinkRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !authSession?.isAuthenticated ||
+      authSession.identityVerified === false ||
+      !isApprovedUser
+    ) {
+      return;
+    }
+
+    const search = window.location.search;
+    if (!search || appliedDeepLinkRef.current === search) return;
+
+    const params = new URLSearchParams(search);
+    const reqIdParam = params.get('requestId')?.trim() || '';
+    const sectionParam = params.get('section')?.trim() || '';
+    const deptParam = params.get('department')?.trim() || '';
+    const reportParam = params.get('report')?.trim() || '';
+
+    if (!reqIdParam && !sectionParam && !reportParam && !deptParam) {
+      return;
+    }
+
+    if (reqIdParam) {
+      const matchedReq = state.requests.find((r) => r.id === reqIdParam);
+      if (matchedReq) {
+        setActiveSection('requests');
+        setSelectedRequestId(matchedReq.id);
+        if (reportParam === 'official') {
+          setReportModalState({ open: true, requestId: matchedReq.id });
+        }
+        appliedDeepLinkRef.current = search;
+      } else if (!isHydrating) {
+        appliedDeepLinkRef.current = search;
+      }
+      return;
+    }
+
+    if (sectionParam === 'requests' || sectionParam === 'dashboard') {
+      setActiveSection(sectionParam);
+    }
+    if (deptParam && (deptParam === 'All' || branding.departments.includes(deptParam))) {
+      setDepartmentFilter(deptParam as Department | 'All');
+    }
+    if (reportParam === 'official') {
+      setReportModalState({ open: true, requestId: null });
+    }
+    appliedDeepLinkRef.current = search;
+  }, [
+    authSession?.isAuthenticated,
+    authSession?.identityVerified,
+    isApprovedUser,
+    isHydrating,
+    state.requests,
+    branding.departments,
+  ]);
 
   const handleSelectSection = useCallback(
     (section: NavSection) => {
@@ -2702,7 +2779,7 @@ export default function App() {
       createdAt: now,
       updatedAt: now,
       description: payload.description,
-      deliverableUrl: payload.deliverableUrl,
+      deliverableUrl: sanitizeExternalHttpUrl(payload.deliverableUrl) ?? '',
       projectId: payload.projectId,
       projectCode: payload.projectCode,
       projectName: payload.projectName,
@@ -2951,7 +3028,7 @@ export default function App() {
       priority: payload.priority,
       dueDate: payload.dueDate,
       description: payload.description,
-      deliverableUrl: payload.deliverableUrl,
+      deliverableUrl: sanitizeExternalHttpUrl(payload.deliverableUrl) ?? '',
       projectId: payload.projectId,
       projectCode: payload.projectCode,
       projectName: payload.projectName,
@@ -5371,6 +5448,11 @@ export default function App() {
 
   // Profile Digital Approval Sign-Off Title & Password Handlers
   const handleSaveSignOffTitle = (userId: string, signOffTitle: string) => {
+    if (userId !== currentUser.id && !isSuperAdminOperator) {
+      denyPermission('Update another employee sign-off title', 'Account Owner or Super Admin');
+      return;
+    }
+    const targetMember = state.teamMembers.find((m) => m.id === userId) ?? currentUser;
     const auditEntry: AuditEvent = {
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       requestId: 'PROFILE-SIGNOFF',
@@ -5379,7 +5461,7 @@ export default function App() {
       actorRole: currentUser.role,
       actorSignOffTitle: signOffTitle,
       actionType: 'Team Updated',
-      details: `Updated Digital Approval Sign-Off Title for ${currentUser.name} (${currentUser.employeeId}) to "${signOffTitle}".`,
+      details: `Updated Digital Approval Sign-Off Title for ${targetMember.name} (${targetMember.employeeId}) to "${signOffTitle}".`,
     };
     const nextMembers = state.teamMembers.map((m) =>
       m.id === userId ? { ...m, signOffTitle } : m,
@@ -5403,13 +5485,20 @@ export default function App() {
     userId: string,
     outOfOffice: boolean,
     delegateApproverId?: string,
+    oooMeta?: {
+      oooStartDate?: string;
+      oooEndDate?: string;
+      oooNote?: string;
+    },
   ) => {
+    if (userId !== currentUser.id && !isSuperAdminOperator) {
+      denyPermission('Update another employee out-of-office status', 'Account Owner or Super Admin');
+      return;
+    }
     const target = state.teamMembers.find((m) => m.id === userId) ?? currentUser;
     const delegate = delegateApproverId
-      ? state.teamMembers.find((m) => m.id === delegateApproverId)
+      ? state.teamMembers.find((m) => m.id === delegateApproverId && m.id !== userId)
       : undefined;
-
-    if (outOfOffice && !delegate) return;
 
     const now = new Date().toISOString();
     const reassignedIds: string[] = [];
@@ -5437,7 +5526,7 @@ export default function App() {
       }
 
       if (
-        !outOfOffice &&
+        (!outOfOffice || !delegate) &&
         req.delegatedFromReviewer?.trim().toLowerCase() === target.name.trim().toLowerCase()
       ) {
         reassignedIds.push(req.id);
@@ -5456,25 +5545,38 @@ export default function App() {
       return req;
     });
 
+    const cleanStart = outOfOffice ? oooMeta?.oooStartDate?.trim() || undefined : undefined;
+    const cleanEnd = outOfOffice ? oooMeta?.oooEndDate?.trim() || undefined : undefined;
+    const cleanNote = outOfOffice ? oooMeta?.oooNote?.trim() || undefined : undefined;
+
     const auditEntry = createAuditEvent(
       'PROFILE-DELEGATION',
       'Team Updated',
-      outOfOffice && delegate
-        ? `${target.name} enabled Out-of-Office mode. Delegated approvals to ${delegate.name} (${reassignedIds.length} pending item${reassignedIds.length === 1 ? '' : 's'} reassigned).`
-        : `${target.name} disabled Out-of-Office mode and resumed direct approval duties (${reassignedIds.length} item${reassignedIds.length === 1 ? '' : 's'} restored).`,
+      outOfOffice
+        ? `${target.name} enabled Out-of-Office Coverage Mode${
+            delegate
+              ? ` with cover ${delegate.name}${
+                  reassignedIds.length > 0
+                    ? ` (${reassignedIds.length} pending item${reassignedIds.length === 1 ? '' : 's'} reassigned)`
+                    : ''
+                }`
+              : ''
+          }.`
+        : `${target.name} disabled Out-of-Office Coverage Mode (${reassignedIds.length} item${reassignedIds.length === 1 ? '' : 's'} restored).`,
     );
 
-    const notification: AppNotification | null =
-      outOfOffice && delegate
-        ? {
-            id: `notif-ooo-${Date.now()}`,
-            title: `OOO Delegation Active · ${target.name}`,
-            message: `Approvals routed to ${delegate.name}${reassignedIds.length > 0 ? ` (${reassignedIds.length} pending transferred)` : ''}.`,
-            timestamp: now,
-            read: false,
-            severity: 'info',
-          }
-        : null;
+    const notification: AppNotification | null = outOfOffice
+      ? {
+          id: `notif-ooo-${Date.now()}`,
+          title: `OOO Coverage Active · ${target.name}`,
+          message: delegate
+            ? `Cover colleague: ${delegate.name}${reassignedIds.length > 0 ? ` (${reassignedIds.length} pending transferred)` : ''}.`
+            : cleanNote || 'Away coverage notice active across workspace.',
+          timestamp: now,
+          read: false,
+          severity: 'info',
+        }
+      : null;
 
     const nextMembers = state.teamMembers.map((m) =>
       m.id === userId
@@ -5483,6 +5585,9 @@ export default function App() {
             outOfOffice,
             delegateApproverId: outOfOffice && delegate ? delegate.id : undefined,
             delegateApproverName: outOfOffice && delegate ? delegate.name : undefined,
+            oooStartDate: cleanStart,
+            oooEndDate: cleanEnd,
+            oooNote: cleanNote,
           }
         : m,
     );
@@ -5502,6 +5607,9 @@ export default function App() {
           outOfOffice,
           delegateApproverId: outOfOffice && delegate ? delegate.id : undefined,
           delegateApproverName: outOfOffice && delegate ? delegate.name : undefined,
+          oooStartDate: cleanStart,
+          oooEndDate: cleanEnd,
+          oooNote: cleanNote,
         },
         auditEntry,
         nextMembers,
@@ -5512,11 +5620,70 @@ export default function App() {
     ]).catch(handleCloudWriteError);
 
     pushToast(
-      outOfOffice ? 'Out-of-Office Delegation Enabled' : 'Out-of-Office Disabled',
-      outOfOffice && delegate
-        ? `Approvals routed to ${delegate.name} (${reassignedIds.length} pending transferred).`
-        : 'Direct approval routing restored.',
+      outOfOffice ? 'Out-of-Office Coverage Active' : 'Out-of-Office Disabled',
+      outOfOffice
+        ? delegate
+          ? `Cover assigned to ${delegate.name}${reassignedIds.length > 0 ? ` (${reassignedIds.length} pending transferred)` : ''}.`
+          : 'Your OOO notice is now visible across Org Chart, Mail, and Team Chat.'
+        : 'Normal availability restored.',
       outOfOffice ? 'info' : 'success',
+    );
+  };
+
+  const handleUpdateReportingLine = (memberId: string, reportsToId?: string) => {
+    if (!isSuperAdminOperator) {
+      denyPermission('Update organizational reporting lines', 'Super Admin');
+      return;
+    }
+    const target = state.teamMembers.find((m) => m.id === memberId);
+    if (!target) return;
+    const manager =
+      reportsToId && reportsToId !== memberId
+        ? state.teamMembers.find((m) => m.id === reportsToId)
+        : undefined;
+
+    const auditEntry = createAuditEvent(
+      'ORG-REPORTING-LINE',
+      'Team Updated',
+      manager
+        ? `Assigned ${manager.name} (${manager.department}) as reporting lead for ${target.name}.`
+        : `Cleared explicit reporting lead for ${target.name} (auto department lead routing).`,
+    );
+
+    const nextMembers = state.teamMembers.map((m) =>
+      m.id === memberId
+        ? {
+            ...m,
+            reportsToId: manager ? manager.id : undefined,
+            reportsToName: manager ? manager.name : undefined,
+          }
+        : m,
+    );
+
+    setState((prev) => ({
+      ...prev,
+      teamMembers: nextMembers,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+
+    void dataService.team
+      .updateMember(
+        memberId,
+        {
+          reportsToId: manager ? manager.id : undefined,
+          reportsToName: manager ? manager.name : undefined,
+        },
+        auditEntry,
+        nextMembers,
+      )
+      .catch(handleCloudWriteError);
+
+    pushToast(
+      'Reporting Line Updated',
+      manager
+        ? `${target.name} now reports to ${manager.name}.`
+        : `${target.name} reverted to department lead routing.`,
+      'success',
     );
   };
 
@@ -6270,8 +6437,137 @@ export default function App() {
     setUserPreferences(defaults);
     saveUserPreferences(currentUser.email, defaults);
     setThemePreference('system');
-    pushToast('Preferences Restored', 'Reset personal settings to Calibri & System Auto defaults.', 'info');
+    pushToast('Preferences Restored', 'Reset personal settings to Calibri & System Auto defaults.', 'info', true);
   }, [currentUser.email, pushToast]);
+
+  const handleToggleFocusMode = useCallback(
+    (duration: FocusSnoozeDuration | 'off') => {
+      if (duration === 'off') {
+        const currentFocus = userPrefsRef.current.focusMode ?? DEFAULT_FOCUS_MODE;
+        const snoozedCount = (currentFocus.snoozedNotificationIds ?? []).length;
+        setUserPreferences((prev) => {
+          const prevFocus = prev.focusMode ?? DEFAULT_FOCUS_MODE;
+          const next: UserPreferences = {
+            ...prev,
+            focusMode: {
+              ...prevFocus,
+              enabled: false,
+              untilAt: undefined,
+            },
+          };
+          saveUserPreferences(currentUser.email, next);
+          return next;
+        });
+        pushToast(
+          'Focus Mode Ended',
+          snoozedCount > 0
+            ? `${snoozedCount} snoozed alert${snoozedCount === 1 ? '' : 's'} ready in Snoozed Catch-Up.`
+            : 'Real-time notifications resumed.',
+          'info',
+          true,
+        );
+        return;
+      }
+
+      const nowMs = Date.now();
+      const durationMs =
+        duration === '30m' ? 30 * 60 * 1000 : duration === '1h' ? 60 * 60 * 1000 : null;
+      const untilAt = durationMs ? new Date(nowMs + durationMs).toISOString() : undefined;
+
+      setUserPreferences((prev) => {
+        const next: UserPreferences = {
+          ...prev,
+          focusMode: {
+            enabled: true,
+            duration,
+            startedAt: new Date(nowMs).toISOString(),
+            untilAt,
+            snoozedNotificationIds: [],
+          },
+        };
+        saveUserPreferences(currentUser.email, next);
+        return next;
+      });
+
+      const label =
+        duration === '30m' ? '30 minutes' : duration === '1h' ? '1 hour' : 'until turned off';
+      pushToast(
+        'Focus / Do-Not-Disturb Active',
+        `Non-urgent alerts paused ${label}.`,
+        'info',
+        true,
+      );
+    },
+    [currentUser.email, pushToast],
+  );
+
+  const handleClearFocusCatchUp = useCallback(() => {
+    setUserPreferences((prev) => {
+      const prevFocus = prev.focusMode ?? DEFAULT_FOCUS_MODE;
+      const next: UserPreferences = {
+        ...prev,
+        focusMode: {
+          ...prevFocus,
+          snoozedNotificationIds: [],
+        },
+      };
+      saveUserPreferences(currentUser.email, next);
+      return next;
+    });
+  }, [currentUser.email]);
+
+  useEffect(() => {
+    const focus = userPreferences.focusMode;
+    if (!focus?.enabled || !focus.untilAt) return;
+    const msLeft = new Date(focus.untilAt).getTime() - Date.now();
+    if (msLeft <= 0) {
+      handleToggleFocusMode('off');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      handleToggleFocusMode('off');
+    }, msLeft);
+    return () => window.clearTimeout(timer);
+  }, [userPreferences.focusMode, handleToggleFocusMode]);
+
+  useEffect(() => {
+    const focus = userPreferences.focusMode;
+    if (!focus || !isFocusModeCurrentlyActive(focus) || !focus.startedAt) return;
+    const activatedMs = new Date(focus.startedAt).getTime();
+    if (Number.isNaN(activatedMs)) return;
+    const userEmail = currentUser.email.trim().toLowerCase();
+    const existingIds = new Set(focus.snoozedNotificationIds ?? []);
+    const newlySnoozed: string[] = [];
+
+    for (const n of state.notifications) {
+      if (existingIds.has(n.id)) continue;
+      if (n.recipientEmail && n.recipientEmail.trim().toLowerCase() !== userEmail) continue;
+      if (n.recipientRole && n.recipientRole !== 'all' && n.recipientRole !== currentUser.role) {
+        continue;
+      }
+      const ts = new Date(n.timestamp).getTime();
+      if (!Number.isNaN(ts) && ts >= activatedMs) {
+        newlySnoozed.push(n.id);
+      }
+    }
+
+    if (newlySnoozed.length === 0) return;
+    setUserPreferences((prev) => {
+      const prevFocus = prev.focusMode ?? DEFAULT_FOCUS_MODE;
+      const merged = Array.from(
+        new Set([...newlySnoozed, ...(prevFocus.snoozedNotificationIds ?? [])]),
+      ).slice(0, 50);
+      const next: UserPreferences = {
+        ...prev,
+        focusMode: {
+          ...prevFocus,
+          snoozedNotificationIds: merged,
+        },
+      };
+      saveUserPreferences(currentUser.email, next);
+      return next;
+    });
+  }, [state.notifications, userPreferences.focusMode, currentUser.email, currentUser.role]);
 
   const handleUpdatePassword = async (newPassword: string) => {
     await dataService.auth.updatePassword(newPassword, currentUser.email);
@@ -6409,6 +6705,15 @@ export default function App() {
     const sanitizedCc = payload.ccEmails
       .map((e) => e.trim().toLowerCase())
       .filter((e) => Boolean(e) && e.includes('@') && e !== 'all@nexops.company' && !e.startsWith('dept:'));
+    if (sanitizedTo.length === 0 && sanitizedCc.length === 0) {
+      pushToast('Recipient Required', 'Specify at least one valid corporate recipient email.', 'warning');
+      return;
+    }
+    const safeMeetUrl = payload.meetInvite?.url
+      ? sanitizeExternalHttpUrl(payload.meetInvite.url)
+      : null;
+    const safeMeetInvite =
+      payload.meetInvite && safeMeetUrl ? { ...payload.meetInvite, url: safeMeetUrl } : undefined;
     const messageId =
       payload.draftId || `mail-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const newMail: CorporateMailMessage = {
@@ -6425,7 +6730,7 @@ export default function App() {
       body: payload.body,
       status: 'sent',
       readBy: [selfEmailLower],
-      meetInvite: payload.meetInvite,
+      meetInvite: safeMeetInvite,
       deliveryMethod: payload.deliveryMethod,
       createdAt: now,
       updatedAt: now,
@@ -6601,6 +6906,9 @@ export default function App() {
       payload.roomType === 'dm'
         ? extractDmPeerEmail(payload.roomId, selfEmailLower)
         : undefined;
+    const safeChatMeetUrl = payload.meetInvite?.url
+      ? sanitizeExternalHttpUrl(payload.meetInvite.url)
+      : null;
     const msg: TeamChatMessage = {
       id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       roomId: payload.roomId,
@@ -6613,7 +6921,10 @@ export default function App() {
       senderRole: currentUser.role,
       senderDepartment: currentUser.department,
       body: payload.body,
-      meetInvite: payload.meetInvite,
+      meetInvite:
+        payload.meetInvite && safeChatMeetUrl
+          ? { ...payload.meetInvite, url: safeChatMeetUrl }
+          : undefined,
       readBy: [selfEmailLower],
       createdAt: now,
     };
@@ -6679,6 +6990,11 @@ export default function App() {
 
   const handleStartGoogleMeetSession = (payload: StartGoogleMeetPayload) => {
     if (!isApprovedUser) return;
+    const safeMeetUrl = sanitizeExternalHttpUrl(payload.meetUrl);
+    if (!safeMeetUrl) {
+      pushToast('Invalid Meeting Link', 'Please enter a valid http:// or https:// Google Meet link.', 'warning');
+      return;
+    }
     const now = new Date().toISOString();
     const maxNum = state.meetings.reduce((max, m) => {
       const match = m.code.match(/^MOM-\d{4}-(\d+)$/);
@@ -6693,8 +7009,8 @@ export default function App() {
       department: payload.department || currentUser.department,
       facilitator: currentUser.name,
       attendees: payload.attendees.length > 0 ? payload.attendees : [currentUser.name],
-      summary: `Google Meet video call launched from ${payload.sourceLabel}.\nMeet Link: ${payload.meetUrl}`,
-      decisions: [`Google Meet URL: ${payload.meetUrl}`],
+      summary: `Google Meet video call launched from ${payload.sourceLabel}.\nMeet Link: ${safeMeetUrl}`,
+      decisions: [`Google Meet URL: ${safeMeetUrl}`],
       actionItems: [],
       createdAt: now,
       updatedAt: now,
@@ -6703,7 +7019,7 @@ export default function App() {
     const auditEntry = createAuditEvent(
       code,
       'Meet Session Logged',
-      `${currentUser.name} started Google Meet "${payload.title}" (${payload.meetUrl}) from ${payload.sourceLabel} and logged MoM ${code}.`,
+      `${currentUser.name} started Google Meet "${payload.title}" (${safeMeetUrl}) from ${payload.sourceLabel} and logged MoM ${code}.`,
     );
 
     setState((prev) => ({
@@ -7052,6 +7368,11 @@ export default function App() {
     }
     const normalizedItem: DocumentVaultItem = {
       ...item,
+      url: sanitizeExternalHttpUrl(item.url) ?? undefined,
+      fileDataUrl:
+        item.sourceType === 'uploaded_file'
+          ? sanitizeSafeUploadDataUrl(item.fileDataUrl) ?? undefined
+          : undefined,
       workflowStatus: item.workflowStatus ?? (currentUser.role === 'Admin' ? 'Approved' : 'Submitted'),
       reviewedBy: currentUser.role === 'Admin' ? currentUser.name : item.reviewedBy,
       reviewedAt: currentUser.role === 'Admin' ? item.updatedAt : item.reviewedAt,
@@ -7136,6 +7457,14 @@ export default function App() {
       storageBucket: target.storageBucket,
       storagePath: target.storagePath,
     };
+    const safeNextUrl =
+      versionMeta.url !== undefined
+        ? sanitizeExternalHttpUrl(versionMeta.url) ?? undefined
+        : target.url;
+    const safeNextDataUrl =
+      versionMeta.fileDataUrl !== undefined
+        ? sanitizeSafeUploadDataUrl(versionMeta.fileDataUrl) ?? undefined
+        : target.fileDataUrl;
     const updatedDoc: DocumentVaultItem = {
       ...target,
       currentVersion: versionMeta.version.trim() || 'v1.1',
@@ -7144,11 +7473,11 @@ export default function App() {
         versionMeta.expiryDate !== undefined
           ? versionMeta.expiryDate.trim() || undefined
           : target.expiryDate,
-      url: versionMeta.url ?? target.url,
+      url: safeNextUrl,
       fileName: versionMeta.fileName ?? target.fileName,
       fileSize: versionMeta.fileSize ?? target.fileSize,
       mimeType: versionMeta.mimeType ?? target.mimeType,
-      fileDataUrl: versionMeta.fileDataUrl ?? target.fileDataUrl,
+      fileDataUrl: safeNextDataUrl,
       storageBucket: versionMeta.storageBucket ?? target.storageBucket,
       storagePath: versionMeta.storagePath ?? target.storagePath,
       storageProvider: versionMeta.storageProvider ?? target.storageProvider,
@@ -7801,6 +8130,12 @@ export default function App() {
   };
 
   const handleSelectNotification = (notification: AppNotification) => {
+    if (
+      notification.recipientEmail &&
+      notification.recipientEmail.trim().toLowerCase() !== currentUser.email.trim().toLowerCase()
+    ) {
+      return;
+    }
     void dataService.notifications.markRead(notification.id);
     setState((prev) => ({
       ...prev,
@@ -7937,7 +8272,7 @@ export default function App() {
         createdAt: now,
         updatedAt: now,
         description: row.description,
-        deliverableUrl: row.deliverableUrl,
+        deliverableUrl: sanitizeExternalHttpUrl(row.deliverableUrl) ?? '',
         checklist: row.checklist.map((item, cIdx) => ({
           id: `chk-${newId}-${cIdx + 1}`,
           label: item.label,
@@ -9151,6 +9486,9 @@ export default function App() {
             themePreference={themePreference}
             onToggleDarkMode={() => setThemePreference(isDarkMode ? 'light' : 'dark')}
             onSetThemePreference={setThemePreference}
+            focusMode={userPreferences.focusMode}
+            onToggleFocusMode={handleToggleFocusMode}
+            onClearFocusCatchUp={handleClearFocusCatchUp}
             viewport={viewport}
             onSelectWorkspaceTool={(tool) => {
               setActiveWorkspaceTool(tool);
@@ -9267,6 +9605,11 @@ export default function App() {
                     projects={state.projects}
                     attendanceLogs={state.attendanceLogs}
                     announcements={state.announcements}
+                    pendingEditorChanges={state.pendingEditorChanges}
+                    leaves={state.leaves}
+                    meetings={state.meetings}
+                    sops={state.sops}
+                    vaultDocuments={state.vaultDocuments}
                     activeRole={currentUser.role}
                     departments={branding.departments}
                     slaPolicy={branding.slaPolicy ?? DEFAULT_SLA_POLICY}
@@ -9278,6 +9621,7 @@ export default function App() {
                       setActiveSection('requests');
                     }}
                     onNavigateToProjects={() => setActiveSection('projects')}
+                    onNavigateToSection={handleSelectSection}
                     onOpenExecutiveReport={() =>
                       setReportModalState({ open: true, requestId: null })
                     }
@@ -9296,6 +9640,18 @@ export default function App() {
                     weatherUnit={userPreferences.weatherUnit}
                     timeFormat={userPreferences.timeFormat}
                     timezone={userPreferences.timezone}
+                  />
+                )}
+
+                {activeSection === 'org_chart' && (
+                  <OrgChartView
+                    teamMembers={state.teamMembers}
+                    departments={branding.departments}
+                    currentUser={currentUser}
+                    activeRole={currentUser.role}
+                    onlinePresenceKeys={onlinePresenceKeys}
+                    recentlyOfflineKeys={recentlyOfflineKeys}
+                    onUpdateReportingLine={handleUpdateReportingLine}
                   />
                 )}
 
@@ -9554,9 +9910,11 @@ export default function App() {
                 {activeSection === 'user_settings' && (
                   <UserSettingsView
                     currentUser={currentUser}
+                    teamMembers={state.teamMembers}
                     activeRole={currentUser.role}
                     departments={branding.departments}
                     vaultDocuments={state.vaultDocuments}
+                    notifications={state.notifications}
                     themePreference={themePreference}
                     isDarkMode={isDarkMode}
                     onSetThemePreference={setThemePreference}
@@ -9568,6 +9926,9 @@ export default function App() {
                     onRemoveAvatar={handleRemoveAvatar}
                     onSaveSignOffTitle={handleSaveSignOffTitle}
                     onUpdateDepartment={handleUpdateMemberDepartment}
+                    onSaveDelegation={handleSaveDelegation}
+                    onToggleFocusMode={handleToggleFocusMode}
+                    onClearFocusCatchUp={handleClearFocusCatchUp}
                     onUpdatePassword={handleUpdatePassword}
                     authSession={authSession}
                     onSignOutAllDevices={handleSignOutAllDevices}
@@ -9616,6 +9977,7 @@ export default function App() {
                     pendingEditorChanges={state.pendingEditorChanges}
                     onApproveEditorChange={handleApproveEditorChange}
                     onRejectEditorChange={handleRejectEditorChange}
+                    onOpenOrgChart={() => handleSelectSection('org_chart')}
                   />
                 )}
               </>
@@ -9747,6 +10109,7 @@ export default function App() {
           branding={branding}
           requests={state.requests}
           attendanceLogs={state.attendanceLogs}
+          teamMembers={state.teamMembers}
           initialRequestId={reportModalState.requestId}
           currentUser={currentUser}
           onClose={() => setReportModalState({ open: false, requestId: null })}

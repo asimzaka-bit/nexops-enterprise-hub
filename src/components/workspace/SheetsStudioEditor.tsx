@@ -170,10 +170,10 @@ function evaluateSheetFormula(
       return String(resolveNumeric(match));
     });
 
-    // Allow only safe arithmetic tokens
+    // Safe recursive-descent arithmetic evaluator (no dynamic code execution)
     if (/^[0-9+\-*/().\s]+$/.test(replaced)) {
-      const computed = Function(`"use strict"; return (${replaced});`)() as unknown;
-      if (typeof computed === 'number' && Number.isFinite(computed)) {
+      const computed = evaluateArithmeticExpression(replaced);
+      if (computed !== null && Number.isFinite(computed)) {
         return String(Math.round(computed * 10000) / 10000);
       }
       return '#ERR!';
@@ -182,6 +182,105 @@ function evaluateSheetFormula(
   } catch {
     return '#ERR!';
   }
+}
+
+function escapeSheetHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function evaluateArithmeticExpression(input: string): number | null {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if ('+-*/()'.includes(ch)) {
+      tokens.push(ch);
+      i += 1;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let numStr = '';
+      let dotCount = 0;
+      while (i < input.length && /[0-9.]/.test(input[i])) {
+        if (input[i] === '.') dotCount += 1;
+        if (dotCount > 1) return null;
+        numStr += input[i];
+        i += 1;
+      }
+      tokens.push(numStr);
+      continue;
+    }
+    return null;
+  }
+
+  let pos = 0;
+
+  const parseExpression = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+      const op = tokens[pos++];
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '/')) {
+      const op = tokens[pos++];
+      const right = parseFactor();
+      if (right === null) return null;
+      if (op === '/') {
+        if (right === 0) return null;
+        left = left / right;
+      } else {
+        left = left * right;
+      }
+    }
+    return left;
+  };
+
+  const parseFactor = (): number | null => {
+    if (pos >= tokens.length) return null;
+    const tok = tokens[pos];
+    if (tok === '+') {
+      pos += 1;
+      return parseFactor();
+    }
+    if (tok === '-') {
+      pos += 1;
+      const inner = parseFactor();
+      return inner === null ? null : -inner;
+    }
+    if (tok === '(') {
+      pos += 1;
+      const inner = parseExpression();
+      if (inner === null || tokens[pos] !== ')') return null;
+      pos += 1;
+      return inner;
+    }
+    const num = Number(tok);
+    if (!Number.isFinite(num)) return null;
+    pos += 1;
+    return num;
+  };
+
+  const result = parseExpression();
+  if (result === null || pos !== tokens.length) return null;
+  return result;
 }
 
 function formatDisplayValue(val: string, fmt?: SheetNumberFormat): string {
@@ -586,7 +685,7 @@ export function SheetsStudioEditor({
         );
         cellsHtml += `<td style="border:1px solid #cbd5e1;padding:5px 8px;font-weight:${
           cell?.style?.bold ? '700' : '400'
-        };">${val.replace(/</g, '&lt;')}</td>`;
+        };">${escapeSheetHtml(val)}</td>`;
       }
       tableRowsHtml += `<tr>${cellsHtml}</tr>`;
     }
@@ -600,7 +699,11 @@ export function SheetsStudioEditor({
     if (doc) {
       doc.open();
       doc.write(
-        `<!doctype html><html><head><title>${title} - ${activeSheet.name}</title><style>body{font-family:'Calibri','Carlito','Segoe UI',Arial,sans-serif;padding:24px;}table{border-collapse:collapse;width:100%;font-size:11pt;}</style></head><body><h2>${title} (${activeSheet.name})</h2><table>${tableRowsHtml}</table></body></html>`,
+        `<!doctype html><html><head><title>${escapeSheetHtml(title)} - ${escapeSheetHtml(
+          activeSheet.name,
+        )}</title><style>body{font-family:'Calibri','Carlito','Segoe UI',Arial,sans-serif;padding:24px;}table{border-collapse:collapse;width:100%;font-size:11pt;}</style></head><body><h2>${escapeSheetHtml(
+          title,
+        )} (${escapeSheetHtml(activeSheet.name)})</h2><table>${tableRowsHtml}</table></body></html>`,
       );
       doc.close();
       window.setTimeout(() => {
@@ -1044,7 +1147,7 @@ export function SheetsStudioEditor({
             value={filterText}
             onChange={(e) => setFilterText(e.target.value)}
             placeholder="Filter spreadsheet rows matching keyword..."
-            className="h-7 flex-1 rounded border border-amber-200 bg-white px-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none dark:border-amber-900/60 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="h-7 flex-1 rounded border border-amber-200 bg-white px-2.5 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:outline-none dark:border-amber-900/60 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400"
           />
           {filterText && (
             <button

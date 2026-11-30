@@ -50,6 +50,7 @@ import {
   isSuperAdminEmail,
   normalizeShiftRosters,
 } from '../utils/storage';
+import { DeadlineStatusBadge } from './StatusIndicator';
 
 export interface CreateLeavePayload {
   leaveType: LeaveType;
@@ -834,7 +835,7 @@ export function LeavesView({
                     setSummaryEndDate(next);
                   }
                 }}
-                className="bg-transparent font-mono text-xs text-white focus:outline-none"
+                className="bg-transparent font-mono text-xs text-white [color-scheme:dark] focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 text-xs">
@@ -845,7 +846,7 @@ export function LeavesView({
                 min={summaryStartDate}
                 value={summaryEndDate}
                 onChange={(e) => setSummaryEndDate(e.target.value)}
-                className="bg-transparent font-mono text-xs text-white focus:outline-none"
+                className="bg-transparent font-mono text-xs text-white [color-scheme:dark] focus:outline-none"
               />
             </div>
             {isAdmin && (
@@ -853,11 +854,13 @@ export function LeavesView({
                 aria-label="Filter summary by department"
                 value={summaryDept}
                 onChange={(e) => setSummaryDept(e.target.value)}
-                className="h-8 rounded-lg border border-white/20 bg-slate-800 px-2.5 text-xs font-medium text-white focus:outline-none"
+                className="h-8 rounded-lg border border-white/20 bg-slate-800 px-2.5 text-xs font-medium text-white [color-scheme:dark] focus:outline-none"
               >
-                <option value="All">All Departments</option>
+                <option value="All" className="bg-slate-900 text-white">
+                  All Departments
+                </option>
                 {departments.map((dept) => (
-                  <option key={dept} value={dept}>
+                  <option key={dept} value={dept} className="bg-slate-900 text-white">
                     {dept}
                   </option>
                 ))}
@@ -1091,7 +1094,7 @@ export function LeavesView({
                 value={attendanceSearch}
                 onChange={(e) => setAttendanceSearch(e.target.value)}
                 placeholder="Search staff or dept..."
-                className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+                className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
               />
             </div>
             <input
@@ -1240,7 +1243,7 @@ export function LeavesView({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search leave ID, employee, type..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 
@@ -1387,15 +1390,13 @@ export function LeavesView({
                       <td className="px-3 py-3.5 align-top whitespace-nowrap">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {getStatusBadge(leave.status)}
-                          {isLeavePendingOver24h(leave, nowTick.getTime()) && (
-                            <span
-                              title="Leave request pending review for more than 24 hours"
-                              className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-300"
-                            >
-                              <AlertTriangle className="h-3 w-3" />
-                              <span>SLA Overdue</span>
-                            </span>
-                          )}
+                          <DeadlineStatusBadge
+                            dueDate={leave.startDate}
+                            completed={!isOpenLeave}
+                            completedLabel={leave.status}
+                            slaBreached={isLeavePendingOver24h(leave, nowTick.getTime())}
+                            compact
+                          />
                         </div>
                         {leave.reviewerName && !isOpenLeave && (
                           <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">

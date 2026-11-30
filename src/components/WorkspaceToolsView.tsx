@@ -64,7 +64,11 @@ import {
   WorkspaceSavedLink,
   WorkspaceToolType,
 } from '../types/nexops';
-import { formatDateTime, isStrictWorkspaceEmailParticipant } from '../utils/storage';
+import {
+  formatDateTime,
+  isStrictWorkspaceEmailParticipant,
+  sanitizeExternalHttpUrl,
+} from '../utils/storage';
 import {
   GmailColorIcon,
   GoogleDocsColorIcon,
@@ -288,29 +292,39 @@ function renderLinkedEmailBody(text: string): ReactNode[] {
       parts.push(text.slice(lastIndex, match.index));
     }
     if (match[1] && match[2]) {
-      parts.push(
-        <a
-          key={`lnk-${keyIdx++}`}
-          href={match[2]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-medium text-[#0B57D0] underline hover:text-[#0842A0]"
-        >
-          {match[1]}
-        </a>,
-      );
+      const safeHref = sanitizeExternalHttpUrl(match[2]);
+      if (safeHref) {
+        parts.push(
+          <a
+            key={`lnk-${keyIdx++}`}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#0B57D0] underline hover:text-[#0842A0]"
+          >
+            {match[1]}
+          </a>,
+        );
+      } else {
+        parts.push(match[1]);
+      }
     } else if (match[3]) {
-      parts.push(
-        <a
-          key={`lnk-${keyIdx++}`}
-          href={match[3]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-medium text-[#0B57D0] underline hover:text-[#0842A0]"
-        >
-          {match[3]}
-        </a>,
-      );
+      const safeHref = sanitizeExternalHttpUrl(match[3]);
+      if (safeHref) {
+        parts.push(
+          <a
+            key={`lnk-${keyIdx++}`}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#0B57D0] underline hover:text-[#0842A0]"
+          >
+            {match[3]}
+          </a>,
+        );
+      } else {
+        parts.push(match[3]);
+      }
     }
     lastIndex = match.index + match[0].length;
   }
@@ -1307,7 +1321,7 @@ export function WorkspaceToolsView({
                   if (!e.target.value.trim()) setGmailSearchSubmitted('');
                 }}
                 placeholder="Search mail"
-                className="w-full bg-transparent text-sm text-[#1F1F1F] placeholder-[#444746] focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-400"
+                className="w-full bg-transparent text-sm text-[#1F1F1F] caret-[#1F1F1F] placeholder:text-slate-600 focus:outline-none dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400"
               />
               {gmailSearchInput && (
                 <button
@@ -2422,7 +2436,7 @@ export function WorkspaceToolsView({
                     value={docSearch}
                     onChange={(e) => setDocSearch(e.target.value)}
                     placeholder="Filter saved files..."
-                    className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#0B57D0] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-[#0B57D0] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                   />
                 </div>
 
@@ -2470,7 +2484,7 @@ export function WorkspaceToolsView({
                   value={adHocUrl}
                   onChange={(e) => setAdHocUrl(e.target.value)}
                   placeholder={`Open any ${docMeta.singular} URL inline...`}
-                  className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono text-[11px] text-slate-800 placeholder:text-slate-400 focus:border-[#0B57D0] focus:bg-white focus:outline-none sm:w-64 sm:flex-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-950"
+                  className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 font-mono text-[11px] text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-[#0B57D0] focus:bg-white focus:outline-none sm:w-64 sm:flex-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
                 />
                 <button
                   type="submit"
@@ -2763,21 +2777,35 @@ export function WorkspaceToolsView({
                 ) : (
                   <>
                     <div className="relative flex-1 bg-slate-100 dark:bg-slate-950">
-                      <iframe
-                        key={`${activeDocumentUrl}-${docViewMode}`}
-                        src={getGoogleEmbedUrl(
-                          docTool,
-                          activeDocumentUrl,
-                          docViewMode === 'preview' ? 'preview' : 'edit',
-                        )}
-                        title={activeDocumentTitle}
-                        className={
-                          viewerFullscreen
-                            ? 'h-full min-h-[calc(100vh-92px)] w-full border-0 bg-white'
-                            : 'h-[calc(100vh-300px)] min-h-[620px] w-full border-0 bg-white'
+                      {(() => {
+                        const safeEmbedUrl = sanitizeExternalHttpUrl(
+                          getGoogleEmbedUrl(
+                            docTool,
+                            activeDocumentUrl,
+                            docViewMode === 'preview' ? 'preview' : 'edit',
+                          ),
+                        );
+                        if (!safeEmbedUrl) {
+                          return (
+                            <div className="flex h-[420px] items-center justify-center p-6 text-xs text-slate-500 dark:text-slate-400">
+                              Unable to load document embed: URL must be a valid https:// address.
+                            </div>
+                          );
                         }
-                        allow="clipboard-read; clipboard-write"
-                      />
+                        return (
+                          <iframe
+                            key={`${activeDocumentUrl}-${docViewMode}`}
+                            src={safeEmbedUrl}
+                            title={activeDocumentTitle}
+                            className={
+                              viewerFullscreen
+                                ? 'h-full min-h-[calc(100vh-92px)] w-full border-0 bg-white'
+                                : 'h-[calc(100vh-300px)] min-h-[620px] w-full border-0 bg-white'
+                            }
+                            allow="clipboard-read; clipboard-write"
+                          />
+                        );
+                      })()}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
