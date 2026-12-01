@@ -1005,7 +1005,8 @@ export async function fetchGoogleFormStructure(formId: string): Promise<{
           required?: boolean;
           textQuestion?: { paragraph?: boolean };
           choiceQuestion?: { type?: 'RADIO' | 'CHECKBOX' | 'DROP_DOWN'; options?: { value?: string }[] };
-          dateQuestion?: unknown;
+          scaleQuestion?: { low?: number; high?: number; lowLabel?: string; highLabel?: string };
+          dateQuestion?: { includeTime?: boolean };
           timeQuestion?: unknown;
           fileUploadQuestion?: unknown;
         };
@@ -1021,6 +1022,10 @@ export async function fetchGoogleFormStructure(formId: string): Promise<{
     const q = item.questionItem?.question;
     let type: FormQuestionItem['type'] = 'short_answer';
     let options: string[] | undefined;
+    let scaleMin: number | undefined;
+    let scaleMax: number | undefined;
+    let scaleMinLabel: string | undefined;
+    let scaleMaxLabel: string | undefined;
 
     if (q?.textQuestion?.paragraph) type = 'paragraph';
     else if (q?.choiceQuestion) {
@@ -1030,7 +1035,15 @@ export async function fetchGoogleFormStructure(formId: string): Promise<{
       options = (q.choiceQuestion.options ?? [])
         .map((o) => o.value || '')
         .filter(Boolean);
-    } else if (q?.dateQuestion || q?.timeQuestion) {
+    } else if (q?.scaleQuestion) {
+      type = 'linear_scale';
+      scaleMin = q.scaleQuestion.low ?? 1;
+      scaleMax = q.scaleQuestion.high ?? 5;
+      scaleMinLabel = q.scaleQuestion.lowLabel;
+      scaleMaxLabel = q.scaleQuestion.highLabel;
+    } else if (q?.dateQuestion) {
+      type = q.dateQuestion.includeTime ? 'date_time' : 'date';
+    } else if (q?.timeQuestion) {
       type = 'date_time';
     } else if (q?.fileUploadQuestion) {
       type = 'file_upload';
@@ -1043,6 +1056,10 @@ export async function fetchGoogleFormStructure(formId: string): Promise<{
       type,
       required: Boolean(q?.required),
       options,
+      scaleMin,
+      scaleMax,
+      scaleMinLabel,
+      scaleMaxLabel,
     };
   });
 
@@ -1110,6 +1127,21 @@ export async function syncQuestionsToGoogleForm(
       questionPayload = {
         required: q.required,
         choiceQuestion: { type: choiceType, options: opts },
+      };
+    } else if (q.type === 'linear_scale') {
+      questionPayload = {
+        required: q.required,
+        scaleQuestion: {
+          low: q.scaleMin ?? 1,
+          high: q.scaleMax ?? 5,
+          ...(q.scaleMinLabel ? { lowLabel: q.scaleMinLabel } : {}),
+          ...(q.scaleMaxLabel ? { highLabel: q.scaleMaxLabel } : {}),
+        },
+      };
+    } else if (q.type === 'date') {
+      questionPayload = {
+        required: q.required,
+        dateQuestion: { includeTime: false, includeYear: true },
       };
     } else if (q.type === 'date_time') {
       questionPayload = {

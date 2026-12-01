@@ -538,6 +538,9 @@ export interface WorkspaceSavedLink {
 export interface DocStudioContent {
   html: string;
   defaultFont: string;
+  zoom?: number;
+  lineSpacing?: string;
+  docTitle?: string;
   updatedAt: string;
   updatedBy?: string;
 }
@@ -547,6 +550,10 @@ export type SheetNumberFormat = 'auto' | 'number' | 'currency' | 'percent' | 'da
 export interface SheetCellStyle {
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  wrap?: boolean;
+  fontFamily?: string;
+  fontSize?: number;
   align?: 'left' | 'center' | 'right';
   bgColor?: string;
   textColor?: string;
@@ -559,12 +566,20 @@ export interface SheetCellData {
   style?: SheetCellStyle;
 }
 
+export interface SheetMergeRange {
+  startRow: number;
+  startCol: number;
+  endRow: number;
+  endCol: number;
+}
+
 export interface SheetTabItem {
   id: string;
   name: string;
   rows: number;
   cols: number;
   cells: Record<string, SheetCellData>;
+  merges?: SheetMergeRange[];
 }
 
 export interface SheetStudioContent {
@@ -580,6 +595,8 @@ export type FormQuestionType =
   | 'multiple_choice'
   | 'checkboxes'
   | 'dropdown'
+  | 'linear_scale'
+  | 'date'
   | 'file_upload'
   | 'date_time';
 
@@ -590,6 +607,10 @@ export interface FormQuestionItem {
   required: boolean;
   options?: string[];
   description?: string;
+  scaleMin?: number;
+  scaleMax?: number;
+  scaleMinLabel?: string;
+  scaleMaxLabel?: string;
 }
 
 export interface FormSubmissionItem {
@@ -602,6 +623,7 @@ export interface FormSubmissionItem {
 export interface FormStudioContent {
   title: string;
   description: string;
+  accentColor?: string;
   questions: FormQuestionItem[];
   responses: FormSubmissionItem[];
   updatedAt: string;

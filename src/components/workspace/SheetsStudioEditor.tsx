@@ -5,9 +5,11 @@ import {
   ArrowDownZA,
   ArrowUpAZ,
   Bold,
+  ChevronDown,
   CloudDownload,
   CloudUpload,
   Columns3,
+  Combine,
   Download,
   Filter,
   Grid2x2,
@@ -18,11 +20,21 @@ import {
   Redo2,
   Rows3,
   Save,
-  Trash2,
+  Sparkles,
+  Underline,
   Undo2,
+  WrapText,
   X,
 } from 'lucide-react';
-import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { dataService } from '../../services/dataService';
 import {
   fetchGoogleSheetValues,
@@ -31,6 +43,7 @@ import {
 import {
   SheetCellData,
   SheetCellStyle,
+  SheetMergeRange,
   SheetNumberFormat,
   SheetStudioContent,
   SheetTabItem,
@@ -50,11 +63,29 @@ interface SheetsStudioEditorProps {
   ) => void;
 }
 
-const DEFAULT_ROWS = 20;
-const DEFAULT_COLS = 10;
+const DEFAULT_ROWS = 50;
+const DEFAULT_COLS = 26;
 
-const FILL_SWATCHES = ['', '#FEF9C3', '#DCFCE7', '#DBEAFE', '#FCE7F3', '#EDE9FE', '#F1F5F9'];
-const TEXT_SWATCHES = ['#1F1F1F', '#0B57D0', '#047857', '#B45309', '#DC2626', '#7C3AED'];
+const FILL_SWATCHES = [
+  '',
+  '#FEF9C3',
+  '#DCFCE7',
+  '#DBEAFE',
+  '#FCE7F3',
+  '#EDE9FE',
+  '#E2E8F0',
+  '#0F172A',
+];
+const TEXT_SWATCHES = ['#1F1F1F', '#0F172A', '#0B57D0', '#047857', '#B45309', '#DC2626', '#FFFFFF'];
+
+const SHEET_FONT_OPTIONS = [
+  { label: 'Calibri', value: "'Calibri', 'Carlito', 'Segoe UI', sans-serif" },
+  { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
+  { label: 'Segoe UI', value: '"Segoe UI", Tahoma, sans-serif' },
+  { label: 'Courier New', value: '"Courier New", Courier, monospace' },
+];
+
+const SHEET_FONT_SIZES = [9, 10, 11, 12, 14, 16, 18];
 
 function colIndexToLetter(index: number): string {
   let num = index + 1;
@@ -87,6 +118,14 @@ function parseCellKey(key: string): { row: number; col: number } | null {
 
 function makeCellKey(row: number, col: number): string {
   return `${colIndexToLetter(col)}${row + 1}`;
+}
+
+function isDarkHexColor(hex?: string): boolean {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return false;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 128;
 }
 
 function evaluateSheetFormula(
@@ -159,18 +198,17 @@ function evaluateSheetFormula(
       if (values.length === 0) return '0';
       if (fn === 'SUM') return String(values.reduce((acc, v) => acc + v, 0));
       if (fn === 'AVERAGE' || fn === 'AVG') {
-        return String(values.reduce((acc, v) => acc + v, 0) / values.length);
+        const avg = values.reduce((acc, v) => acc + v, 0) / values.length;
+        return String(Math.round(avg * 10000) / 10000);
       }
       if (fn === 'MIN') return String(Math.min(...values));
       if (fn === 'MAX') return String(Math.max(...values));
     }
 
-    // Replace cell references in arithmetic expression e.g. A1+B1*2
     const replaced = expr.replace(/\b([A-Za-z]+\d+)\b/g, (match) => {
       return String(resolveNumeric(match));
     });
 
-    // Safe recursive-descent arithmetic evaluator (no dynamic code execution)
     if (/^[0-9+\-*/().\s]+$/.test(replaced)) {
       const computed = evaluateArithmeticExpression(replaced);
       if (computed !== null && Number.isFinite(computed)) {
@@ -305,6 +343,108 @@ function formatDisplayValue(val: string, fmt?: SheetNumberFormat): string {
   return val;
 }
 
+interface SheetTemplateDef {
+  id: string;
+  label: string;
+  subtitle: string;
+  buildSheet: () => SheetTabItem;
+}
+
+const SHEET_TEMPLATES: SheetTemplateDef[] = [
+  {
+    id: 'blank',
+    label: 'Blank Spreadsheet (50×26)',
+    subtitle: 'Fresh A–Z × 50 row workbook',
+    buildSheet: () => ({
+      id: `sheet-${Date.now()}`,
+      name: 'Sheet1',
+      rows: DEFAULT_ROWS,
+      cols: DEFAULT_COLS,
+      cells: {},
+    }),
+  },
+  {
+    id: 'budget_tracker',
+    label: 'Department Budget Tracker',
+    subtitle: 'Allocated vs. actual spend with live =SUM() & variance formulas',
+    buildSheet: () => ({
+      id: `sheet-${Date.now()}`,
+      name: 'Budget Q4',
+      rows: DEFAULT_ROWS,
+      cols: DEFAULT_COLS,
+      merges: [{ startRow: 0, startCol: 0, endRow: 0, endCol: 4 }],
+      cells: {
+        A1: {
+          raw: 'NexOps Quarterly Budget Tracker',
+          style: { bold: true, fontSize: 14, bgColor: '#0F172A', textColor: '#FFFFFF', align: 'left' },
+        },
+        A2: { raw: 'Cost Center', style: { bold: true, bgColor: '#DBEAFE', textColor: '#0F172A', border: true } },
+        B2: { raw: 'Allocated', style: { bold: true, bgColor: '#DBEAFE', textColor: '#0F172A', align: 'right', border: true } },
+        C2: { raw: 'Spent MTD', style: { bold: true, bgColor: '#DBEAFE', textColor: '#0F172A', align: 'right', border: true } },
+        D2: { raw: 'Remaining', style: { bold: true, bgColor: '#DBEAFE', textColor: '#0F172A', align: 'right', border: true } },
+        E2: { raw: 'Utilization', style: { bold: true, bgColor: '#DBEAFE', textColor: '#0F172A', align: 'right', border: true } },
+
+        A3: { raw: 'Cloud Infrastructure', style: { border: true } },
+        B3: { raw: '18500', style: { numberFormat: 'currency', align: 'right', border: true } },
+        C3: { raw: '14200', style: { numberFormat: 'currency', align: 'right', border: true } },
+        D3: { raw: '=B3-C3', style: { numberFormat: 'currency', align: 'right', border: true } },
+        E3: { raw: '=C3/B3', style: { numberFormat: 'percent', align: 'right', border: true } },
+
+        A4: { raw: 'Security & Compliance', style: { border: true } },
+        B4: { raw: '12000', style: { numberFormat: 'currency', align: 'right', border: true } },
+        C4: { raw: '9600', style: { numberFormat: 'currency', align: 'right', border: true } },
+        D4: { raw: '=B4-C4', style: { numberFormat: 'currency', align: 'right', border: true } },
+        E4: { raw: '=C4/B4', style: { numberFormat: 'percent', align: 'right', border: true } },
+
+        A5: { raw: 'Team Tooling & Licenses', style: { border: true } },
+        B5: { raw: '8400', style: { numberFormat: 'currency', align: 'right', border: true } },
+        C5: { raw: '7150', style: { numberFormat: 'currency', align: 'right', border: true } },
+        D5: { raw: '=B5-C5', style: { numberFormat: 'currency', align: 'right', border: true } },
+        E5: { raw: '=C5/B5', style: { numberFormat: 'percent', align: 'right', border: true } },
+
+        A6: { raw: 'Total Budget', style: { bold: true, bgColor: '#DCFCE7', textColor: '#047857', border: true } },
+        B6: { raw: '=SUM(B3:B5)', style: { bold: true, numberFormat: 'currency', align: 'right', bgColor: '#DCFCE7', textColor: '#047857', border: true } },
+        C6: { raw: '=SUM(C3:C5)', style: { bold: true, numberFormat: 'currency', align: 'right', bgColor: '#DCFCE7', textColor: '#047857', border: true } },
+        D6: { raw: '=SUM(D3:D5)', style: { bold: true, numberFormat: 'currency', align: 'right', bgColor: '#DCFCE7', textColor: '#047857', border: true } },
+        E6: { raw: '=C6/B6', style: { bold: true, numberFormat: 'percent', align: 'right', bgColor: '#DCFCE7', textColor: '#047857', border: true } },
+      },
+    }),
+  },
+  {
+    id: 'kpi_scorecard',
+    label: 'Operations KPI Scorecard',
+    subtitle: 'Department SLA metrics with =AVERAGE() & =MAX() rollups',
+    buildSheet: () => ({
+      id: `sheet-${Date.now()}`,
+      name: 'KPI Scorecard',
+      rows: DEFAULT_ROWS,
+      cols: DEFAULT_COLS,
+      cells: {
+        A1: { raw: 'Department', style: { bold: true, bgColor: '#0F172A', textColor: '#FFFFFF', border: true } },
+        B1: { raw: 'Tickets Resolved', style: { bold: true, bgColor: '#0F172A', textColor: '#FFFFFF', align: 'right', border: true } },
+        C1: { raw: 'SLA Attainment', style: { bold: true, bgColor: '#0F172A', textColor: '#FFFFFF', align: 'right', border: true } },
+        D1: { raw: 'Avg Response (hrs)', style: { bold: true, bgColor: '#0F172A', textColor: '#FFFFFF', align: 'right', border: true } },
+        A2: { raw: 'IT Operations', style: { border: true } },
+        B2: { raw: '142', style: { numberFormat: 'number', align: 'right', border: true } },
+        C2: { raw: '0.96', style: { numberFormat: 'percent', align: 'right', border: true } },
+        D2: { raw: '1.8', style: { numberFormat: 'number', align: 'right', border: true } },
+        A3: { raw: 'Procurement', style: { border: true } },
+        B3: { raw: '88', style: { numberFormat: 'number', align: 'right', border: true } },
+        C3: { raw: '0.92', style: { numberFormat: 'percent', align: 'right', border: true } },
+        D3: { raw: '3.2', style: { numberFormat: 'number', align: 'right', border: true } },
+        A4: { raw: 'HR & Onboarding', style: { border: true } },
+        B4: { raw: '64', style: { numberFormat: 'number', align: 'right', border: true } },
+        C4: { raw: '0.98', style: { numberFormat: 'percent', align: 'right', border: true } },
+        D4: { raw: '2.1', style: { numberFormat: 'number', align: 'right', border: true } },
+        A5: { raw: 'Summary (Total / Avg)', style: { bold: true, bgColor: '#FEF9C3', border: true } },
+        B5: { raw: '=SUM(B2:B4)', style: { bold: true, numberFormat: 'number', align: 'right', bgColor: '#FEF9C3', border: true } },
+        C5: { raw: '=AVERAGE(C2:C4)', style: { bold: true, numberFormat: 'percent', align: 'right', bgColor: '#FEF9C3', border: true } },
+        D5: { raw: '=AVERAGE(D2:D4)', style: { bold: true, numberFormat: 'number', align: 'right', bgColor: '#FEF9C3', border: true } },
+      },
+    }),
+  },
+];
+
 function createInitialSheetContent(): SheetStudioContent {
   const firstId = `sheet-${Date.now()}`;
   return {
@@ -322,6 +462,14 @@ function createInitialSheetContent(): SheetStudioContent {
   };
 }
 
+function normalizeSheetDimensions(sheet: SheetTabItem): SheetTabItem {
+  return {
+    ...sheet,
+    rows: Math.max(sheet.rows || DEFAULT_ROWS, DEFAULT_ROWS),
+    cols: Math.max(sheet.cols || DEFAULT_COLS, DEFAULT_COLS),
+  };
+}
+
 export function SheetsStudioEditor({
   docId,
   title,
@@ -335,32 +483,39 @@ export function SheetsStudioEditor({
   const [undoStack, setUndoStack] = useState<SheetStudioContent[]>([]);
   const [redoStack, setRedoStack] = useState<SheetStudioContent[]>([]);
   const [selectedCell, setSelectedCell] = useState<string>('A1');
+  const [rangeEndCell, setRangeEndCell] = useState<string>('A1');
+  const [nameBoxInput, setNameBoxInput] = useState<string>('A1');
   const [editingCell, setEditingCell] = useState<string | null>(null);
   const [draftInput, setDraftInput] = useState<string>('');
   const [filterText, setFilterText] = useState<string>('');
   const [showFilterBar, setShowFilterBar] = useState(false);
+  const [showTemplatesMenu, setShowTemplatesMenu] = useState(false);
   const [renamingSheetId, setRenamingSheetId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [syncingGoogle, setSyncingGoogle] = useState(false);
 
+  const gridContainerRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     let active = true;
     const local = dataService.workspaceStudio.loadLocal<SheetStudioContent>('sheets', docId);
-    const initial = local?.sheets?.length ? local : createInitialSheetContent();
+    const initial = local?.sheets?.length
+      ? { ...local, sheets: local.sheets.map(normalizeSheetDimensions) }
+      : createInitialSheetContent();
     setWorkbook(initial);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedCell('A1');
+    setRangeEndCell('A1');
     setEditingCell(null);
 
     void dataService.workspaceStudio
       .fetchCloud<SheetStudioContent>('sheets', docId)
       .then((cloud) => {
         if (!active || !cloud?.sheets?.length) return;
-        setWorkbook(cloud);
+        setWorkbook({ ...cloud, sheets: cloud.sheets.map(normalizeSheetDimensions) });
       });
 
     return () => {
@@ -375,6 +530,27 @@ export function SheetsStudioEditor({
       workbook.sheets[0]
     );
   }, [workbook]);
+
+  const selectionBounds = useMemo(() => {
+    const p1 = parseCellKey(selectedCell) ?? { row: 0, col: 0 };
+    const p2 = parseCellKey(rangeEndCell) ?? p1;
+    return {
+      startRow: Math.min(p1.row, p2.row),
+      endRow: Math.max(p1.row, p2.row),
+      startCol: Math.min(p1.col, p2.col),
+      endCol: Math.max(p1.col, p2.col),
+    };
+  }, [rangeEndCell, selectedCell]);
+
+  const selectionLabel = useMemo(() => {
+    const startRef = makeCellKey(selectionBounds.startRow, selectionBounds.startCol);
+    const endRef = makeCellKey(selectionBounds.endRow, selectionBounds.endCol);
+    return startRef === endRef ? startRef : `${startRef}:${endRef}`;
+  }, [selectionBounds]);
+
+  useEffect(() => {
+    setNameBoxInput(selectionLabel);
+  }, [selectionLabel]);
 
   const persistWorkbook = useCallback(
     async (next: SheetStudioContent) => {
@@ -459,21 +635,72 @@ export function SheetsStudioEditor({
   const toggleCellStyle = (patch: Partial<SheetCellStyle>) => {
     if (readOnly) return;
     updateActiveSheet((sheet) => {
-      const existing = sheet.cells[selectedCell] ?? { raw: '' };
-      return {
-        ...sheet,
-        cells: {
-          ...sheet.cells,
-          [selectedCell]: {
+      const nextCells = { ...sheet.cells };
+      for (let r = selectionBounds.startRow; r <= selectionBounds.endRow; r += 1) {
+        for (let c = selectionBounds.startCol; c <= selectionBounds.endCol; c += 1) {
+          const key = makeCellKey(r, c);
+          const existing = nextCells[key] ?? { raw: '' };
+          nextCells[key] = {
             ...existing,
             style: {
               ...existing.style,
               ...patch,
             },
-          },
-        },
+          };
+        }
+      }
+      return {
+        ...sheet,
+        cells: nextCells,
       };
     });
+  };
+
+  const handleToggleMerge = () => {
+    if (readOnly) return;
+    const { startRow, startCol, endRow, endCol } = selectionBounds;
+    const existingMerges = activeSheet.merges ?? [];
+    const matchingIdx = existingMerges.findIndex(
+      (m) =>
+        m.startRow <= startRow &&
+        m.endRow >= endRow &&
+        m.startCol <= startCol &&
+        m.endCol >= endCol,
+    );
+
+    if (matchingIdx >= 0) {
+      updateActiveSheet((sheet) => ({
+        ...sheet,
+        merges: (sheet.merges ?? []).filter((_, idx) => idx !== matchingIdx),
+      }));
+      onNotify('Cells Unmerged', `Unmerged range ${selectionLabel}.`, 'info');
+      return;
+    }
+
+    if (startRow === endRow && startCol === endCol) {
+      onNotify(
+        'Select Multiple Cells to Merge',
+        'Hold Shift and click another cell (e.g. A1 to C1) before clicking Merge.',
+        'info',
+      );
+      return;
+    }
+
+    const newMerge: SheetMergeRange = { startRow, startCol, endRow, endCol };
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      merges: [
+        ...(sheet.merges ?? []).filter(
+          (m) =>
+            m.endRow < startRow ||
+            m.startRow > endRow ||
+            m.endCol < startCol ||
+            m.startCol > endCol,
+        ),
+        newMerge,
+      ],
+    }));
+    onNotify('Cells Merged', `Merged ${selectionLabel}.`, 'success');
   };
 
   const moveSelection = (dRow: number, dCol: number) => {
@@ -481,7 +708,9 @@ export function SheetsStudioEditor({
     if (!pos) return;
     const nextR = Math.max(0, Math.min(activeSheet.rows - 1, pos.row + dRow));
     const nextC = Math.max(0, Math.min(activeSheet.cols - 1, pos.col + dCol));
-    setSelectedCell(makeCellKey(nextR, nextC));
+    const nextKey = makeCellKey(nextR, nextC);
+    setSelectedCell(nextKey);
+    setRangeEndCell(nextKey);
   };
 
   const handleCellKeyDown = (e: KeyboardEvent<HTMLInputElement>, key: string) => {
@@ -490,14 +719,99 @@ export function SheetsStudioEditor({
       commitCellValue(key, draftInput);
       setEditingCell(null);
       moveSelection(1, 0);
+      gridContainerRef.current?.focus();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       commitCellValue(key, draftInput);
       setEditingCell(null);
       moveSelection(0, e.shiftKey ? -1 : 1);
+      gridContainerRef.current?.focus();
     } else if (e.key === 'Escape') {
       setEditingCell(null);
+      gridContainerRef.current?.focus();
     }
+  };
+
+  const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (editingCell) return;
+    const tag = (e.target as HTMLElement)?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveSelection(-1, 0);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      moveSelection(1, 0);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      moveSelection(0, -1);
+    } else if (e.key === 'ArrowRight' || e.key === 'Tab') {
+      e.preventDefault();
+      moveSelection(0, e.shiftKey ? -1 : 1);
+    } else if (!readOnly && (e.key === 'Enter' || e.key === 'F2')) {
+      e.preventDefault();
+      setEditingCell(selectedCell);
+      setDraftInput(activeSheet.cells[selectedCell]?.raw ?? '');
+    } else if (!readOnly && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault();
+      updateActiveSheet((sheet) => {
+        const nextCells = { ...sheet.cells };
+        for (let r = selectionBounds.startRow; r <= selectionBounds.endRow; r += 1) {
+          for (let c = selectionBounds.startCol; c <= selectionBounds.endCol; c += 1) {
+            const k = makeCellKey(r, c);
+            const prev = nextCells[k];
+            if (prev?.style) {
+              nextCells[k] = { raw: '', style: prev.style };
+            } else {
+              delete nextCells[k];
+            }
+          }
+        }
+        return { ...sheet, cells: nextCells };
+      });
+    } else if (
+      !readOnly &&
+      e.key.length === 1 &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey
+    ) {
+      e.preventDefault();
+      setEditingCell(selectedCell);
+      setDraftInput(e.key);
+    }
+  };
+
+  const handleNameBoxSubmit = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const parts = nameBoxInput.trim().toUpperCase().split(':');
+    const startPos = parseCellKey(parts[0]);
+    if (!startPos) {
+      setNameBoxInput(selectionLabel);
+      return;
+    }
+    const clampedR = Math.max(0, Math.min(activeSheet.rows - 1, startPos.row));
+    const clampedC = Math.max(0, Math.min(activeSheet.cols - 1, startPos.col));
+    const startKey = makeCellKey(clampedR, clampedC);
+    setSelectedCell(startKey);
+    if (parts[1]) {
+      const endPos = parseCellKey(parts[1]);
+      if (endPos) {
+        setRangeEndCell(
+          makeCellKey(
+            Math.max(0, Math.min(activeSheet.rows - 1, endPos.row)),
+            Math.max(0, Math.min(activeSheet.cols - 1, endPos.col)),
+          ),
+        );
+      } else {
+        setRangeEndCell(startKey);
+      }
+    } else {
+      setRangeEndCell(startKey);
+    }
+    gridContainerRef.current?.focus();
   };
 
   const handleInsertRow = (offset: 0 | 1) => {
@@ -567,7 +881,6 @@ export function SheetsStudioEditor({
     const pos = parseCellKey(selectedCell) ?? { row: 0, col: 0 };
     const sortCol = pos.col;
     updateActiveSheet((sheet) => {
-      // Keep row 0 if it looks like a header and there's data below, or sort rows 1..rows-1 when row 0 has headers
       const startRow = 1;
       const rowData: { origRow: number; rowCells: Record<number, SheetCellData>; sortVal: string }[] = [];
       for (let r = startRow; r < sheet.rows; r += 1) {
@@ -598,7 +911,6 @@ export function SheetsStudioEditor({
       });
 
       const nextCells: Record<string, SheetCellData> = {};
-      // Preserve row 0 header
       for (let c = 0; c < sheet.cols; c += 1) {
         const headerCell = sheet.cells[makeCellKey(0, c)];
         if (headerCell) nextCells[makeCellKey(0, c)] = headerCell;
@@ -619,6 +931,21 @@ export function SheetsStudioEditor({
     );
   };
 
+  const handleApplySheetTemplate = (tpl: SheetTemplateDef) => {
+    if (readOnly) return;
+    const built = tpl.buildSheet();
+    commitWorkbookChange((prev) => ({
+      ...prev,
+      sheets: prev.sheets.map((s) =>
+        s.id === activeSheet.id ? { ...built, id: s.id } : s,
+      ),
+    }));
+    setSelectedCell('A1');
+    setRangeEndCell('A1');
+    setShowTemplatesMenu(false);
+    onNotify('Sheet Template Applied', `Loaded "${tpl.label}" into active tab.`, 'success');
+  };
+
   const handleAddSheetTab = () => {
     if (readOnly) return;
     const nextNum = workbook.sheets.length + 1;
@@ -634,6 +961,8 @@ export function SheetsStudioEditor({
       activeSheetId: newTab.id,
       sheets: [...prev.sheets, newTab],
     }));
+    setSelectedCell('A1');
+    setRangeEndCell('A1');
   };
 
   const handleDeleteSheetTab = (tabId: string) => {
@@ -642,8 +971,7 @@ export function SheetsStudioEditor({
       const remaining = prev.sheets.filter((s) => s.id !== tabId);
       return {
         ...prev,
-        activeSheetId:
-          prev.activeSheetId === tabId ? remaining[0].id : prev.activeSheetId,
+        activeSheetId: prev.activeSheetId === tabId ? remaining[0].id : prev.activeSheetId,
         sheets: remaining,
       };
     });
@@ -675,6 +1003,7 @@ export function SheetsStudioEditor({
   const handlePrint = () => {
     let tableRowsHtml = '';
     for (let r = 0; r < activeSheet.rows; r += 1) {
+      let rowHasContent = false;
       let cellsHtml = '';
       for (let c = 0; c < activeSheet.cols; c += 1) {
         const key = makeCellKey(r, c);
@@ -683,11 +1012,14 @@ export function SheetsStudioEditor({
           evaluateSheetFormula(key, activeSheet.cells),
           cell?.style?.numberFormat,
         );
+        if (val) rowHasContent = true;
         cellsHtml += `<td style="border:1px solid #cbd5e1;padding:5px 8px;font-weight:${
           cell?.style?.bold ? '700' : '400'
         };">${escapeSheetHtml(val)}</td>`;
       }
-      tableRowsHtml += `<tr>${cellsHtml}</tr>`;
+      if (rowHasContent || r < 12) {
+        tableRowsHtml += `<tr>${cellsHtml}</tr>`;
+      }
     }
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
@@ -701,7 +1033,7 @@ export function SheetsStudioEditor({
       doc.write(
         `<!doctype html><html><head><title>${escapeSheetHtml(title)} - ${escapeSheetHtml(
           activeSheet.name,
-        )}</title><style>body{font-family:'Calibri','Carlito','Segoe UI',Arial,sans-serif;padding:24px;}table{border-collapse:collapse;width:100%;font-size:11pt;}</style></head><body><h2>${escapeSheetHtml(
+        )}</title><style>body{font-family:'Calibri','Carlito','Segoe UI',Arial,sans-serif;padding:24px;}table{border-collapse:collapse;width:100%;font-size:10pt;}</style></head><body><h2>${escapeSheetHtml(
           title,
         )} (${escapeSheetHtml(activeSheet.name)})</h2><table>${tableRowsHtml}</table></body></html>`,
       );
@@ -735,7 +1067,13 @@ export function SheetsStudioEditor({
           ...prev,
           sheets: prev.sheets.map((s) =>
             s.id === activeSheet.id
-              ? { ...s, name: res.sheetName || s.name, rows: rowCount, cols: colCount, cells: nextCells }
+              ? {
+                  ...s,
+                  name: res.sheetName || s.name,
+                  rows: rowCount,
+                  cols: colCount,
+                  cells: nextCells,
+                }
               : s,
           ),
         }),
@@ -809,8 +1147,27 @@ export function SheetsStudioEditor({
 
   const activeColIdx = (parseCellKey(selectedCell) ?? { col: 0 }).col;
 
+  const mergeLookup = useMemo(() => {
+    const anchors = new Map<string, { colSpan: number; rowSpan: number }>();
+    const covered = new Set<string>();
+    for (const m of activeSheet.merges ?? []) {
+      const anchorKey = makeCellKey(m.startRow, m.startCol);
+      anchors.set(anchorKey, {
+        colSpan: Math.max(1, m.endCol - m.startCol + 1),
+        rowSpan: Math.max(1, m.endRow - m.startRow + 1),
+      });
+      for (let r = m.startRow; r <= m.endRow; r += 1) {
+        for (let c = m.startCol; c <= m.endCol; c += 1) {
+          const k = makeCellKey(r, c);
+          if (k !== anchorKey) covered.add(k);
+        }
+      }
+    }
+    return { anchors, covered };
+  }, [activeSheet.merges]);
+
   return (
-    <div className="flex flex-col bg-white dark:bg-slate-900">
+    <div className="flex min-w-0 max-w-full flex-col bg-white dark:bg-slate-900">
       {/* Spreadsheet Toolbar */}
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-[#EDF2FA] px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
         {!readOnly ? (
@@ -861,6 +1218,42 @@ export function SheetsStudioEditor({
 
         {!readOnly && (
           <>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowTemplatesMenu((p) => !p)}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-[#0F172A] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#0F9D58] dark:text-emerald-400" />
+                <span>Templates</span>
+                <ChevronDown className="h-3 w-3 opacity-70" />
+              </button>
+              {showTemplatesMenu && (
+                <div className="absolute top-10 left-0 z-30 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <p className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Spreadsheet Templates
+                  </p>
+                  <div className="mt-1 space-y-1">
+                    {SHEET_TEMPLATES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleApplySheetTemplate(tpl)}
+                        className="w-full rounded-lg px-2.5 py-2 text-left hover:bg-emerald-50 dark:hover:bg-slate-800"
+                      >
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {tpl.label}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {tpl.subtitle}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
 
             {/* Number Formatting */}
@@ -877,6 +1270,33 @@ export function SheetsStudioEditor({
               <option value="currency">Currency ($)</option>
               <option value="percent">Percent (%)</option>
               <option value="date">Date</option>
+            </select>
+
+            {/* Font Family & Size */}
+            <select
+              aria-label="Cell font"
+              value={selectedCellData?.style?.fontFamily || SHEET_FONT_OPTIONS[0].value}
+              onChange={(e) => toggleCellStyle({ fontFamily: e.target.value })}
+              className="h-8 max-w-[100px] rounded-md border border-slate-200 bg-white px-1.5 text-xs font-medium text-[#1F1F1F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              {SHEET_FONT_OPTIONS.map((f) => (
+                <option key={f.label} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Cell font size"
+              value={selectedCellData?.style?.fontSize || 11}
+              onChange={(e) => toggleCellStyle({ fontSize: Number(e.target.value) })}
+              className="h-8 rounded-md border border-slate-200 bg-white px-1.5 text-xs font-medium text-[#1F1F1F] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              {SHEET_FONT_SIZES.map((sz) => (
+                <option key={sz} value={sz}>
+                  {sz}
+                </option>
+              ))}
             </select>
 
             <div className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
@@ -907,8 +1327,20 @@ export function SheetsStudioEditor({
             </button>
             <button
               type="button"
+              onClick={() => toggleCellStyle({ underline: !selectedCellData?.style?.underline })}
+              title="Underline"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md ${
+                selectedCellData?.style?.underline
+                  ? 'bg-[#D3E3FD] text-[#0B57D0] dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-[#1F1F1F] hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Underline className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => toggleCellStyle({ border: !selectedCellData?.style?.border })}
-              title="Toggle Cell Border"
+              title="Toggle Cell Borders"
               className={`inline-flex h-8 w-8 items-center justify-center rounded-md ${
                 selectedCellData?.style?.border
                   ? 'bg-[#D3E3FD] text-[#0B57D0] dark:bg-indigo-950/70 dark:text-indigo-300'
@@ -916,6 +1348,26 @@ export function SheetsStudioEditor({
               }`}
             >
               <Grid2x2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleCellStyle({ wrap: !selectedCellData?.style?.wrap })}
+              title="Toggle Text Wrap"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md ${
+                selectedCellData?.style?.wrap
+                  ? 'bg-[#D3E3FD] text-[#0B57D0] dark:bg-indigo-950/70 dark:text-indigo-300'
+                  : 'text-[#1F1F1F] hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800'
+              }`}
+            >
+              <WrapText className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleMerge}
+              title="Merge / Unmerge Selected Range (Shift+Click cells)"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#1F1F1F] hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Combine className="h-4 w-4" />
             </button>
 
             {/* Text Color Swatches */}
@@ -926,7 +1378,7 @@ export function SheetsStudioEditor({
                   type="button"
                   onClick={() => toggleCellStyle({ textColor: clr })}
                   title={`Text ${clr}`}
-                  className="h-3.5 w-3.5 rounded-full border border-slate-200 dark:border-slate-700"
+                  className="h-3.5 w-3.5 rounded-full border border-slate-300 dark:border-slate-600"
                   style={{ backgroundColor: clr }}
                 />
               ))}
@@ -1099,12 +1551,21 @@ export function SheetsStudioEditor({
         </div>
       </div>
 
-      {/* Formula Bar (fx) */}
+      {/* Name Box & Formula Bar (fx) */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900">
-        <span className="inline-flex h-7 min-w-[54px] items-center justify-center rounded border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
-          {selectedCell}
+        <input
+          type="text"
+          aria-label="Name Box (active cell reference)"
+          title="Type cell reference (e.g. D15 or A1:C1) and press Enter"
+          value={nameBoxInput}
+          onChange={(e) => setNameBoxInput(e.target.value.toUpperCase())}
+          onKeyDown={handleNameBoxSubmit}
+          onBlur={() => setNameBoxInput(selectionLabel)}
+          className="h-7 w-20 rounded border border-slate-200 bg-slate-50 px-2 text-center font-mono text-xs font-bold text-slate-900 caret-slate-900 focus:border-[#0F9D58] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:caret-slate-50 dark:focus:bg-slate-950"
+        />
+        <span className="font-serif text-sm font-bold italic text-emerald-700 dark:text-emerald-400">
+          fx
         </span>
-        <span className="font-serif text-sm font-bold italic text-emerald-700 dark:text-emerald-400">fx</span>
         <input
           type="text"
           readOnly={readOnly}
@@ -1115,8 +1576,21 @@ export function SheetsStudioEditor({
             setDraftInput(e.target.value);
             commitCellValue(selectedCell, e.target.value);
           }}
-          placeholder={readOnly ? '' : 'Enter value or formula (e.g. =SUM(A1:A5), =AVERAGE(B1:B10), =A1+B1)'}
-          className="h-7 min-w-[200px] flex-1 rounded border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F9D58] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitCellValue(selectedCell, e.currentTarget.value);
+              setEditingCell(null);
+              moveSelection(1, 0);
+              gridContainerRef.current?.focus();
+            }
+          }}
+          placeholder={
+            readOnly
+              ? ''
+              : 'Enter value or formula (e.g. =SUM(B3:B5), =AVERAGE(C2:C4), =B2*C2)'
+          }
+          className="h-7 min-w-[180px] flex-1 rounded border border-slate-200 bg-white px-2.5 font-mono text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-[#0F9D58] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400"
         />
         {!readOnly && (
           <div className="hidden items-center gap-1 lg:flex">
@@ -1129,7 +1603,7 @@ export function SheetsStudioEditor({
                   setDraftInput(fn);
                   commitCellValue(selectedCell, fn);
                 }}
-                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 hover:bg-emerald-50 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
               >
                 {fn}
               </button>
@@ -1161,18 +1635,24 @@ export function SheetsStudioEditor({
         </div>
       )}
 
-      {/* Spreadsheet Grid */}
-      <div className="max-h-[520px] overflow-auto bg-slate-100 dark:bg-slate-950">
+      {/* Spreadsheet Grid (Contained Scrollable Viewport) */}
+      <div
+        ref={gridContainerRef}
+        tabIndex={0}
+        onKeyDown={handleGridKeyDown}
+        className="max-h-[540px] w-full min-w-0 overflow-auto bg-slate-100 focus:outline-none dark:bg-slate-950"
+      >
         <table className="border-collapse bg-white text-xs dark:bg-slate-900">
           <thead className="sticky top-0 z-10 bg-[#F8F9FA] dark:bg-slate-950">
             <tr>
               <th className="sticky left-0 z-20 h-7 w-11 border border-slate-300 bg-[#F1F3F4] text-center font-mono text-[11px] font-semibold text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400" />
               {Array.from({ length: activeSheet.cols }).map((_, c) => {
-                const isActiveCol = activeColIdx === c;
+                const isActiveCol =
+                  c >= selectionBounds.startCol && c <= selectionBounds.endCol;
                 return (
                   <th
                     key={c}
-                    className={`h-7 min-w-[110px] border border-slate-300 px-2 text-center font-mono text-[11px] font-semibold dark:border-slate-700 ${
+                    className={`h-7 min-w-[104px] border border-slate-300 px-2 text-center font-mono text-[11px] font-semibold dark:border-slate-700 ${
                       isActiveCol
                         ? 'bg-[#D3E3FD] text-[#0B57D0] dark:bg-indigo-950/80 dark:text-indigo-300'
                         : 'text-slate-600 dark:text-slate-400'
@@ -1185,70 +1665,117 @@ export function SheetsStudioEditor({
             </tr>
           </thead>
           <tbody>
-            {visibleRowIndices.map((r) => (
-              <tr key={r}>
-                <td className="sticky left-0 z-10 h-7 w-11 border border-slate-300 bg-[#F1F3F4] text-center font-mono text-[11px] font-semibold text-slate-600 select-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
-                  {r + 1}
-                </td>
-                {Array.from({ length: activeSheet.cols }).map((_, c) => {
-                  const key = makeCellKey(r, c);
-                  const cell = activeSheet.cells[key];
-                  const isSelected = selectedCell === key;
-                  const isEditing = !readOnly && editingCell === key;
-                  const evaluated = evaluateSheetFormula(key, activeSheet.cells);
-                  const display = formatDisplayValue(evaluated, cell?.style?.numberFormat);
+            {visibleRowIndices.map((r) => {
+              const isActiveRow =
+                r >= selectionBounds.startRow && r <= selectionBounds.endRow;
+              return (
+                <tr key={r}>
+                  <td
+                    className={`sticky left-0 z-10 h-7 w-11 border border-slate-300 text-center font-mono text-[11px] font-semibold select-none dark:border-slate-700 ${
+                      isActiveRow
+                        ? 'bg-[#D3E3FD] text-[#0B57D0] dark:bg-indigo-950/80 dark:text-indigo-300'
+                        : 'bg-[#F1F3F4] text-slate-600 dark:bg-slate-900 dark:text-slate-400'
+                    }`}
+                  >
+                    {r + 1}
+                  </td>
+                  {Array.from({ length: activeSheet.cols }).map((_, c) => {
+                    const key = makeCellKey(r, c);
+                    if (mergeLookup.covered.has(key)) return null;
 
-                  return (
-                    <td
-                      key={key}
-                      onClick={() => {
-                        if (editingCell && editingCell !== key) {
-                          commitCellValue(editingCell, draftInput);
-                          setEditingCell(null);
-                        }
-                        setSelectedCell(key);
-                      }}
-                      onDoubleClick={() => {
-                        if (readOnly) return;
-                        setSelectedCell(key);
-                        setEditingCell(key);
-                        setDraftInput(cell?.raw ?? '');
-                      }}
-                      style={{
-                        backgroundColor: cell?.style?.bgColor || undefined,
-                        color: cell?.style?.textColor || (cell?.style?.bgColor ? '#1F1F1F' : undefined),
-                        fontWeight: cell?.style?.bold ? 700 : 400,
-                        fontStyle: cell?.style?.italic ? 'italic' : 'normal',
-                        textAlign: cell?.style?.align || (r === 0 ? 'left' : 'left'),
-                        boxShadow: cell?.style?.border
-                          ? 'inset 0 0 0 1px rgba(100,116,139,0.75)'
-                          : undefined,
-                      }}
-                      className={`h-7 min-w-[110px] max-w-[220px] border border-slate-200 px-2 py-0.5 text-[#1F1F1F] select-none dark:border-slate-800 dark:text-slate-100 ${
-                        isSelected ? 'outline-2 -outline-offset-2 outline-[#0F9D58]' : ''
-                      }`}
-                    >
-                      {isEditing ? (
-                        <input
-                          autoFocus
-                          type="text"
-                          value={draftInput}
-                          onChange={(e) => setDraftInput(e.target.value)}
-                          onBlur={() => {
-                            commitCellValue(key, draftInput);
+                    const span = mergeLookup.anchors.get(key);
+                    const cell = activeSheet.cells[key];
+                    const isPrimarySelected = selectedCell === key;
+                    const isInRange =
+                      r >= selectionBounds.startRow &&
+                      r <= selectionBounds.endRow &&
+                      c >= selectionBounds.startCol &&
+                      c <= selectionBounds.endCol;
+                    const isEditing = !readOnly && editingCell === key;
+                    const evaluated = evaluateSheetFormula(key, activeSheet.cells);
+                    const display = formatDisplayValue(evaluated, cell?.style?.numberFormat);
+
+                    const customBg = cell?.style?.bgColor || undefined;
+                    const resolvedTextColor =
+                      cell?.style?.textColor ||
+                      (customBg ? (isDarkHexColor(customBg) ? '#FFFFFF' : '#1F1F1F') : undefined);
+
+                    return (
+                      <td
+                        key={key}
+                        colSpan={span?.colSpan}
+                        rowSpan={span?.rowSpan}
+                        onClick={(e: ReactMouseEvent<HTMLTableCellElement>) => {
+                          if (editingCell && editingCell !== key) {
+                            commitCellValue(editingCell, draftInput);
                             setEditingCell(null);
-                          }}
-                          onKeyDown={(e) => handleCellKeyDown(e, key)}
-                          className="h-full w-full bg-white text-xs text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100"
-                        />
-                      ) : (
-                        <div className="truncate">{display}</div>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
+                          }
+                          if (e.shiftKey) {
+                            setRangeEndCell(key);
+                          } else {
+                            setSelectedCell(key);
+                            setRangeEndCell(key);
+                          }
+                          gridContainerRef.current?.focus();
+                        }}
+                        onDoubleClick={() => {
+                          if (readOnly) return;
+                          setSelectedCell(key);
+                          setRangeEndCell(key);
+                          setEditingCell(key);
+                          setDraftInput(cell?.raw ?? '');
+                        }}
+                        style={{
+                          backgroundColor: customBg,
+                          color: resolvedTextColor,
+                          fontFamily: cell?.style?.fontFamily || undefined,
+                          fontSize: cell?.style?.fontSize ? `${cell.style.fontSize}px` : undefined,
+                          fontWeight: cell?.style?.bold ? 700 : 400,
+                          fontStyle: cell?.style?.italic ? 'italic' : 'normal',
+                          textDecoration: cell?.style?.underline ? 'underline' : undefined,
+                          textAlign: cell?.style?.align || 'left',
+                          boxShadow: cell?.style?.border
+                            ? 'inset 0 0 0 1px rgba(100,116,139,0.75)'
+                            : undefined,
+                        }}
+                        className={`h-7 min-w-[104px] max-w-[240px] border border-slate-200 px-2 py-0.5 text-[#1F1F1F] select-none dark:border-slate-800 dark:text-slate-100 ${
+                          isPrimarySelected
+                            ? 'outline-2 -outline-offset-2 outline-[#0F9D58]'
+                            : isInRange
+                              ? 'bg-[#E8F0FE]/70 dark:bg-indigo-950/35'
+                              : ''
+                        }`}
+                      >
+                        {isEditing ? (
+                          <input
+                            autoFocus
+                            type="text"
+                            value={draftInput}
+                            onChange={(e) => setDraftInput(e.target.value)}
+                            onBlur={() => {
+                              commitCellValue(key, draftInput);
+                              setEditingCell(null);
+                            }}
+                            onKeyDown={(e) => handleCellKeyDown(e, key)}
+                            className="h-full w-full bg-white text-xs text-slate-900 caret-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-50 dark:caret-slate-50"
+                          />
+                        ) : (
+                          <div
+                            className={
+                              cell?.style?.wrap
+                                ? 'whitespace-pre-wrap break-words leading-snug'
+                                : 'truncate'
+                            }
+                          >
+                            {display}
+                          </div>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1300,7 +1827,7 @@ export function SheetsStudioEditor({
                         (e.target as HTMLInputElement).blur();
                       }
                     }}
-                    className="w-20 rounded border border-emerald-400 bg-white px-1 text-xs text-slate-900 focus:outline-none dark:border-emerald-600 dark:bg-slate-950 dark:text-slate-100"
+                    className="w-24 rounded border border-emerald-400 bg-white px-1 text-xs text-slate-900 caret-slate-900 focus:outline-none dark:border-emerald-600 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50"
                   />
                 ) : (
                   <button
@@ -1308,6 +1835,7 @@ export function SheetsStudioEditor({
                     onClick={() => {
                       setWorkbook((prev) => ({ ...prev, activeSheetId: tab.id }));
                       setSelectedCell('A1');
+                      setRangeEndCell('A1');
                     }}
                     onDoubleClick={() => {
                       if (readOnly) return;
@@ -1335,7 +1863,7 @@ export function SheetsStudioEditor({
         </div>
 
         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          Double-click any cell to edit · Formulas: =SUM(), =AVERAGE(), =COUNT(), =MIN(), =MAX()
+          {activeSheet.rows}×{activeSheet.cols} Grid (A–{colIndexToLetter(activeSheet.cols - 1)}) · Arrow keys navigate · Formulas: =SUM(), =AVERAGE(), =COUNT(), =MIN(), =MAX()
         </span>
       </div>
     </div>

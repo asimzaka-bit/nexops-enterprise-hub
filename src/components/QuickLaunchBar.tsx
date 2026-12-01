@@ -48,7 +48,6 @@ const MODULE_OPTIONS: {
   { section: 'calendar', label: 'Calendar' },
   { section: 'mailchat', label: 'Mail & Chat' },
   { section: 'workspace', label: 'Google Workspace' },
-  { section: 'user_settings', label: 'Settings' },
   { section: 'audit', label: 'Audit Trail', adminOnly: true },
   { section: 'settings', label: 'Admin Panel', adminOnly: true },
 ];

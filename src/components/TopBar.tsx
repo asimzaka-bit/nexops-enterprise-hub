@@ -2273,7 +2273,7 @@ export function TopBar({
                 }`}
               >
                 <Settings className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                <span>Account &amp; App Settings</span>
+                <span>Settings</span>
               </button>
             )}
             <button

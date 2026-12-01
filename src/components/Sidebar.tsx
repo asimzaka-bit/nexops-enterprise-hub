@@ -14,7 +14,6 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings,
   ShieldAlert,
   Users,
   X,
@@ -187,11 +186,6 @@ export function Sidebar({
       icon: MessageSquare,
       badge: unreadCommsCount,
     },
-    {
-      id: 'user_settings',
-      label: 'Settings',
-      icon: Settings,
-    },
     ...(activeRole === 'Admin'
       ? [
           {
@@ -201,7 +195,7 @@ export function Sidebar({
           },
           {
             id: 'settings' as NavSection,
-            label: 'Admin Panel & Settings',
+            label: 'Admin Panel',
             icon: Users,
             badge: (pendingUsersCount ?? 0) + (pendingEditorChangesCount ?? 0),
           },

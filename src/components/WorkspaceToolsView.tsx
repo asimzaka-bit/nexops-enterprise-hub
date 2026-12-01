@@ -2500,8 +2500,8 @@ export function WorkspaceToolsView({
           <div
             className={
               viewerFullscreen
-                ? 'fixed inset-0 z-50 flex flex-col bg-white dark:bg-slate-900'
-                : 'flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900'
+                ? 'fixed inset-0 z-50 flex min-w-0 max-w-full flex-col bg-white dark:bg-slate-900'
+                : 'flex min-w-0 max-w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900'
             }
           >
             {!activeDocumentUrl ? (
@@ -2728,11 +2728,20 @@ export function WorkspaceToolsView({
 
                 {/* Main Content: Interactive Studio Editor OR Full Live Google Iframe */}
                 {docViewMode === 'studio' || !isGoogleHttpUrl ? (
-                  <div className="flex-1">
+                  <div className="min-w-0 max-w-full flex-1 overflow-hidden">
                     {docTool === 'docs' && (
                       <DocsStudioEditor
                         docId={selectedStudioDocId}
                         title={activeDocumentTitle}
+                        department={!adHocActiveUrl ? selectedLink?.department : undefined}
+                        accessLabel={
+                          isViewer
+                            ? 'Viewer (Read-Only)'
+                            : currentUser.role === 'Admin' &&
+                                currentUser.email.toLowerCase() === 'hassanzaka018@gmail.com'
+                              ? 'Super Admin Governance'
+                              : `${currentUser.role} Access`
+                        }
                         googleFileId={
                           (!adHocActiveUrl ? selectedLink?.googleFileId : undefined) ||
                           extractGoogleFileId('docs', activeDocumentUrl)
