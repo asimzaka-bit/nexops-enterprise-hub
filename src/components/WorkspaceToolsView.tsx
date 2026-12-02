@@ -361,7 +361,7 @@ export function WorkspaceToolsView({
   onNotify,
 }: WorkspaceToolsViewProps) {
   const isViewer = activeRole !== 'Admin';
-  const firebaseDiagnostics = useMemo(() => getFirebaseDiagnostics(), []);
+  const firebaseDiagnostics = getFirebaseDiagnostics();
 
   const scopedEmails = useMemo(
     () => emails.filter((e) => isStrictWorkspaceEmailParticipant(e, currentUser.email)),
@@ -2310,17 +2310,36 @@ export function WorkspaceToolsView({
             {!isViewer && activeDocPanel === 'create_api' && (
               <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                 {!googleToken && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-100 bg-[#EDF2FA] px-4 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
-                    <p className="text-xs font-medium text-[#001D35] dark:text-indigo-100">
-                      Verify your Google account to automatically create a live{' '}
-                      <strong>{docMeta.singular}</strong> and open it directly inside NexOps.
-                    </p>
-                    <GoogleSignInButton
-                      loading={googleConnecting}
-                      onClick={() => void onGoogleSignIn()}
-                      label="Sign in with Google / Verify Gmail Account"
-                      compact
-                    />
+                  <div className="space-y-2.5 rounded-xl border border-blue-100 bg-[#EDF2FA] px-4 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-xs font-medium text-[#001D35] dark:text-indigo-100">
+                        Verify your Google account to automatically create a live{' '}
+                        <strong>{docMeta.singular}</strong> and open it directly inside NexOps.
+                      </p>
+                      <GoogleSignInButton
+                        loading={googleConnecting}
+                        onClick={() => void onGoogleSignIn()}
+                        label="Sign in with Google / Verify Gmail Account"
+                        compact
+                      />
+                    </div>
+                    {(!firebaseDiagnostics.configured || googleAuthError) && (
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                        <div className="min-w-0 break-words">
+                          <p className="font-bold">
+                            {!firebaseDiagnostics.configured
+                              ? 'Firebase Environment Configuration Incomplete'
+                              : 'Google Sign-In Diagnostic'}
+                          </p>
+                          <p className="mt-0.5 leading-relaxed">
+                            {!firebaseDiagnostics.configured
+                              ? firebaseDiagnostics.diagnosticMessage
+                              : googleAuthError}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

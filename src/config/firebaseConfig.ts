@@ -35,7 +35,11 @@ export interface FirebaseDiagnostics {
 
 function cleanEnvValue(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
+  let trimmed = raw.trim();
+  const quoteMatch = trimmed.match(/^(['"])(.*)\1$/);
+  if (quoteMatch) {
+    trimmed = quoteMatch[2].trim();
+  }
   if (!trimmed) return '';
   const upper = trimmed.toUpperCase();
   if (
@@ -97,7 +101,7 @@ export function getFirebaseDiagnostics(): FirebaseDiagnostics {
 
   let diagnosticMessage: string | null = null;
   if (!configured) {
-    diagnosticMessage = `Missing Firebase environment variable${missingVars.length === 1 ? '' : 's'}: ${missingVars.join(', ')}. Configure them in your gitignored .env file or runtime environment secrets for "${projectLabel}" and restart the dev server.`;
+    diagnosticMessage = `Missing Firebase environment variable${missingVars.length === 1 ? '' : 's'}: ${missingVars.join(', ')}. Configure them in your gitignored .env file or hosting environment variables (and restart/redeploy) for "${projectLabel}".`;
   }
 
   return {
