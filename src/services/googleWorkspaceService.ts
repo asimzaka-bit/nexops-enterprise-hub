@@ -6,9 +6,7 @@ import {
 } from 'firebase/auth';
 import {
   getFirebaseAuthInstance,
-  getMissingFirebaseEnvVars,
-  isFirebaseConfigured,
-  NEXOPS_FIREBASE_PROJECT_ID,
+  getFirebaseDiagnostics,
 } from '../config/firebaseConfig';
 import {
   FormQuestionItem,
@@ -25,9 +23,58 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/forms.body',
 ] as const;
 
-const googleProvider = new GoogleAuthProvider();
-WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+function buildGoogleWorkspaceProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+function formatFirebaseAuthError(err: unknown): string {
+  const diag = getFirebaseDiagnostics();
+  const projectLabel = diag.projectLabel;
+  const code =
+    typeof (err as { code?: unknown })?.code === 'string'
+      ? (err as { code: string }).code
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err ?? '');
+  const combined = `${code} ${rawMessage}`.toLowerCase();
+  const codeTag = code ? ` [${code}]` : '';
+  const detailSuffix = rawMessage ? ` Details: ${rawMessage}` : '';
+
+  if (combined.includes('auth/unauthorized-domain')) {
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'this domain';
+    const host =
+      typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" (origin: ${origin}) was rejected by Firebase${codeTag} for "${projectLabel}" (projectId: ${diag.projectId || 'unset'}, authDomain: ${diag.authDomain || 'unset'}). Verify "${host}" is listed under Firebase Console -> Authentication -> Settings -> Authorized domains.${detailSuffix}`;
+  }
+  if (combined.includes('auth/operation-not-allowed')) {
+    return `Google Sign-In provider is disabled in Firebase project "${projectLabel}" (${diag.projectId || 'unset'})${codeTag}. Enable Google under Authentication -> Sign-in method.${detailSuffix}`;
+  }
+  if (combined.includes('auth/configuration-not-found')) {
+    return `Firebase Authentication is not yet configured for "${projectLabel}" (${diag.projectId || 'unset'})${codeTag}. Enable Authentication -> Get Started (Google Sign-In) in Firebase Console and verify your VITE_FIREBASE_* environment variables.${detailSuffix}`;
+  }
+  if (combined.includes('auth/invalid-api-key') || combined.includes('api-key-not-valid')) {
+    return `VITE_FIREBASE_API_KEY was rejected by Firebase for "${projectLabel}" (${diag.projectId || 'unset'})${codeTag}. Verify your gitignored .env / runtime secrets.${detailSuffix}`;
+  }
+  if (combined.includes('auth/popup-blocked')) {
+    return `Google sign-in popup was blocked by your browser${codeTag}. Allow popups for this site and click "Sign in with Google / Verify Gmail Account" again.${detailSuffix}`;
+  }
+  if (
+    combined.includes('auth/popup-closed-by-user') ||
+    combined.includes('auth/cancelled-popup-request')
+  ) {
+    return `Google sign-in popup was closed before completing verification${codeTag}.${detailSuffix}`;
+  }
+  if (combined.includes('auth/network-request-failed')) {
+    return `Network error communicating with Firebase Authentication for "${projectLabel}" (${diag.projectId || 'unset'})${codeTag}. Check connectivity and try again.${detailSuffix}`;
+  }
+  if (code && rawMessage) {
+    return `${code}: ${rawMessage}`;
+  }
+  return rawMessage || `Unable to complete Google sign-in for "${projectLabel}".`;
+}
 
 // Strict in-memory token caching (never stored in localStorage or sessionStorage)
 let isSigningIn = false;
@@ -60,26 +107,31 @@ export function initGoogleWorkspaceAuth(
 }
 
 export async function signInWithGoogleWorkspace(): Promise<GoogleWorkspaceSession> {
-  if (!isFirebaseConfigured()) {
-    const missing = getMissingFirebaseEnvVars();
+  const diag = getFirebaseDiagnostics();
+  if (!diag.configured) {
     throw new Error(
-      `Firebase (${NEXOPS_FIREBASE_PROJECT_ID}) is not configured. Set ${missing.join(', ')} in environment variables.`,
+      diag.diagnosticMessage ||
+        `Firebase (${diag.projectLabel}) is not configured. Missing: ${diag.missingVars.join(', ')}.`,
     );
   }
   const auth = getFirebaseAuthInstance();
   if (!auth) {
-    throw new Error(`Unable to initialize Firebase Auth for ${NEXOPS_FIREBASE_PROJECT_ID}.`);
+    throw new Error(`Unable to initialize Firebase Auth for "${diag.projectLabel}".`);
   }
   try {
     isSigningIn = true;
-    googleProvider.setCustomParameters({ prompt: 'select_account' });
-    const result = await signInWithPopup(auth, googleProvider);
+    const provider = buildGoogleWorkspaceProvider();
+    const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
-      throw new Error('Unable to obtain Google Workspace access token from sign-in.');
+      throw new Error(
+        'Google sign-in completed, but no Workspace OAuth access token was granted. Retry and allow the requested Google permissions.',
+      );
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
   } finally {
     isSigningIn = false;
   }

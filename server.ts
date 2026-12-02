@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
+import dotenv from 'dotenv';
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
@@ -7,6 +8,29 @@ import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+function syncFirebaseEnvFromDotEnv(): void {
+  const envPath = path.resolve(__dirname, '.env');
+  if (!fs.existsSync(envPath)) {
+    return;
+  }
+  const parsed = dotenv.parse(fs.readFileSync(envPath));
+  if (!parsed.VITE_FIREBASE_PROJECT_ID?.trim()) {
+    return;
+  }
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('VITE_FIREBASE_') && !parsed[key]?.trim()) {
+      delete process.env[key];
+    }
+  }
+  for (const [key, val] of Object.entries(parsed)) {
+    if (key.startsWith('VITE_FIREBASE_') && val.trim()) {
+      process.env[key] = val.trim();
+    }
+  }
+}
+
+syncFirebaseEnvFromDotEnv();
 
 const PORT = 3000;
 const isProduction = process.env.NODE_ENV === 'production';

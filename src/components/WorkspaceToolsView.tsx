@@ -64,6 +64,7 @@ import {
   WorkspaceSavedLink,
   WorkspaceToolType,
 } from '../types/nexops';
+import { getFirebaseDiagnostics } from '../config/firebaseConfig';
 import {
   formatDateTime,
   isStrictWorkspaceEmailParticipant,
@@ -94,6 +95,7 @@ interface WorkspaceToolsViewProps {
   googleDisplayName: string | null;
   googlePhotoUrl: string | null;
   googleConnecting: boolean;
+  googleAuthError?: string | null;
   onGoogleSignIn: () => Promise<void>;
   onGoogleDisconnect: () => Promise<void>;
   onSaveEmailLog: (emailLog: WorkspaceEmailLog) => void;
@@ -350,6 +352,7 @@ export function WorkspaceToolsView({
   googleDisplayName,
   googlePhotoUrl,
   googleConnecting,
+  googleAuthError,
   onGoogleSignIn,
   onGoogleDisconnect,
   onSaveEmailLog,
@@ -358,6 +361,7 @@ export function WorkspaceToolsView({
   onNotify,
 }: WorkspaceToolsViewProps) {
   const isViewer = activeRole !== 'Admin';
+  const firebaseDiagnostics = useMemo(() => getFirebaseDiagnostics(), []);
 
   const scopedEmails = useMemo(
     () => emails.filter((e) => isStrictWorkspaceEmailParticipant(e, currentUser.email)),
@@ -1488,24 +1492,43 @@ export function WorkspaceToolsView({
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white md:m-2 md:ml-0 md:rounded-2xl md:border md:border-slate-200/70 dark:bg-slate-900 dark:md:border-slate-800">
               {/* Verification Banner when Google Account is not yet connected */}
               {!googleToken && (
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 bg-[#EDF2FA] px-5 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
-                  <div className="flex items-center gap-3">
-                    <GmailColorIcon className="h-5 w-5 shrink-0" />
-                    <div>
-                      <p className="text-xs font-bold text-[#001D35] dark:text-indigo-100">
-                        Verify Your Google Account to Load Live Gmail Inbox & Send Mail
-                      </p>
-                      <p className="text-[11px] text-[#444746] dark:text-slate-300">
-                        Authorizes Gmail, Google Docs, Google Sheets, and Google Forms inside NexOps.
-                      </p>
+                <div className="border-b border-blue-100 bg-[#EDF2FA] px-5 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <GmailColorIcon className="h-5 w-5 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#001D35] dark:text-indigo-100">
+                          Verify Your Google Account to Load Live Gmail Inbox & Send Mail
+                        </p>
+                        <p className="text-[11px] text-[#444746] dark:text-slate-300">
+                          Authorizes Gmail, Google Docs, Google Sheets, and Google Forms inside NexOps.
+                        </p>
+                      </div>
                     </div>
+                    <GoogleSignInButton
+                      loading={googleConnecting}
+                      onClick={() => void onGoogleSignIn()}
+                      label="Sign in with Google / Verify Gmail Account"
+                      compact
+                    />
                   </div>
-                  <GoogleSignInButton
-                    loading={googleConnecting}
-                    onClick={() => void onGoogleSignIn()}
-                    label="Sign in with Google / Verify Gmail Account"
-                    compact
-                  />
+                  {(!firebaseDiagnostics.configured || googleAuthError) && (
+                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                      <div className="min-w-0 break-words">
+                        <p className="font-bold">
+                          {!firebaseDiagnostics.configured
+                            ? 'Firebase Environment Configuration Incomplete'
+                            : 'Google Sign-In Diagnostic'}
+                        </p>
+                        <p className="mt-0.5 leading-relaxed">
+                          {!firebaseDiagnostics.configured
+                            ? firebaseDiagnostics.diagnosticMessage
+                            : googleAuthError}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -1,10 +1,33 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import dotenv from 'dotenv';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function syncFirebaseEnvFromDotEnv(rootDir: string): void {
+  const envPath = path.resolve(rootDir, '.env');
+  if (!fs.existsSync(envPath)) {
+    return;
+  }
+  const parsed = dotenv.parse(fs.readFileSync(envPath));
+  if (!parsed.VITE_FIREBASE_PROJECT_ID?.trim()) {
+    return;
+  }
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('VITE_FIREBASE_') && !parsed[key]?.trim()) {
+      delete process.env[key];
+    }
+  }
+  for (const [key, val] of Object.entries(parsed)) {
+    if (key.startsWith('VITE_FIREBASE_') && val.trim()) {
+      process.env[key] = val.trim();
+    }
+  }
+}
+
 export default defineConfig(() => {
+  syncFirebaseEnvFromDotEnv(__dirname);
   return {
     plugins: [
       react(),

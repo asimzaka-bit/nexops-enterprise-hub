@@ -1,8 +1,17 @@
-import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
+import { FirebaseApp, getApps, initializeApp } from 'firebase/app';
 import { Auth, getAuth } from 'firebase/auth';
 import { Firestore, getFirestore } from 'firebase/firestore';
 
-export const NEXOPS_FIREBASE_PROJECT_ID = 'nexops-enterprise-hub';
+export const DEFAULT_FIREBASE_PROJECT_LABEL = 'Default Gemini Project';
+
+export const REQUIRED_FIREBASE_ENV_VARS = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+  'VITE_FIREBASE_STORAGE_BUCKET',
+  'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_APP_ID',
+] as const;
 
 export interface NexOpsFirebaseConfig {
   apiKey: string;
@@ -13,6 +22,15 @@ export interface NexOpsFirebaseConfig {
   appId: string;
   measurementId?: string;
   firestoreDatabaseId?: string;
+}
+
+export interface FirebaseDiagnostics {
+  configured: boolean;
+  projectId: string;
+  projectLabel: string;
+  authDomain: string;
+  missingVars: string[];
+  diagnosticMessage: string | null;
 }
 
 function cleanEnvValue(raw: unknown): string {
@@ -33,15 +51,10 @@ function cleanEnvValue(raw: unknown): string {
 }
 
 export function getFirebaseConfigFromEnv(): NexOpsFirebaseConfig {
-  const projectId =
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID) || NEXOPS_FIREBASE_PROJECT_ID;
   const apiKey = cleanEnvValue(import.meta.env.VITE_FIREBASE_API_KEY);
-  const authDomain =
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) ||
-    (projectId ? `${projectId}.firebaseapp.com` : '');
-  const storageBucket =
-    cleanEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) ||
-    (projectId ? `${projectId}.firebasestorage.app` : '');
+  const authDomain = cleanEnvValue(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN);
+  const projectId = cleanEnvValue(import.meta.env.VITE_FIREBASE_PROJECT_ID);
+  const storageBucket = cleanEnvValue(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET);
   const messagingSenderId = cleanEnvValue(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID);
   const appId = cleanEnvValue(import.meta.env.VITE_FIREBASE_APP_ID);
   const measurementId = cleanEnvValue(import.meta.env.VITE_FIREBASE_MEASUREMENT_ID);
@@ -65,12 +78,36 @@ export function getMissingFirebaseEnvVars(): string[] {
   if (!cfg.apiKey) missing.push('VITE_FIREBASE_API_KEY');
   if (!cfg.authDomain) missing.push('VITE_FIREBASE_AUTH_DOMAIN');
   if (!cfg.projectId) missing.push('VITE_FIREBASE_PROJECT_ID');
+  if (!cfg.storageBucket) missing.push('VITE_FIREBASE_STORAGE_BUCKET');
+  if (!cfg.messagingSenderId) missing.push('VITE_FIREBASE_MESSAGING_SENDER_ID');
   if (!cfg.appId) missing.push('VITE_FIREBASE_APP_ID');
   return missing;
 }
 
 export function isFirebaseConfigured(): boolean {
   return getMissingFirebaseEnvVars().length === 0;
+}
+
+export function getFirebaseDiagnostics(): FirebaseDiagnostics {
+  const cfg = getFirebaseConfigFromEnv();
+  const missingVars = getMissingFirebaseEnvVars();
+  const configured = missingVars.length === 0;
+  const projectId = cfg.projectId;
+  const projectLabel = DEFAULT_FIREBASE_PROJECT_LABEL;
+
+  let diagnosticMessage: string | null = null;
+  if (!configured) {
+    diagnosticMessage = `Missing Firebase environment variable${missingVars.length === 1 ? '' : 's'}: ${missingVars.join(', ')}. Configure them in your gitignored .env file or runtime environment secrets for "${projectLabel}" and restart the dev server.`;
+  }
+
+  return {
+    configured,
+    projectId,
+    projectLabel,
+    authDomain: cfg.authDomain,
+    missingVars,
+    diagnosticMessage,
+  };
 }
 
 let cachedApp: FirebaseApp | null = null;
@@ -81,17 +118,41 @@ export function getFirebaseApp(): FirebaseApp | null {
   if (!isFirebaseConfigured()) {
     return null;
   }
-  if (!cachedApp) {
-    const { firestoreDatabaseId: _dbId, ...firebaseOptions } = getFirebaseConfigFromEnv();
-    cachedApp = getApps().length > 0 ? getApp() : initializeApp(firebaseOptions);
+  const { firestoreDatabaseId: _dbId, ...firebaseOptions } = getFirebaseConfigFromEnv();
+  if (
+    cachedApp &&
+    cachedApp.options.projectId === firebaseOptions.projectId &&
+    cachedApp.options.authDomain === firebaseOptions.authDomain &&
+    cachedApp.options.apiKey === firebaseOptions.apiKey &&
+    cachedApp.options.appId === firebaseOptions.appId
+  ) {
+    return cachedApp;
   }
+
+  const existingApps = getApps();
+  const matchingExisting = existingApps.find(
+    (app) =>
+      app.options.projectId === firebaseOptions.projectId &&
+      app.options.authDomain === firebaseOptions.authDomain &&
+      app.options.apiKey === firebaseOptions.apiKey &&
+      app.options.appId === firebaseOptions.appId,
+  );
+  if (matchingExisting) {
+    cachedApp = matchingExisting;
+  } else if (existingApps.length === 0) {
+    cachedApp = initializeApp(firebaseOptions);
+  } else {
+    cachedApp = initializeApp(firebaseOptions, `nexops-${firebaseOptions.projectId}`);
+  }
+  cachedAuth = null;
+  cachedDb = null;
   return cachedApp;
 }
 
 export function getFirebaseAuthInstance(): Auth | null {
   const app = getFirebaseApp();
   if (!app) return null;
-  if (!cachedAuth) {
+  if (!cachedAuth || cachedAuth.app !== app) {
     cachedAuth = getAuth(app);
   }
   return cachedAuth;
@@ -100,7 +161,7 @@ export function getFirebaseAuthInstance(): Auth | null {
 export function getFirebaseFirestoreInstance(): Firestore | null {
   const app = getFirebaseApp();
   if (!app) return null;
-  if (!cachedDb) {
+  if (!cachedDb || cachedDb.app !== app) {
     const { firestoreDatabaseId } = getFirebaseConfigFromEnv();
     cachedDb = firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
   }

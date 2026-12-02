@@ -362,6 +362,7 @@ export default function App() {
     () => getCurrentGoogleUser()?.photoURL ?? null,
   );
   const [googleConnecting, setGoogleConnecting] = useState(false);
+  const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
 
   // Network Resilience & 30-Minute Session Idle Timeout State
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -2477,6 +2478,7 @@ export default function App() {
     setGoogleEmail(null);
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
+    setGoogleAuthError(null);
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -2522,6 +2524,7 @@ export default function App() {
     setGoogleEmail(null);
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
+    setGoogleAuthError(null);
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -2645,23 +2648,24 @@ export default function App() {
 
   const handleGoogleWorkspaceSignIn = async () => {
     setGoogleConnecting(true);
+    setGoogleAuthError(null);
     try {
       const { user, accessToken } = await signInWithGoogleWorkspace();
       setGoogleToken(accessToken);
       setGoogleEmail(user.email ?? null);
       setGoogleDisplayName(user.displayName ?? null);
       setGooglePhotoUrl(user.photoURL ?? null);
+      setGoogleAuthError(null);
       pushToast(
         'Google Workspace Verified',
         `Connected as ${user.email || 'Google Account'} across Gmail, Docs, Sheets & Forms.`,
         'success',
+        true,
       );
     } catch (err) {
-      pushToast(
-        'Google Verification Cancelled or Failed',
-        err instanceof Error ? err.message : 'Unable to verify Google account.',
-        'warning',
-      );
+      const message = err instanceof Error ? err.message : 'Unable to verify Google account.';
+      setGoogleAuthError(message);
+      pushToast('Google Verification Issue', message, 'warning', true);
     } finally {
       setGoogleConnecting(false);
     }
@@ -2673,7 +2677,8 @@ export default function App() {
     setGoogleEmail(null);
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
-    pushToast('Google Account Disconnected', 'Cleared active Google Workspace access token.', 'info');
+    setGoogleAuthError(null);
+    pushToast('Google Account Disconnected', 'Cleared active Google Workspace access token.', 'info', true);
   };
 
   // Global search from TopBar
@@ -10032,6 +10037,7 @@ export default function App() {
                     googleDisplayName={googleDisplayName}
                     googlePhotoUrl={googlePhotoUrl}
                     googleConnecting={googleConnecting}
+                    googleAuthError={googleAuthError}
                     onGoogleSignIn={handleGoogleWorkspaceSignIn}
                     onGoogleDisconnect={handleGoogleWorkspaceDisconnect}
                     onSaveEmailLog={handleSaveEmailLog}
