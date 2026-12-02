@@ -188,7 +188,7 @@ export function QuickLaunchBar({
   };
 
   return (
-    <div className="relative flex w-full max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 shadow-xs sm:px-2.5 sm:py-2 dark:border-slate-800 dark:bg-slate-900">
+    <div className="relative flex w-full max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 sm:px-2.5 sm:py-2 dark:border-slate-800 dark:bg-slate-900">
       <div className="mr-1 inline-flex shrink-0 items-center gap-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
         <Bookmark className="h-3.5 w-3.5 text-slate-700 dark:text-slate-300" />
         <span className="hidden sm:inline">Quick Launch</span>

@@ -824,7 +824,7 @@ export interface AuthSession {
   userId: string;
   rememberSession: boolean;
   signedInAt: string;
-  authProvider?: 'supabase' | 'local';
+  authProvider?: 'supabase' | 'firebase' | 'local';
   employeeId?: string;
   userName?: string;
   userEmail?: string;

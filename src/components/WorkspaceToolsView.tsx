@@ -234,7 +234,7 @@ function GoogleSignInButton({
       type="button"
       onClick={onClick}
       disabled={loading}
-      className={`inline-flex items-center gap-2.5 rounded-full border border-[#747775]/40 bg-white font-medium text-[#1F1F1F] shadow-xs transition-all hover:bg-[#F8FAFD] hover:shadow-sm focus-visible:outline-2 focus-visible:outline-[#0B57D0] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 ${
+      className={`inline-flex items-center gap-2.5 rounded-full border border-[#747775]/40 bg-white font-medium text-[#1F1F1F] transition-colors hover:bg-[#F8FAFD] focus-visible:outline-2 focus-visible:outline-[#0B57D0] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 ${
         compact ? 'h-9 px-3.5 text-xs' : 'h-10 px-4 text-xs'
       }`}
     >

@@ -8,17 +8,20 @@ import {
   Building2,
   Calendar,
   Camera,
+  Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
   Clock,
   Cloud,
+  ExternalLink,
   FileSpreadsheet,
   FolderLock,
   HardDrive,
   Info,
   LayoutGrid,
+  Link2,
   LogOut,
   Megaphone,
   Menu,
@@ -30,6 +33,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Share2,
   Shield,
   ShieldCheck,
   Sun,
@@ -64,6 +68,8 @@ import {
   WorkspaceToolType,
 } from '../types/nexops';
 import {
+  buildShareableAppUrl,
+  copyTextToClipboard,
   formatDateTime,
   formatOooWindow,
   getFocusRemainingLabel,
@@ -141,6 +147,7 @@ interface TopBarProps {
   focusMode?: FocusModeState;
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
+  onShareLink?: (url: string, copied: boolean, customMessage?: string) => void;
   viewport?: ViewportInfo;
 }
 
@@ -323,19 +330,80 @@ export function TopBar({
   focusMode,
   onToggleFocusMode,
   onClearFocusCatchUp,
+  onShareLink,
   viewport,
 }: TopBarProps) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [shareMenuOpen, setShareMenuOpen] = useState(false);
+  const [profileShareExpanded, setProfileShareExpanded] = useState(false);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [instagramFeedback, setInstagramFeedback] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const copyFeedbackTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 10_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
   }, []);
+
+  const shareableUrl = useMemo(
+    () => buildShareableAppUrl(activeSection, activeWorkspaceTool),
+    [activeSection, activeWorkspaceTool],
+  );
+
+  const shareHostLabel = useMemo(() => {
+    try {
+      return new URL(shareableUrl).host;
+    } catch {
+      return 'nexops-enterprise-hub.vercel.app';
+    }
+  }, [shareableUrl]);
+
+  const externalShareTargets = useMemo(() => {
+    const title = 'NexOps Enterprise Hub';
+    const message = `Open NexOps Enterprise Hub: ${shareableUrl}`;
+    return {
+      gmail: `https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(title)}&body=${encodeURIComponent(message)}`,
+      whatsapp: `https://wa.me/?text=${encodeURIComponent(message)}`,
+      facebook: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareableUrl)}`,
+      twitter: `https://twitter.com/intent/tweet?text=${encodeURIComponent(title)}&url=${encodeURIComponent(shareableUrl)}`,
+    };
+  }, [shareableUrl]);
+
+  const handleCopyShareLink = async (mode: 'copy' | 'instagram' = 'copy') => {
+    const copied = await copyTextToClipboard(shareableUrl);
+    if (copied) {
+      setLinkCopied(mode === 'copy');
+      setInstagramFeedback(mode === 'instagram');
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+      copyFeedbackTimerRef.current = window.setTimeout(() => {
+        setLinkCopied(false);
+        setInstagramFeedback(false);
+      }, 3000);
+    }
+    if (mode === 'instagram') {
+      onShareLink?.(
+        shareableUrl,
+        copied,
+        copied
+          ? 'Link copied — paste it in Instagram DM or Story'
+          : `Copy this link to share on Instagram: ${shareableUrl}`,
+      );
+    } else {
+      onShareLink?.(shareableUrl, copied);
+    }
+  };
 
   const [commandOpen, setCommandOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
@@ -346,6 +414,8 @@ export function TopBar({
   const notifMenuRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const shareRef = useRef<HTMLDivElement>(null);
+  const shareMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const workspaceDropdownRef = useRef<HTMLDivElement>(null);
   const desktopSearchRef = useRef<HTMLDivElement>(null);
@@ -360,6 +430,7 @@ export function TopBar({
   const openCommandPalette = () => {
     setNotifOpen(false);
     setProfileOpen(false);
+    setShareMenuOpen(false);
     setWorkspaceMenuOpen(false);
     setCommandOpen(true);
     const isSmallViewport = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -396,6 +467,14 @@ export function TopBar({
         (!profileMenuRef.current || !profileMenuRef.current.contains(target))
       ) {
         setProfileOpen(false);
+        setProfileShareExpanded(false);
+      }
+      if (
+        shareRef.current &&
+        !shareRef.current.contains(target) &&
+        (!shareMenuRef.current || !shareMenuRef.current.contains(target))
+      ) {
+        setShareMenuOpen(false);
       }
       if (
         workspaceMenuRef.current &&
@@ -426,6 +505,7 @@ export function TopBar({
         e.preventDefault();
         setNotifOpen(false);
         setProfileOpen(false);
+        setShareMenuOpen(false);
         setWorkspaceMenuOpen(false);
         setCommandOpen(true);
         if (window.innerWidth < 768) {
@@ -445,6 +525,8 @@ export function TopBar({
         setMobileSearchOpen(false);
         setNotifOpen(false);
         setProfileOpen(false);
+        setProfileShareExpanded(false);
+        setShareMenuOpen(false);
         setWorkspaceMenuOpen(false);
       }
     };
@@ -1634,6 +1716,7 @@ export function TopBar({
                   setWorkspaceMenuOpen((prev) => !prev);
                   setNotifOpen(false);
                   setProfileOpen(false);
+                  setShareMenuOpen(false);
                 }}
                 aria-expanded={workspaceMenuOpen}
                 aria-label="Open Workspace Suite (Gmail, Docs, Sheets, Forms)"
@@ -1714,6 +1797,7 @@ export function TopBar({
                 setNotifOpen((prev) => !prev);
                 setWorkspaceMenuOpen(false);
                 setProfileOpen(false);
+                setShareMenuOpen(false);
               }}
               aria-label={`Notifications (${unreadCount} unread, ${smartSlaAlerts.length} SLA alerts${focusActive ? ', Focus Mode Active' : ''})`}
               title={
@@ -1741,6 +1825,36 @@ export function TopBar({
             </button>
           </div>
 
+          {/* Share Link Dropdown Trigger (Adjacent to Profile Picture) */}
+          <div className="shrink-0" ref={shareRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setShareMenuOpen((prev) => !prev);
+                setWorkspaceMenuOpen(false);
+                setNotifOpen(false);
+                setProfileOpen(false);
+              }}
+              aria-expanded={shareMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Share Link"
+              title={`Share clean link (${shareHostLabel})`}
+              className={`hidden sm:inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 sm:h-9 sm:w-9 md:h-8 md:w-8 xl:w-auto xl:px-2.5 ${
+                shareMenuOpen || linkCopied || instagramFeedback
+                  ? 'border-indigo-300 bg-indigo-50 text-[#0F172A] dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-200'
+                  : 'border-slate-200 bg-white text-[#0F172A] hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+              }`}
+            >
+              {linkCopied ? (
+                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5 shrink-0 text-[#0F172A] dark:text-indigo-400" />
+              )}
+              <span className="hidden xl:inline">{linkCopied ? 'Link copied' : 'Share Link'}</span>
+              <ChevronDown className="hidden h-3 w-3 shrink-0 text-slate-400 xl:inline" />
+            </button>
+          </div>
+
           {/* User Profile Trigger */}
           <div className="shrink-0" ref={profileRef}>
             <button
@@ -1749,6 +1863,7 @@ export function TopBar({
                 setProfileOpen((prev) => !prev);
                 setWorkspaceMenuOpen(false);
                 setNotifOpen(false);
+                setShareMenuOpen(false);
               }}
               aria-expanded={profileOpen}
               aria-label="Open user profile menu"
@@ -1774,6 +1889,134 @@ export function TopBar({
           </div>
         </div>
       </div>
+
+      {/* Viewport-Safe Anchored Share Link Dropdown */}
+      {shareMenuOpen && (
+        <div
+          ref={shareMenuRef}
+          role="menu"
+          aria-label="Share NexOps Link"
+          className="absolute top-[calc(100%+8px)] right-2.5 z-50 max-h-[calc(100dvh-5rem)] w-72 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl sm:right-6 sm:w-80 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="border-b border-slate-100 pb-2.5 dark:border-slate-800">
+            <p className="text-xs font-bold text-[#0F172A] dark:text-slate-100">
+              Share NexOps Enterprise Hub
+            </p>
+            <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {shareableUrl}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyShareLink('copy')}
+            className={`mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+              linkCopied
+                ? 'bg-emerald-600 text-white'
+                : 'bg-[#0F172A] text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500'
+            }`}
+          >
+            {linkCopied ? (
+              <Check className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Link2 className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>{linkCopied ? 'Link copied' : 'Copy Link'}</span>
+          </button>
+
+          {instagramFeedback && (
+            <div
+              role="status"
+              className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-200"
+            >
+              Link copied — paste it in Instagram DM or Story
+            </div>
+          )}
+
+          <p className="mt-3 mb-1.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+            Share via
+          </p>
+          <div className="grid grid-cols-1 gap-1">
+            <a
+              href={externalShareTargets.gmail}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShareMenuOpen(false)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <GmailColorIcon className="h-4 w-4 shrink-0" />
+                <span>Gmail</span>
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+            </a>
+
+            <a
+              href={externalShareTargets.whatsapp}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShareMenuOpen(false)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-emerald-500 text-[9px] font-bold text-white">
+                  W
+                </span>
+                <span>WhatsApp</span>
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+            </a>
+
+            <a
+              href={externalShareTargets.facebook}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShareMenuOpen(false)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-[#1877F2] text-[10px] font-bold text-white">
+                  f
+                </span>
+                <span>Facebook</span>
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+            </a>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyShareLink('instagram')}
+              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-gradient-to-tr from-amber-500 via-pink-500 to-violet-600 text-[9px] font-bold text-white">
+                  IG
+                </span>
+                <span>Instagram</span>
+              </span>
+              <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                {instagramFeedback ? 'Copied' : 'Copy for DM/Story'}
+              </span>
+            </button>
+
+            <a
+              href={externalShareTargets.twitter}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setShareMenuOpen(false)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-[#0F172A] text-[9px] font-bold text-white dark:bg-slate-700">
+                  X
+                </span>
+                <span>Twitter (X)</span>
+              </span>
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+            </a>
+          </div>
+        </div>
+      )}
 
       {/* Viewport-Safe Anchored Workspace Launcher Dropdown */}
       {onSelectWorkspaceTool && workspaceMenuOpen && (
@@ -2369,6 +2612,105 @@ export function TopBar({
 
           {/* Profile & Session Actions */}
           <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setProfileShareExpanded((prev) => !prev)}
+              aria-expanded={profileShareExpanded}
+              className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Share2 className="h-3.5 w-3.5 shrink-0 text-[#0F172A] dark:text-indigo-400" />
+                <span className="truncate">Share Link</span>
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                  profileShareExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {profileShareExpanded && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-2 dark:border-slate-800 dark:bg-slate-950/70">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyShareLink('copy')}
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                    linkCopied
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#0F172A] text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500'
+                  }`}
+                >
+                  {linkCopied ? (
+                    <Check className="h-3 w-3 shrink-0" />
+                  ) : (
+                    <Link2 className="h-3 w-3 shrink-0" />
+                  )}
+                  <span>{linkCopied ? 'Link copied' : 'Copy Link'}</span>
+                </button>
+                {instagramFeedback && (
+                  <p className="mt-1.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-200">
+                    Link copied — paste it in Instagram DM or Story
+                  </p>
+                )}
+                <div className="mt-1.5 grid grid-cols-2 gap-1">
+                  <a
+                    href={externalShareTargets.gmail}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <GmailColorIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>Gmail</span>
+                  </a>
+                  <a
+                    href={externalShareTargets.whatsapp}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-emerald-500 text-[8px] font-bold text-white">
+                      W
+                    </span>
+                    <span>WhatsApp</span>
+                  </a>
+                  <a
+                    href={externalShareTargets.facebook}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setProfileOpen(false)}
+                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-[#1877F2] text-[9px] font-bold text-white">
+                      f
+                    </span>
+                    <span>Facebook</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyShareLink('instagram')}
+                    className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-left text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-gradient-to-tr from-amber-500 via-pink-500 to-violet-600 text-[8px] font-bold text-white">
+                      IG
+                    </span>
+                    <span>Instagram</span>
+                  </button>
+                  <a
+                    href={externalShareTargets.twitter}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setProfileOpen(false)}
+                    className="col-span-2 flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm bg-[#0F172A] text-[8px] font-bold text-white dark:bg-slate-700">
+                      X
+                    </span>
+                    <span>Twitter (X)</span>
+                  </a>
+                </div>
+              </div>
+            )}
             {onSelectSection && (
               <button
                 type="button"

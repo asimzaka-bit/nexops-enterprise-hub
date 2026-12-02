@@ -215,15 +215,51 @@ html[data-density='comfortable'] main table td {
   will-change: transform;
 }
 
+/* ============================================================================
+   NexOps Login Left-Panel 3D Horizon & Float Layers (GPU-Composited)
+   ============================================================================ */
+
+@keyframes nexops-float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+.nexops-3d-grid-floor {
+  transform: perspective(900px) rotateX(64deg) scale(1.45);
+  transform-origin: center top;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 25%, #000 15%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 25%, #000 15%, transparent 78%);
+}
+
+.nexops-3d-float-layer {
+  animation: nexops-float-slow 8s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+
+  .nexops-3d-float-layer {
+    animation: none !important;
+    transform: none !important;
+  }
 }
 
 @media print {
+
   @page {
     size: A4 portrait;
     margin: 12mm 14mm;

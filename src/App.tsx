@@ -120,6 +120,7 @@ import {
   getCurrentGoogleUser,
   getGoogleWorkspaceAccessToken,
   initGoogleWorkspaceAuth,
+  signInWithGoogleAuth,
   signInWithGoogleWorkspace,
 } from './services/googleWorkspaceService';
 import {
@@ -169,6 +170,7 @@ import {
   sanitizeSafeUploadDataUrl,
   saveQuickBookmarks,
   saveUserPreferences,
+  SHAREABLE_NAV_SECTIONS,
   SUPER_ADMIN_EMPLOYEE_ID,
 } from './utils/storage';
 
@@ -199,11 +201,11 @@ export default function App() {
   }, [viewport.isDesktop, mobileMenuOpen]);
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
     try {
-      const saved = localStorage.getItem('nexops_theme_preference_v1');
-      if (saved === 'light' || saved === 'dark') return saved;
-      return 'system';
+      const saved = localStorage.getItem('nexops_theme_preference_v2');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+      return 'dark';
     } catch {
-      return 'system';
+      return 'dark';
     }
   });
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
@@ -233,17 +235,25 @@ export default function App() {
     return () => mediaQuery.removeListener(handleChange);
   }, []);
 
+  const [passwordRecoveryState, setPasswordRecoveryState] = useState<{
+    active: boolean;
+    email: string;
+  }>({ active: false, email: '' });
+
   const isDarkMode = themePreference === 'system' ? systemPrefersDark : themePreference === 'dark';
+  const showLoginScreenGate = !authSession || !authSession.isAuthenticated || passwordRecoveryState.active;
+  const applyPostLoginDarkTheme =
+    !showLoginScreenGate && authSession?.identityVerified !== false && isDarkMode;
 
   useEffect(() => {
     try {
-      document.documentElement.classList.toggle('dark', isDarkMode);
-      localStorage.setItem('nexops_theme_preference_v1', themePreference);
-      localStorage.setItem('nexops_theme_v1', isDarkMode ? 'dark' : 'light');
+      document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
+      localStorage.setItem('nexops_theme_preference_v2', themePreference);
+      localStorage.setItem('nexops_theme_v1', applyPostLoginDarkTheme ? 'dark' : 'light');
     } catch {
       // Ignore storage restrictions
     }
-  }, [isDarkMode, themePreference]);
+  }, [applyPostLoginDarkTheme, themePreference]);
 
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(() =>
     loadUserPreferences(authSession?.userEmail),
@@ -343,10 +353,6 @@ export default function App() {
   const deletedMailIdsRef = useRef<Set<string>>(new Set());
   const deletedCalendarIdsRef = useRef<Set<string>>(new Set());
   const recentlyOfflineTimersRef = useRef<Map<string, number>>(new Map());
-  const [passwordRecoveryState, setPasswordRecoveryState] = useState<{
-    active: boolean;
-    email: string;
-  }>({ active: false, email: '' });
 
   // Unified Google Workspace OAuth session state shared across Gmail, Docs, Sheets & Forms
   const [googleToken, setGoogleToken] = useState<string | null>(() =>
@@ -1086,6 +1092,7 @@ export default function App() {
     const params = new URLSearchParams(search);
     const reqIdParam = params.get('requestId')?.trim() || '';
     const sectionParam = params.get('section')?.trim() || '';
+    const toolParam = params.get('tool')?.trim() || '';
     const deptParam = params.get('department')?.trim() || '';
     const reportParam = params.get('report')?.trim() || '';
 
@@ -1108,8 +1115,28 @@ export default function App() {
       return;
     }
 
-    if (sectionParam === 'requests' || sectionParam === 'dashboard') {
-      setActiveSection(sectionParam);
+    if (sectionParam) {
+      if (SHAREABLE_NAV_SECTIONS.includes(sectionParam as NavSection)) {
+        setActiveSection(sectionParam as NavSection);
+        if (
+          sectionParam === 'workspace' &&
+          (toolParam === 'gmail' ||
+            toolParam === 'docs' ||
+            toolParam === 'sheets' ||
+            toolParam === 'forms')
+        ) {
+          setActiveWorkspaceTool(toolParam);
+        }
+      } else if (
+        (sectionParam === 'settings' ||
+          sectionParam === 'audit' ||
+          sectionParam === 'bottleneck_radar') &&
+        isSuperAdminOperator
+      ) {
+        setActiveSection(sectionParam as NavSection);
+      } else {
+        setActiveSection('dashboard');
+      }
     }
     if (deptParam && (deptParam === 'All' || branding.departments.includes(deptParam))) {
       setDepartmentFilter(deptParam as Department | 'All');
@@ -1123,6 +1150,7 @@ export default function App() {
     authSession?.identityVerified,
     isApprovedUser,
     isHydrating,
+    isSuperAdminOperator,
     state.requests,
     branding.departments,
   ]);
@@ -2106,6 +2134,92 @@ export default function App() {
             severity: 'warning',
           }
         : null;
+      setState((prev) => {
+        const exists = prev.teamMembers.some(
+          (m) => m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase(),
+        );
+        const nextMembers = exists
+          ? prev.teamMembers.map((m) =>
+              m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase()
+                ? {
+                    ...m,
+                    ...user,
+                    lastActive: new Date().toISOString(),
+                    lastActiveAt: new Date().toISOString(),
+                  }
+                : m,
+            )
+          : [user, ...prev.teamMembers];
+        return {
+          ...prev,
+          activeRole: user.role,
+          teamMembers: nextMembers,
+          notifications: pendingNotif
+            ? [pendingNotif, ...prev.notifications]
+            : prev.notifications,
+        };
+      });
+      if (pendingNotif) {
+        void dataService.notifications.create(pendingNotif);
+      }
+    } finally {
+      isSigningInRef.current = false;
+    }
+  };
+
+  const handleGoogleLoginSignIn = async () => {
+    isSigningInRef.current = true;
+    try {
+      const { user: firebaseUser, accessToken } = await signInWithGoogleAuth();
+      const googleAccountEmail = firebaseUser.email?.trim() || '';
+      if (!googleAccountEmail) {
+        throw new Error('Google account did not return an email address.');
+      }
+
+      const { user, session, wasInsertedPending } =
+        await dataService.auth.signInWithGoogleUser(
+          {
+            email: googleAccountEmail,
+            displayName: firebaseUser.displayName,
+            photoURL: firebaseUser.photoURL,
+            uid: firebaseUser.uid,
+          },
+          true,
+        );
+
+      if (accessToken) {
+        setGoogleToken(accessToken);
+      }
+      setGoogleEmail(firebaseUser.email ?? null);
+      setGoogleDisplayName(firebaseUser.displayName ?? null);
+      setGooglePhotoUrl(firebaseUser.photoURL ?? null);
+      setGoogleAuthError(null);
+
+      const step1Session: AuthSession = {
+        ...session,
+        identityVerified: false,
+      };
+      dataService.auth.saveSessionSync(step1Session);
+      setAuthSession(step1Session);
+      if (user.role === 'Admin') {
+        setIsAdminInitialized(true);
+      }
+
+      const pendingNotif: AppNotification | null = wasInsertedPending
+        ? {
+            id: `notif-google-login-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: 'New User Awaiting Approval',
+            message: `${user.name} (${user.email}) signed in with Google and awaits Admin approval.`,
+            timestamp: new Date().toISOString(),
+            read: false,
+            targetSection: 'settings',
+            recipientRole: 'Admin',
+            actorEmail: user.email,
+            category: 'user_approval',
+            severity: 'warning',
+          }
+        : null;
+
       setState((prev) => {
         const exists = prev.teamMembers.some(
           (m) => m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase(),
@@ -6508,8 +6622,8 @@ export default function App() {
     const defaults = { ...DEFAULT_USER_PREFERENCES };
     setUserPreferences(defaults);
     saveUserPreferences(currentUser.email, defaults);
-    setThemePreference('system');
-    pushToast('Preferences Restored', 'Reset personal settings to Calibri & System Auto defaults.', 'info', true);
+    setThemePreference('dark');
+    pushToast('Preferences Restored', 'Reset personal settings to Calibri & Dark Mode defaults.', 'info', true);
   }, [currentUser.email, pushToast]);
 
   const handleToggleFocusMode = useCallback(
@@ -9410,6 +9524,7 @@ export default function App() {
             setPasswordRecoveryState({ active: false, email: '' })
           }
           onEmailSignIn={handleEmailSignIn}
+          onGoogleSignIn={handleGoogleLoginSignIn}
           onRegisterUser={handleRegisterUser}
           onResetPassword={handleResetPassword}
           onCompletePasswordReset={handleCompletePasswordReset}
@@ -9569,6 +9684,30 @@ export default function App() {
             focusMode={userPreferences.focusMode}
             onToggleFocusMode={handleToggleFocusMode}
             onClearFocusCatchUp={handleClearFocusCatchUp}
+            onShareLink={(url, copied, customMessage) => {
+              if (customMessage) {
+                pushToast(
+                  copied ? 'Link Copied' : 'Share Link',
+                  customMessage,
+                  copied ? 'success' : 'info',
+                  true,
+                );
+              } else if (copied) {
+                pushToast(
+                  'Link Copied',
+                  `Shareable link ready to paste: ${url}`,
+                  'success',
+                  true,
+                );
+              } else {
+                pushToast(
+                  'Share Link Ready',
+                  `Copy this link to share: ${url}`,
+                  'info',
+                  true,
+                );
+              }
+            }}
             viewport={viewport}
             onSelectWorkspaceTool={(tool) => {
               setActiveWorkspaceTool(tool);

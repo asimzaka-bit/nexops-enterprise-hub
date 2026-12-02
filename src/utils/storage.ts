@@ -42,6 +42,7 @@ import {
   TextScaleOption,
   UserPreferences,
   WorkspaceEmailLog,
+  WorkspaceToolType,
 } from '../types/nexops';
 
 export const SUPER_ADMIN_EMAIL = 'hassanzaka018@gmail.com';
@@ -3205,3 +3206,118 @@ export function buildBottleneckRadarSummary(params: {
   };
 }
 
+export const PRODUCTION_SHARE_ORIGIN = 'https://nexops-enterprise-hub.vercel.app';
+
+export const SHAREABLE_NAV_SECTIONS: readonly NavSection[] = [
+  'dashboard',
+  'requests',
+  'projects',
+  'assets',
+  'sops',
+  'vault',
+  'leaves',
+  'meetings',
+  'calendar',
+  'org_chart',
+  'focus_mode',
+  'sla_tracker',
+  'ooo_coverage',
+  'mailchat',
+  'workspace',
+];
+
+const VALID_WORKSPACE_TOOLS: readonly WorkspaceToolType[] = [
+  'gmail',
+  'docs',
+  'sheets',
+  'forms',
+];
+
+function resolveCleanShareOrigin(): string {
+  const configuredOrigin =
+    typeof import.meta !== 'undefined' &&
+    typeof import.meta.env?.VITE_PUBLIC_APP_URL === 'string'
+      ? import.meta.env.VITE_PUBLIC_APP_URL.trim().replace(/\/+$/, '')
+      : '';
+  if (configuredOrigin && /^https?:\/\//i.test(configuredOrigin)) {
+    return configuredOrigin;
+  }
+
+  if (typeof window !== 'undefined' && window.location) {
+    const hostname = (window.location.hostname || '').toLowerCase();
+    const isEphemeralPreviewOrLocalHost =
+      /^ais-(?:dev|pre)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app$/i.test(hostname) ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '0.0.0.0';
+    if (isEphemeralPreviewOrLocalHost) {
+      return PRODUCTION_SHARE_ORIGIN;
+    }
+    if (window.location.origin && /^https?:\/\//i.test(window.location.origin)) {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+  }
+
+  return PRODUCTION_SHARE_ORIGIN;
+}
+
+export function buildShareableAppUrl(
+  activeSection?: NavSection,
+  activeWorkspaceTool?: WorkspaceToolType,
+): string {
+  const origin = resolveCleanShareOrigin();
+  if (
+    !activeSection ||
+    activeSection === 'dashboard' ||
+    !SHAREABLE_NAV_SECTIONS.includes(activeSection)
+  ) {
+    return origin;
+  }
+
+  const params = new URLSearchParams();
+  params.set('section', activeSection);
+  if (
+    activeSection === 'workspace' &&
+    activeWorkspaceTool &&
+    VALID_WORKSPACE_TOOLS.includes(activeWorkspaceTool) &&
+    activeWorkspaceTool !== 'gmail'
+  ) {
+    params.set('tool', activeWorkspaceTool);
+  }
+  return `${origin}/?${params.toString()}`;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === 'function'
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below when iframe Permissions-Policy restricts async clipboard
+    }
+  }
+
+  if (typeof document === 'undefined') return false;
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}

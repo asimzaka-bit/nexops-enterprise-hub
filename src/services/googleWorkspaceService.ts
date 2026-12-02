@@ -65,7 +65,7 @@ function formatFirebaseAuthError(err: unknown): string {
     combined.includes('auth/popup-closed-by-user') ||
     combined.includes('auth/cancelled-popup-request')
   ) {
-    return `Google sign-in popup was closed before completing verification${codeTag}.${detailSuffix}`;
+    return 'Google sign-in was canceled before finishing. Click "Sign in with Google" to try again.';
   }
   if (combined.includes('auth/network-request-failed')) {
     return `Network error communicating with Firebase Authentication for "${projectLabel}" (${diag.projectId || 'unset'})${codeTag}. Check connectivity and try again.${detailSuffix}`;
@@ -130,6 +130,43 @@ export async function signInWithGoogleWorkspace(): Promise<GoogleWorkspaceSessio
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function signInWithGoogleAuth(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  const diag = getFirebaseDiagnostics();
+  if (!diag.configured) {
+    throw new Error(
+      diag.diagnosticMessage ||
+        `Firebase (${diag.projectLabel}) is not configured. Missing: ${diag.missingVars.join(', ')}.`,
+    );
+  }
+  const auth = getFirebaseAuthInstance();
+  if (!auth) {
+    throw new Error(`Unable to initialize Firebase Auth for "${diag.projectLabel}".`);
+  }
+  try {
+    isSigningIn = true;
+    const provider = new GoogleAuthProvider();
+    provider.addScope('email');
+    provider.addScope('profile');
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedAccessToken = credential.accessToken;
+    }
+    return {
+      user: result.user,
+      accessToken: credential?.accessToken ?? null,
+    };
   } catch (err) {
     throw new Error(formatFirebaseAuthError(err));
   } finally {

@@ -35,15 +35,19 @@ export function PendingApprovalScreen({
   return (
     <div className="flex min-h-screen flex-col justify-center bg-slate-50 px-4 py-10 sm:px-6 lg:px-8 dark:bg-slate-950">
       <div className="mx-auto w-full max-w-lg">
-        <NexOpsLogo
-          size={54}
-          showWordmark
-          layout="stacked"
-          title={branding.companyName}
-          tagline={branding.tagline}
-        />
+        <div className="rounded-xl border border-slate-800 bg-[#0F172A] px-6 py-5 shadow-sm">
+          <NexOpsLogo
+            size={52}
+            showWordmark
+            layout="stacked"
+            surface="dark"
+            title={branding.companyName}
+            tagline={branding.tagline}
+          />
+        </div>
 
-        <div className="mt-7 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8 dark:border-slate-800 dark:bg-slate-900">
+        <div className="mt-5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="p-6 sm:p-8">
           <div className="flex flex-col items-center text-center">
             <div
               className={`flex h-12 w-12 items-center justify-center rounded-xl border ${
@@ -121,7 +125,7 @@ export function PendingApprovalScreen({
               type="button"
               onClick={handleCheck}
               disabled={checking}
-              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:opacity-60"
+              className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:opacity-60 dark:bg-indigo-600 dark:hover:bg-indigo-500"
             >
               <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
               <span>{checking ? 'Checking Status...' : 'Check Approval Status'}</span>
@@ -134,6 +138,7 @@ export function PendingApprovalScreen({
               <LogOut className="h-4 w-4" />
               <span>Sign Out</span>
             </button>
+          </div>
           </div>
         </div>
       </div>

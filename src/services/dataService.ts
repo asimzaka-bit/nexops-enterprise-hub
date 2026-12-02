@@ -4156,6 +4156,150 @@ export const dataService = {
       return { user: { ...normalizedMatch, lastActive: now }, session, wasInsertedPending: false };
     },
 
+    async signInWithGoogleUser(
+      payload: {
+        email: string;
+        displayName?: string | null;
+        photoURL?: string | null;
+        uid?: string | null;
+      },
+      rememberSession = true,
+    ) {
+      const cleanEmail = payload.email.trim().toLowerCase();
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        throw new Error('Google account did not return a verified email address.');
+      }
+
+      const local = readWorkspaceState();
+      const isSuper = isSuperAdminEmail(cleanEmail);
+      const loginNow = new Date().toISOString();
+      const displayName =
+        (payload.displayName ?? '').trim() ||
+        (isSuper ? 'Hassan Zaka' : cleanEmail.split('@')[0] || 'Enterprise User');
+      const avatarUrl = (payload.photoURL ?? '').trim() || undefined;
+
+      let dbProfileRow: NexOpsProfileDbRow | null = null;
+      let existingInCloud = false;
+
+      if (supabase) {
+        try {
+          const { data: byEmail, error: emailLookupErr } = await supabase
+            .from('user_access')
+            .select('*')
+            .ilike('email', cleanEmail)
+            .maybeSingle();
+          if (!emailLookupErr && byEmail) {
+            dbProfileRow = byEmail as NexOpsProfileDbRow;
+            existingInCloud = true;
+          }
+        } catch {
+          // Fall back to local team directory when RLS/lookup is unavailable without Supabase JWT
+        }
+      }
+
+      const localMatch = local.teamMembers.find(
+        (m) => m.email.trim().toLowerCase() === cleanEmail,
+      );
+
+      let member: TeamMember;
+      let wasInsertedPending = false;
+
+      if (dbProfileRow) {
+        const mappedMember = mapProfileRowToMember(dbProfileRow, localMatch);
+        member = enforceMemberInvariants({
+          ...mappedMember,
+          avatarUrl: avatarUrl || mappedMember.avatarUrl || undefined,
+          lastActive: loginNow,
+          lastActiveAt: loginNow,
+        });
+      } else if (localMatch) {
+        const normalized = enforceMemberInvariants(localMatch);
+        if (!isSuper && normalized.approvalStatus === 'approved' && !normalized.active) {
+          throw new Error(
+            `Account for ${normalized.name} is currently deactivated. Contact your System Administrator.`,
+          );
+        }
+        member = enforceMemberInvariants({
+          ...normalized,
+          avatarUrl: avatarUrl || normalized.avatarUrl,
+          lastActive: loginNow,
+          lastActiveAt: loginNow,
+        });
+      } else {
+        const assignedRole: Role = isSuper ? 'Admin' : 'Viewer';
+        member = enforceMemberInvariants({
+          id: isSuper ? 'usr-super-admin-01' : payload.uid?.trim() || `usr-google-${Date.now().toString(36)}`,
+          employeeId: isSuper ? SUPER_ADMIN_EMPLOYEE_ID : deriveEmployeeCode(cleanEmail),
+          name: displayName,
+          email: cleanEmail,
+          role: assignedRole,
+          approvalStatus: isSuper ? 'approved' : 'pending',
+          isSuperAdmin: isSuper,
+          approvedBy: isSuper ? 'System Bootstrap' : undefined,
+          approvedAt: isSuper ? loginNow : undefined,
+          department: isSuper ? DEFAULT_DEPARTMENTS[3] || 'Admin' : DEFAULT_DEPARTMENTS[1] || 'Operations',
+          title: isSuper ? 'Primary Super Administrator' : defaultTitleForRole(assignedRole),
+          signOffTitle: isSuper ? 'Primary Super Administrator' : defaultTitleForRole(assignedRole),
+          avatarUrl,
+          active: isSuper,
+          lastActive: loginNow,
+          lastActiveAt: loginNow,
+        });
+        wasInsertedPending = !existingInCloud && !isSuper;
+      }
+
+      if (!isSuper && member.approvalStatus === 'approved' && !member.active) {
+        throw new Error(
+          `Account for ${member.name} is currently deactivated. Contact your System Administrator.`,
+        );
+      }
+
+      if (supabase) {
+        await upsertProfileRecord(member).catch(() => {});
+      }
+
+      const updatedMembers = local.teamMembers.some(
+        (m) => m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase(),
+      )
+        ? local.teamMembers.map((m) =>
+            m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase()
+              ? { ...m, ...member, lastActive: loginNow, lastActiveAt: loginNow }
+              : m,
+          )
+        : [member, ...local.teamMembers];
+
+      writeWorkspaceState({
+        ...local,
+        activeRole: member.role,
+        teamMembers: updatedMembers,
+      });
+
+      await dataService.systemState
+        .upsertKey(SYSTEM_STATE_KEYS.TEAM_DIRECTORY, updatedMembers, member.name)
+        .catch(() => {});
+
+      const session: AuthSession = {
+        isAuthenticated: true,
+        userId: member.id,
+        rememberSession,
+        signedInAt: loginNow,
+        lastLoginAt: loginNow,
+        authProvider: 'firebase',
+        employeeId: member.employeeId,
+        userName: member.name,
+        userEmail: member.email,
+        userRole: member.role,
+        approvalStatus: member.approvalStatus,
+        isSuperAdmin: member.isSuperAdmin,
+        userDepartment: member.department,
+        userTitle: member.title,
+        avatarUrl: member.avatarUrl,
+        identityVerified: false,
+      };
+      dataService.auth.saveSessionSync(session);
+      return { user: member, session, wasInsertedPending };
+    },
+
     async registerUser(
       payload: {
         fullName: string;

@@ -29,11 +29,20 @@
     <script>
       (function () {
         try {
-          var pref = localStorage.getItem('nexops_theme_preference_v1');
+          var rawSession =
+            localStorage.getItem('nexops_enterprise_auth_session_v1') ||
+            sessionStorage.getItem('nexops_enterprise_auth_session_v1');
+          var isAuthed = Boolean(
+            rawSession &&
+              rawSession.indexOf('"isAuthenticated":true') !== -1 &&
+              rawSession.indexOf('"identityVerified":false') === -1
+          );
+          var pref = localStorage.getItem('nexops_theme_preference_v2') || 'dark';
           var prefersDark =
             typeof window.matchMedia === 'function' &&
             window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var shouldUseDark = pref === 'dark' || (pref !== 'light' && prefersDark);
+          var shouldUseDark =
+            isAuthed && (pref === 'dark' || (pref === 'system' && prefersDark));
           document.documentElement.classList.toggle('dark', shouldUseDark);
         } catch (e) {}
       })();
