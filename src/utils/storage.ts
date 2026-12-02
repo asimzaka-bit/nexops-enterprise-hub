@@ -2529,7 +2529,7 @@ export function getDefaultQuickBookmarks(
   if (isSuperAdmin && role === 'Admin') {
     base.push({
       id: 'bm-settings',
-      label: 'Settings',
+      label: 'Admin Panel',
       kind: 'module',
       section: 'settings',
       createdAt: now,
@@ -2563,9 +2563,14 @@ export function sanitizeQuickBookmarks(
     'calendar',
     'mailchat',
     'org_chart',
+    'focus_mode',
+    'sla_tracker',
+    'ooo_coverage',
     'workspace',
     'user_settings',
-    ...(isSuperAdmin && role === 'Admin' ? (['audit', 'settings'] as NavSection[]) : []),
+    ...(isSuperAdmin && role === 'Admin'
+      ? (['bottleneck_radar', 'audit', 'settings'] as NavSection[])
+      : []),
   ]);
 
   const cleaned: QuickBookmark[] = [];

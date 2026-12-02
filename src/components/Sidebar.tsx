@@ -1,9 +1,12 @@
 import {
+  Activity,
+  BellOff,
   BookOpenCheck,
   Briefcase,
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
+  CalendarOff,
   ClipboardCheck,
   FileSpreadsheet,
   FolderKanban,
@@ -15,6 +18,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ShieldAlert,
+  Timer,
   Users,
   X,
 } from 'lucide-react';
@@ -33,7 +37,11 @@ import {
   GoogleFormsColorIcon,
   GoogleSheetsColorIcon,
 } from './GoogleWorkspaceIcons';
-import { formatOooWindow, isMemberOutOfOfficeActive } from '../utils/storage';
+import {
+  formatOooWindow,
+  isMemberOutOfOfficeActive,
+  isSuperAdminEmail,
+} from '../utils/storage';
 import { NexOpsLogo } from './NexOpsLogo';
 import { UserAvatar } from './UserAvatar';
 
@@ -57,6 +65,10 @@ interface SidebarProps {
   workspaceLinksCount?: number;
   pendingUsersCount?: number;
   pendingEditorChangesCount?: number;
+  focusSnoozedCount?: number;
+  slaBreachedCount?: number;
+  oooActiveCount?: number;
+  bottleneckCount?: number;
   collapsed: boolean;
   onToggleCollapse: () => void;
   mobileOpen: boolean;
@@ -87,6 +99,14 @@ const WORKSPACE_SUB_TOOLS: {
   },
 ];
 
+interface SidebarNavItem {
+  id: NavSection;
+  label: string;
+  icon: typeof LayoutDashboard;
+  badge?: number;
+  adminNotice?: boolean;
+}
+
 export function Sidebar({
   branding,
   activeSection,
@@ -107,6 +127,10 @@ export function Sidebar({
   workspaceLinksCount,
   pendingUsersCount,
   pendingEditorChangesCount,
+  focusSnoozedCount,
+  slaBreachedCount,
+  oooActiveCount,
+  bottleneckCount,
   collapsed,
   onToggleCollapse,
   mobileOpen,
@@ -115,13 +139,10 @@ export function Sidebar({
 }: SidebarProps) {
   const showDesktopFixedSidebar = viewport ? viewport.isDesktop : true;
   const showDrawerMode = viewport ? !viewport.isDesktop : true;
-  const navItems: {
-    id: NavSection;
-    label: string;
-    icon: typeof LayoutDashboard;
-    badge?: number;
-    adminNotice?: boolean;
-  }[] = [
+  const isSuperAdmin =
+    activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
+
+  const coreNavItems: SidebarNavItem[] = [
     {
       id: 'dashboard',
       label: 'Executive KPIs',
@@ -176,32 +197,64 @@ export function Sidebar({
       badge: upcomingCalendarCount,
     },
     {
-      id: 'org_chart',
-      label: 'Org Chart',
-      icon: Network,
-    },
-    {
       id: 'mailchat',
       label: 'Mail & Chat',
       icon: MessageSquare,
       badge: unreadCommsCount,
     },
-    ...(activeRole === 'Admin'
+  ];
+
+  const opsIntelItems: SidebarNavItem[] = [
+    {
+      id: 'focus_mode',
+      label: 'Focus Mode & Snooze',
+      icon: BellOff,
+      badge: focusSnoozedCount,
+    },
+    {
+      id: 'org_chart',
+      label: 'Visual Org Chart',
+      icon: Network,
+    },
+    {
+      id: 'sla_tracker',
+      label: 'SLA & Deadlines',
+      icon: Timer,
+      badge: slaBreachedCount,
+    },
+    {
+      id: 'ooo_coverage',
+      label: 'OOO Coverage',
+      icon: CalendarOff,
+      badge: oooActiveCount,
+    },
+    ...(isSuperAdmin
       ? [
           {
-            id: 'audit' as NavSection,
-            label: 'Audit Trail',
-            icon: FileSpreadsheet,
-          },
-          {
-            id: 'settings' as NavSection,
-            label: 'Admin Panel',
-            icon: Users,
-            badge: (pendingUsersCount ?? 0) + (pendingEditorChangesCount ?? 0),
+            id: 'bottleneck_radar' as NavSection,
+            label: 'Bottleneck Radar',
+            icon: Activity,
+            badge: bottleneckCount,
           },
         ]
       : []),
   ];
+
+  const adminNavItems: SidebarNavItem[] = isSuperAdmin
+    ? [
+        {
+          id: 'audit',
+          label: 'Audit Trail',
+          icon: FileSpreadsheet,
+        },
+        {
+          id: 'settings',
+          label: 'Admin Panel',
+          icon: Users,
+          badge: (pendingUsersCount ?? 0) + (pendingEditorChangesCount ?? 0),
+        },
+      ]
+    : [];
 
   const handleNavigate = (section: NavSection) => {
     onSelectSection(section);
@@ -212,6 +265,76 @@ export function Sidebar({
     onSelectWorkspaceTool(tool);
     onSelectSection('workspace');
     onCloseMobile();
+  };
+
+  const renderNavButton = (item: SidebarNavItem, isCollapsed: boolean) => {
+    const Icon = item.icon;
+    const isActive = activeSection === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleNavigate(item.id)}
+        title={isCollapsed ? item.label : undefined}
+        className={`group relative flex w-full items-center rounded-lg py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-indigo-400 ${
+          isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+        } ${
+          isActive
+            ? 'bg-indigo-600 text-white'
+            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+        }`}
+      >
+        <span className={`flex items-center ${isCollapsed ? '' : 'gap-3 truncate'}`}>
+          <Icon
+            className={`h-4 w-4 shrink-0 ${
+              isActive ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
+            }`}
+            aria-hidden="true"
+          />
+          {!isCollapsed && (
+            <span className="truncate whitespace-nowrap">{item.label}</span>
+          )}
+        </span>
+
+        {!isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+          <span
+            className={`ml-2 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+              isActive
+                ? 'bg-indigo-500 text-white'
+                : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+
+        {isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+          <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-indigo-400" />
+        )}
+
+        {!isCollapsed && item.adminNotice && (
+          <ShieldAlert
+            className="ml-2 h-3.5 w-3.5 shrink-0 text-slate-500"
+            aria-label="Admin role required for edits"
+          />
+        )}
+
+        {/* Hover Tooltip when Collapsed */}
+        {isCollapsed && (
+          <span
+            role="tooltip"
+            className="pointer-events-none absolute left-full z-50 ml-3 hidden items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex"
+          >
+            <span>{item.label}</span>
+            {typeof item.badge === 'number' && item.badge > 0 && (
+              <span className="rounded bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px]">
+                {item.badge}
+              </span>
+            )}
+          </span>
+        )}
+      </button>
+    );
   };
 
   const renderSidebarContent = (isCollapsed: boolean) => (
@@ -273,89 +396,31 @@ export function Sidebar({
 
       {/* Navigation Links */}
       <nav
-        className={`flex-1 space-y-1 py-4 ${isCollapsed ? 'px-2 overflow-visible' : 'px-3 overflow-y-auto'}`}
+        className={`flex-1 space-y-0.5 py-3.5 ${isCollapsed ? 'px-2 overflow-visible' : 'px-3 overflow-y-auto'}`}
         aria-label="Primary Sidebar Navigation"
       >
         {!isCollapsed && (
-          <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-slate-400">
+          <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
             Workspace Modules
           </p>
         )}
 
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleNavigate(item.id)}
-              title={isCollapsed ? item.label : undefined}
-              className={`group relative flex w-full items-center rounded-lg py-2.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-indigo-400 ${
-                isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
-              } ${
-                isActive
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <span className={`flex items-center ${isCollapsed ? '' : 'gap-3 truncate'}`}>
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-white' : 'text-slate-400 group-hover:text-slate-200'
-                  }`}
-                  aria-hidden="true"
-                />
-                {!isCollapsed && (
-                  <span className="truncate whitespace-nowrap">{item.label}</span>
-                )}
-              </span>
+        {coreNavItems.map((item) => renderNavButton(item, isCollapsed))}
 
-              {!isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
-                <span
-                  className={`ml-2 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                    isActive
-                      ? 'bg-indigo-500 text-white'
-                      : 'bg-slate-800 text-slate-300'
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              )}
-
-              {isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
-                <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-indigo-400" />
-              )}
-
-              {!isCollapsed && item.adminNotice && (
-                <ShieldAlert
-                  className="ml-2 h-3.5 w-3.5 shrink-0 text-slate-500"
-                  aria-label="Admin role required for edits"
-                />
-              )}
-
-              {/* Hover Tooltip when Collapsed */}
-              {isCollapsed && (
-                <span
-                  role="tooltip"
-                  className="pointer-events-none absolute left-full z-50 ml-3 hidden items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex"
-                >
-                  <span>{item.label}</span>
-                  {typeof item.badge === 'number' && item.badge > 0 && (
-                    <span className="rounded bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px]">
-                      {item.badge}
-                    </span>
-                  )}
-                </span>
-              )}
-            </button>
-          );
-        })}
+        {/* Dedicated Operations Intelligence Group */}
+        <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+          {!isCollapsed && (
+            <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
+              Operations Intelligence
+            </p>
+          )}
+          {opsIntelItems.map((item) => renderNavButton(item, isCollapsed))}
+        </div>
 
         {/* Dedicated Unified Workspace Section (Gmail, Google Docs, Google Sheets, Google Forms) */}
-        <div className="pt-3 mt-3 border-t border-slate-800/80">
+        <div className="mt-3 border-t border-slate-800/80 pt-3">
           {!isCollapsed ? (
-            <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-slate-400">
+            <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
               Google Workspace
             </p>
           ) : null}
@@ -364,7 +429,7 @@ export function Sidebar({
             type="button"
             onClick={() => handleNavigate('workspace')}
             title={isCollapsed ? 'Workspace' : undefined}
-            className={`group relative flex w-full items-center rounded-lg py-2.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-indigo-400 ${
+            className={`group relative flex w-full items-center rounded-lg py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-indigo-400 ${
               isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
             } ${
               activeSection === 'workspace'
@@ -445,6 +510,18 @@ export function Sidebar({
             })}
           </div>
         </div>
+
+        {/* Super Admin Governance Section */}
+        {adminNavItems.length > 0 && (
+          <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+            {!isCollapsed && (
+              <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
+                Governance &amp; Admin
+              </p>
+            )}
+            {adminNavItems.map((item) => renderNavButton(item, isCollapsed))}
+          </div>
+        )}
       </nav>
 
       {/* Active Role Summary Footer with Profile Avatar */}

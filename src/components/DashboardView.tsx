@@ -1526,11 +1526,11 @@ export function DashboardView({
               </p>
               <button
                 type="button"
-                onClick={() => onNavigateToSection?.('org_chart')}
+                onClick={() => onNavigateToSection?.('ooo_coverage')}
                 className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
               >
                 <CalendarOff className="h-3 w-3" />
-                <span>Inspect in Org Chart</span>
+                <span>Open OOO Coverage</span>
               </button>
             </div>
 
@@ -1635,6 +1635,16 @@ export function DashboardView({
               <Download className="h-3.5 w-3.5" />
               <span>Download Scorecard CSV</span>
             </button>
+            {onNavigateToSection && (
+              <button
+                type="button"
+                onClick={() => onNavigateToSection('sla_tracker')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+              >
+                <span>Open SLA Tracker</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 

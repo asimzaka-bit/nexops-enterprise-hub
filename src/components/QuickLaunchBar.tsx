@@ -1,10 +1,13 @@
 import {
+  Activity,
+  BellOff,
   Bookmark,
   BookOpenCheck,
   Briefcase,
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
+  CalendarOff,
   ClipboardCheck,
   ExternalLink,
   FileSpreadsheet,
@@ -13,9 +16,11 @@ import {
   LayoutDashboard,
   Link2,
   MessageSquare,
+  Network,
   Package,
   Plus,
   Settings,
+  Timer,
   Users,
   X,
 } from 'lucide-react';
@@ -47,7 +52,12 @@ const MODULE_OPTIONS: {
   { section: 'meetings', label: 'Meetings & MoM' },
   { section: 'calendar', label: 'Calendar' },
   { section: 'mailchat', label: 'Mail & Chat' },
+  { section: 'focus_mode', label: 'Focus Mode & Snooze' },
+  { section: 'org_chart', label: 'Visual Org Chart' },
+  { section: 'sla_tracker', label: 'SLA & Deadlines' },
+  { section: 'ooo_coverage', label: 'OOO Coverage' },
   { section: 'workspace', label: 'Google Workspace' },
+  { section: 'bottleneck_radar', label: 'Bottleneck Radar', adminOnly: true },
   { section: 'audit', label: 'Audit Trail', adminOnly: true },
   { section: 'settings', label: 'Admin Panel', adminOnly: true },
 ];
@@ -72,6 +82,16 @@ function getModuleIcon(section?: NavSection) {
       return CalendarClock;
     case 'calendar':
       return CalendarDays;
+    case 'org_chart':
+      return Network;
+    case 'focus_mode':
+      return BellOff;
+    case 'sla_tracker':
+      return Timer;
+    case 'ooo_coverage':
+      return CalendarOff;
+    case 'bottleneck_radar':
+      return Activity;
     case 'mailchat':
       return MessageSquare;
     case 'workspace':

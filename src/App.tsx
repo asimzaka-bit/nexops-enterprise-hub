@@ -37,6 +37,10 @@ import { UserSettingsView } from './components/UserSettingsView';
 import { DocumentVaultView, VaultNewVersionPayload } from './components/DocumentVaultView';
 import { WorkspaceSkeleton } from './components/WorkspaceSkeleton';
 import { WorkspaceToolsView } from './components/WorkspaceToolsView';
+import { BottleneckRadarView } from './components/ops/BottleneckRadarView';
+import { FocusModeView } from './components/ops/FocusModeView';
+import { OooCoverageView } from './components/ops/OooCoverageView';
+import { SlaDeadlineTrackerView } from './components/ops/SlaDeadlineTrackerView';
 import { useViewport } from './hooks/useViewport';
 import {
   AnnouncementPriorityTag,
@@ -121,6 +125,7 @@ import {
 import {
   applyUserPreferencesToDom,
   AttendanceSummaryRow,
+  buildBottleneckRadarSummary,
   createRecycleBinExpiry,
   downloadSystemBackupJson,
   evaluateAttendanceTags,
@@ -130,6 +135,7 @@ import {
   formatDateTime,
   generateNextRequestId,
   getDocumentExpiryInfo,
+  getRequestSlaStatus,
   getShiftForDepartment,
   getTodayDateString,
   hasWorkspacePermission,
@@ -138,6 +144,7 @@ import {
   isDmParticipant,
   isFocusModeCurrentlyActive,
   isLeavePendingStatus,
+  isMemberOutOfOfficeActive,
   isPrivateCommsAuditEvent,
   isStrictChatParticipant,
   isStrictMailParticipant,
@@ -1048,9 +1055,14 @@ export default function App() {
     }
   }, [authSession?.isAuthenticated, currentUser.role, state.activeRole]);
 
-  // Non-Super-Admins must NEVER remain on Admin-only sections (Settings or Activity Audit Trail)
+  // Non-Super-Admins must NEVER remain on Admin-only sections (Settings, Audit Trail, or Bottleneck Radar)
   useEffect(() => {
-    if ((activeSection === 'settings' || activeSection === 'audit') && !isSuperAdminOperator) {
+    if (
+      (activeSection === 'settings' ||
+        activeSection === 'audit' ||
+        activeSection === 'bottleneck_radar') &&
+      !isSuperAdminOperator
+    ) {
       setActiveSection('dashboard');
     }
   }, [activeSection, isSuperAdminOperator]);
@@ -1116,9 +1128,18 @@ export default function App() {
 
   const handleSelectSection = useCallback(
     (section: NavSection) => {
-      if ((section === 'settings' || section === 'audit') && !isSuperAdminOperator) {
+      if (
+        (section === 'settings' ||
+          section === 'audit' ||
+          section === 'bottleneck_radar') &&
+        !isSuperAdminOperator
+      ) {
         denyPermission(
-          section === 'settings' ? 'Admin Control Center' : 'Activity Audit Trail',
+          section === 'settings'
+            ? 'Admin Control Center'
+            : section === 'bottleneck_radar'
+              ? 'Bottleneck Radar'
+              : 'Activity Audit Trail',
           'Super Admin',
         );
         return;
@@ -1871,6 +1892,52 @@ export default function App() {
     const todayIso = new Date().toISOString().slice(0, 10);
     return state.calendarEvents.filter((ev) => ev.date >= todayIso).length;
   }, [state.calendarEvents]);
+
+  const focusSnoozedCount = (userPreferences.focusMode?.snoozedNotificationIds ?? []).length;
+
+  const slaBreachedCount = useMemo(() => {
+    const policy = branding.slaPolicy ?? DEFAULT_SLA_POLICY;
+    return state.requests.filter(
+      (r) =>
+        r.status !== 'Approved' &&
+        r.status !== 'Rejected' &&
+        getRequestSlaStatus(r, policy).breached,
+    ).length;
+  }, [state.requests, branding.slaPolicy]);
+
+  const oooActiveCount = useMemo(() => {
+    const todayStr = getTodayDateString();
+    return state.teamMembers.filter(
+      (m) => m.active !== false && isMemberOutOfOfficeActive(m, todayStr),
+    ).length;
+  }, [state.teamMembers]);
+
+  const bottleneckCount = useMemo(() => {
+    if (!isSuperAdminOperator) return 0;
+    const summary = buildBottleneckRadarSummary({
+      requests: state.requests,
+      pendingEditorChanges: state.pendingEditorChanges,
+      leaves: state.leaves,
+      teamMembers: state.teamMembers,
+      meetings: state.meetings,
+      sops: state.sops,
+      vaultDocuments: state.vaultDocuments,
+      departments: branding.departments,
+      slaPolicy: branding.slaPolicy ?? DEFAULT_SLA_POLICY,
+    });
+    return summary.totalOverdueItems + summary.oooCoverageGaps;
+  }, [
+    isSuperAdminOperator,
+    state.requests,
+    state.pendingEditorChanges,
+    state.leaves,
+    state.teamMembers,
+    state.meetings,
+    state.sops,
+    state.vaultDocuments,
+    branding.departments,
+    branding.slaPolicy,
+  ]);
 
   // Daily Document Vault Expiry & Renewal Alerts
   useEffect(() => {
@@ -8148,13 +8215,17 @@ export default function App() {
       setSelectedRequestId(notification.requestId);
     } else if (notification.targetSection) {
       if (
-        (notification.targetSection === 'settings' || notification.targetSection === 'audit') &&
+        (notification.targetSection === 'settings' ||
+          notification.targetSection === 'audit' ||
+          notification.targetSection === 'bottleneck_radar') &&
         !isSuperAdminOperator
       ) {
         denyPermission(
           notification.targetSection === 'settings'
             ? 'Admin Control Center'
-            : 'Activity Audit Trail',
+            : notification.targetSection === 'bottleneck_radar'
+              ? 'Bottleneck Radar'
+              : 'Activity Audit Trail',
           'Super Admin',
         );
         return;
@@ -9406,6 +9477,10 @@ export default function App() {
           workspaceLinksCount={state.workspaceLinks.length}
           pendingUsersCount={pendingUsersCount}
           pendingEditorChangesCount={pendingEditorChangesCount}
+          focusSnoozedCount={focusSnoozedCount}
+          slaBreachedCount={slaBreachedCount}
+          oooActiveCount={oooActiveCount}
+          bottleneckCount={bottleneckCount}
           collapsed={sidebarCollapsed}
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
           mobileOpen={mobileMenuOpen}
@@ -9652,6 +9727,65 @@ export default function App() {
                     onlinePresenceKeys={onlinePresenceKeys}
                     recentlyOfflineKeys={recentlyOfflineKeys}
                     onUpdateReportingLine={handleUpdateReportingLine}
+                  />
+                )}
+
+                {activeSection === 'focus_mode' && (
+                  <FocusModeView
+                    currentUser={currentUser}
+                    preferences={userPreferences}
+                    notifications={state.notifications}
+                    onToggleFocusMode={handleToggleFocusMode}
+                    onClearFocusCatchUp={handleClearFocusCatchUp}
+                    onSelectNotification={handleSelectNotification}
+                    onMarkAllRead={handleMarkAllRead}
+                    onOpenUserSettings={() => handleSelectSection('user_settings')}
+                  />
+                )}
+
+                {activeSection === 'sla_tracker' && (
+                  <SlaDeadlineTrackerView
+                    requests={state.requests}
+                    meetings={state.meetings}
+                    vaultDocuments={state.vaultDocuments}
+                    departments={branding.departments}
+                    slaPolicy={branding.slaPolicy ?? DEFAULT_SLA_POLICY}
+                    onOpenRequest={(req) => setSelectedRequestId(req.id)}
+                    onSelectSection={handleSelectSection}
+                    onExportSuccess={(deptCount) =>
+                      pushToast(
+                        'SLA Scorecard Exported',
+                        `Downloaded SLA tracking CSV across ${deptCount} departments.`,
+                        'success',
+                      )
+                    }
+                  />
+                )}
+
+                {activeSection === 'ooo_coverage' && (
+                  <OooCoverageView
+                    currentUser={currentUser}
+                    activeRole={currentUser.role}
+                    teamMembers={state.teamMembers}
+                    requests={state.requests}
+                    onSaveDelegation={handleSaveDelegation}
+                    onOpenRequest={(req) => setSelectedRequestId(req.id)}
+                    onOpenOrgChart={() => handleSelectSection('org_chart')}
+                  />
+                )}
+
+                {activeSection === 'bottleneck_radar' && isSuperAdminOperator && (
+                  <BottleneckRadarView
+                    requests={state.requests}
+                    pendingEditorChanges={state.pendingEditorChanges}
+                    leaves={state.leaves}
+                    teamMembers={state.teamMembers}
+                    meetings={state.meetings}
+                    sops={state.sops}
+                    vaultDocuments={state.vaultDocuments}
+                    departments={branding.departments}
+                    slaPolicy={branding.slaPolicy ?? DEFAULT_SLA_POLICY}
+                    onNavigateToSection={handleSelectSection}
                   />
                 )}
 

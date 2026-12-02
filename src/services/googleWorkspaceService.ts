@@ -1,13 +1,15 @@
-import { FirebaseApp, getApp, getApps, initializeApp } from 'firebase/app';
 import {
-  Auth,
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  getFirebaseAuthInstance,
+  getMissingFirebaseEnvVars,
+  isFirebaseConfigured,
+  NEXOPS_FIREBASE_PROJECT_ID,
+} from '../config/firebaseConfig';
 import {
   FormQuestionItem,
   FormSubmissionItem,
@@ -22,19 +24,6 @@ export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/forms.body',
 ] as const;
-
-let appInstance: FirebaseApp | null = null;
-let authInstance: Auth | null = null;
-
-function getFirebaseAuth(): Auth {
-  if (!appInstance) {
-    appInstance = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-  }
-  if (!authInstance) {
-    authInstance = getAuth(appInstance);
-  }
-  return authInstance;
-}
 
 const googleProvider = new GoogleAuthProvider();
 WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
@@ -53,7 +42,11 @@ export function initGoogleWorkspaceAuth(
   onAuthSuccess?: (user: User, accessToken: string) => void,
   onAuthUnavailable?: () => void,
 ): () => void {
-  const auth = getFirebaseAuth();
+  const auth = getFirebaseAuthInstance();
+  if (!auth) {
+    onAuthUnavailable?.();
+    return () => {};
+  }
   return onAuthStateChanged(auth, (user) => {
     if (user && cachedAccessToken) {
       onAuthSuccess?.(user, cachedAccessToken);
@@ -67,9 +60,19 @@ export function initGoogleWorkspaceAuth(
 }
 
 export async function signInWithGoogleWorkspace(): Promise<GoogleWorkspaceSession> {
-  const auth = getFirebaseAuth();
+  if (!isFirebaseConfigured()) {
+    const missing = getMissingFirebaseEnvVars();
+    throw new Error(
+      `Firebase (${NEXOPS_FIREBASE_PROJECT_ID}) is not configured. Set ${missing.join(', ')} in environment variables.`,
+    );
+  }
+  const auth = getFirebaseAuthInstance();
+  if (!auth) {
+    throw new Error(`Unable to initialize Firebase Auth for ${NEXOPS_FIREBASE_PROJECT_ID}.`);
+  }
   try {
     isSigningIn = true;
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
     const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {
@@ -87,12 +90,15 @@ export function getGoogleWorkspaceAccessToken(): string | null {
 }
 
 export function getCurrentGoogleUser(): User | null {
-  return getFirebaseAuth().currentUser;
+  return getFirebaseAuthInstance()?.currentUser ?? null;
 }
 
 export async function disconnectGoogleWorkspace(): Promise<void> {
   cachedAccessToken = null;
-  await getFirebaseAuth().signOut();
+  const auth = getFirebaseAuthInstance();
+  if (auth) {
+    await auth.signOut();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -203,10 +209,15 @@ export interface GmailLabelItem {
   id: string;
   name: string;
   type: 'system' | 'user';
-  messagesUnread?: number;
 }
 
-export type GmailFolderKey = 'inbox' | 'starred' | 'snoozed' | 'sent' | 'drafts' | 'label';
+export type GmailFolderKey =
+  | 'inbox'
+  | 'starred'
+  | 'snoozed'
+  | 'sent'
+  | 'drafts'
+  | 'label';
 
 function decodeBase64UrlUtf8(encoded: string): string {
   try {
@@ -291,14 +302,7 @@ function extractGmailBodyText(payload?: GmailMimePart): string {
   return '';
 }
 
-export async function sendEmailViaGmailApi(
-  payload: SendGmailPayload,
-): Promise<{ id: string; threadId?: string }> {
-  const token = getGoogleWorkspaceAccessToken();
-  if (!token) {
-    throw new Error('Connect your Google account first to send emails via Gmail API.');
-  }
-
+async function buildGmailMimeRaw(payload: SendGmailPayload): Promise<string> {
   const encoder = new TextEncoder();
   const attachments = payload.attachments ?? [];
   const altBoundary = `nexops_alt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -327,9 +331,9 @@ export async function sendEmailViaGmailApi(
 
   const baseHeaders = [
     `From: "${payload.fromName.replace(/"/g, '')}" <${payload.fromEmail}>`,
-    `To: ${payload.to.trim()}`,
+    ...(payload.to.trim() ? [`To: ${payload.to.trim()}`] : []),
     ...(payload.cc && payload.cc.trim() ? [`Cc: ${payload.cc.trim()}`] : []),
-    `Subject: ${encodeUtf8HeaderWord(payload.subject.trim())}`,
+    `Subject: ${encodeUtf8HeaderWord((payload.subject || '(No Subject)').trim())}`,
     'MIME-Version: 1.0',
   ];
 
@@ -367,7 +371,18 @@ export async function sendEmailViaGmailApi(
     ];
   }
 
-  const raw = encodeBase64Url(mimeLines.join('\r\n'));
+  return encodeBase64Url(mimeLines.join('\r\n'));
+}
+
+export async function sendEmailViaGmailApi(
+  payload: SendGmailPayload,
+): Promise<{ id: string; threadId?: string }> {
+  const token = getGoogleWorkspaceAccessToken();
+  if (!token) {
+    throw new Error('Connect your Google account first to send emails via Gmail API.');
+  }
+
+  const raw = await buildGmailMimeRaw(payload);
 
   const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
     method: 'POST',
@@ -419,22 +434,20 @@ export async function fetchGmailLabels(): Promise<{
   const listData = (await listRes.json()) as {
     labels?: { id: string; name: string; type?: string }[];
   };
-
   const userLabels: GmailLabelItem[] = (listData.labels ?? [])
     .filter((l) => l.type === 'user')
     .map((l) => ({
       id: l.id,
       name: l.name,
-      type: 'user' as const,
-    }))
-    .slice(0, 10);
+      type: 'user',
+    }));
 
   return { inboxUnread, labels: userLabels };
 }
 
 export async function fetchRecentGmailMessages(
-  maxResults = 15,
-  query = 'in:inbox',
+  maxResults = 20,
+  query = '',
   labelIds?: string[],
 ): Promise<GmailRecentMessage[]> {
   const token = getGoogleWorkspaceAccessToken();

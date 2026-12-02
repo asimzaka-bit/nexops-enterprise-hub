@@ -214,8 +214,24 @@ const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = 
     subtitle: 'Monthly & weekly schedule, milestones, MoM sessions & leave visibility',
   },
   org_chart: {
-    title: 'Org Chart & Reporting Line',
+    title: 'Visual Org Chart & Reporting Line',
     subtitle: 'Visual hierarchy, department leads, live presence & OOO coverage',
+  },
+  focus_mode: {
+    title: 'Focus Mode & Snooze Summary',
+    subtitle: 'Do-Not-Disturb focus timers, snoozed alerts & catch-up queue',
+  },
+  sla_tracker: {
+    title: 'SLA & Deadline Tracker',
+    subtitle: 'Live SLA compliance countdowns across Requests, MoM & Vault',
+  },
+  ooo_coverage: {
+    title: 'Out-of-Office (OOO) Coverage',
+    subtitle: 'Away windows, backup approval delegates & auto-reassigned workflows',
+  },
+  bottleneck_radar: {
+    title: 'Bottleneck Radar',
+    subtitle: 'Super Admin queue congestion, overdue hotspots & OOO coverage gaps',
   },
   mailchat: {
     title: 'Mail & Chat Hub',
@@ -250,6 +266,7 @@ type CommandItem =
   | { kind: 'attendance'; log: AttendanceLog }
   | { kind: 'department'; department: Department; count: number }
   | { kind: 'module'; section: NavSection; title: string; subtitle: string }
+  | { kind: 'workspace_tool'; tool: WorkspaceToolType; title: string; subtitle: string }
   | { kind: 'user'; member: TeamMember }
   | { kind: 'audit'; audit: AuditEvent };
 
@@ -632,13 +649,28 @@ export function TopBar({
       .filter(
         (section) =>
           (activeRole === 'Admin' && isSuperAdmin) ||
-          (section !== 'audit' && section !== 'settings'),
+          (section !== 'audit' && section !== 'settings' && section !== 'bottleneck_radar'),
       )
       .map((section) => ({
         section,
         title: SECTION_TITLES[section].title,
         subtitle: SECTION_TITLES[section].subtitle,
       }));
+
+    const matchedWorkspaceTools = (
+      q && onSelectWorkspaceTool
+        ? WORKSPACE_LAUNCHER_ITEMS.filter(
+            (item) =>
+              item.label.toLowerCase().includes(q) ||
+              item.description.toLowerCase().includes(q) ||
+              item.id.toLowerCase().includes(q),
+          ).map((item) => ({
+            tool: item.id,
+            title: item.label,
+            subtitle: item.description,
+          }))
+        : []
+    );
 
     const matchedModules = (
       q
@@ -649,7 +681,7 @@ export function TopBar({
               m.section.toLowerCase().includes(q),
           )
         : availableModules
-    ).slice(0, 5);
+    ).slice(0, 6);
 
     const activeUsers = teamMembers.filter(
       (m) => m.active && (m.approvalStatus ?? 'approved') === 'approved',
@@ -683,6 +715,12 @@ export function TopBar({
         : [];
 
     const flatItems: CommandItem[] = [
+      ...matchedWorkspaceTools.map((wt) => ({
+        kind: 'workspace_tool' as const,
+        tool: wt.tool,
+        title: wt.title,
+        subtitle: wt.subtitle,
+      })),
       ...matchedModules.map((mod) => ({
         kind: 'module' as const,
         section: mod.section,
@@ -716,6 +754,7 @@ export function TopBar({
       matchedLeaves,
       matchedAttendance,
       matchedDepartments,
+      matchedWorkspaceTools,
       matchedModules,
       matchedUsers,
       matchedAudits,
@@ -736,6 +775,7 @@ export function TopBar({
     auditLogs,
     activeRole,
     isSuperAdmin,
+    onSelectWorkspaceTool,
     currentUser.department,
     currentUser.email,
     currentUser.employeeId,
@@ -795,6 +835,8 @@ export function TopBar({
       }
     } else if (item.kind === 'department') {
       onSelectDepartment(item.department);
+    } else if (item.kind === 'workspace_tool') {
+      onSelectWorkspaceTool?.(item.tool);
     } else if (item.kind === 'module') {
       onSelectSection?.(item.section);
     } else if (item.kind === 'user') {
@@ -862,6 +904,7 @@ export function TopBar({
       matchedLeaves,
       matchedAttendance,
       matchedDepartments,
+      matchedWorkspaceTools,
       matchedModules,
       matchedUsers,
       matchedAudits,
@@ -879,6 +922,59 @@ export function TopBar({
 
     return (
       <div className="max-h-[60dvh] divide-y divide-slate-100 overflow-x-hidden overflow-y-auto dark:divide-slate-800">
+        {matchedWorkspaceTools.length > 0 && onSelectWorkspaceTool && (
+          <div className="p-2">
+            <p className="px-2 py-1 text-[10px] font-bold tracking-wider text-slate-400 dark:text-slate-500">
+              GOOGLE WORKSPACE TOOLS
+            </p>
+            <div className="mt-0.5 space-y-0.5">
+              {matchedWorkspaceTools.map((wt) => {
+                const currentIdx = runningIdx++;
+                const isHighlighted = currentIdx === highlightedIdx;
+                const launcherItem = WORKSPACE_LAUNCHER_ITEMS.find((i) => i.id === wt.tool);
+                return (
+                  <button
+                    key={wt.tool}
+                    type="button"
+                    onClick={() =>
+                      executeCommandItem({
+                        kind: 'workspace_tool',
+                        tool: wt.tool,
+                        title: wt.title,
+                        subtitle: wt.subtitle,
+                      })
+                    }
+                    className={`flex w-full min-w-0 items-center justify-between gap-3 overflow-hidden rounded-lg px-3 py-2 text-left transition-colors ${
+                      isHighlighted
+                        ? 'bg-indigo-50 text-indigo-950 dark:bg-indigo-950/60 dark:text-indigo-100'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                      {launcherItem ? (
+                        launcherItem.renderIcon('h-4 w-4 shrink-0')
+                      ) : (
+                        <LayoutGrid className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {wt.title}
+                        </p>
+                        <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {wt.subtitle}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 text-[11px] font-semibold whitespace-nowrap text-indigo-600 dark:text-indigo-400">
+                      Open →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {matchedModules.length > 0 && onSelectSection && (
           <div className="p-2">
             <p className="px-2 py-1 text-[10px] font-bold tracking-wider text-slate-400 dark:text-slate-500">
@@ -1862,6 +1958,20 @@ export function TopBar({
                     </div>
                   )}
                 </div>
+                {onSelectSection && (
+                  <div className="mt-2 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        onSelectSection('focus_mode');
+                      }}
+                      className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      Open Focus Mode &amp; Catch-Up →
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

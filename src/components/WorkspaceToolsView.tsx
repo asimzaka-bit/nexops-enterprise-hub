@@ -358,6 +358,7 @@ export function WorkspaceToolsView({
   onNotify,
 }: WorkspaceToolsViewProps) {
   const isViewer = activeRole !== 'Admin';
+
   const scopedEmails = useMemo(
     () => emails.filter((e) => isStrictWorkspaceEmailParticipant(e, currentUser.email)),
     [emails, currentUser.email],
@@ -480,9 +481,7 @@ export function WorkspaceToolsView({
         setGmailLabels(labelInfo.labels);
         setInboxUnreadCount(labelInfo.inboxUnread);
       } catch (err) {
-        setMailboxError(
-          err instanceof Error ? err.message : 'Unable to fetch Gmail messages.',
-        );
+        setMailboxError(err instanceof Error ? err.message : 'Unable to fetch Gmail messages.');
       } finally {
         setLoadingMailbox(false);
       }
@@ -531,7 +530,11 @@ export function WorkspaceToolsView({
         source: 'gmail',
         threadId: msg.threadId,
         senderDisplay:
-          gmailFolder === 'sent' ? `To: ${parseSenderParts(msg.to).name}` : parsedFrom.name,
+          gmailFolder === 'sent'
+            ? msg.to
+              ? `To: ${parseSenderParts(msg.to).name}`
+              : parsedFrom.name
+            : parsedFrom.name,
         senderEmail: parsedFrom.email,
         to: msg.to,
         cc: msg.cc,
@@ -605,7 +608,7 @@ export function WorkspaceToolsView({
             : prev,
         );
       } catch {
-        // Fallback to snippet gracefully
+        // Fallback to snippet silently
       } finally {
         setLoadingMessageBody(false);
       }
@@ -1444,28 +1447,20 @@ export function WorkspaceToolsView({
                     {[
                       { id: 'IMPORTANT', name: 'Important' },
                       { id: 'CATEGORY_UPDATES', name: 'Updates' },
-                    ].map((sysLbl) => {
-                      const active =
-                        gmailFolder === 'label' && selectedLabelId === sysLbl.id;
-                      return (
-                        <button
-                          key={sysLbl.id}
-                          type="button"
-                          onClick={() => handleSelectFolder('label', sysLbl.id)}
-                          className={`flex w-full items-center gap-3 rounded-full px-4 py-1.5 text-xs transition-colors ${
-                            active
-                              ? 'bg-[#D3E3FD] font-bold text-[#001D35] dark:bg-indigo-950/70 dark:text-indigo-200'
-                              : 'font-medium text-[#444746] hover:bg-[#EAEFF8] dark:text-slate-300 dark:hover:bg-slate-900'
-                          }`}
-                        >
-                          <Tag className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">{sysLbl.name}</span>
-                        </button>
-                      );
-                    })}
+                    ].map((sysLbl) => (
+                      <button
+                        key={sysLbl.id}
+                        type="button"
+                        onClick={() => handleSelectFolder('label', sysLbl.id)}
+                        className="flex w-full items-center gap-3 rounded-full px-4 py-1.5 text-xs font-medium text-[#444746] hover:bg-[#EAEFF8] dark:text-slate-300 dark:hover:bg-slate-900"
+                      >
+                        <Tag className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{sysLbl.name}</span>
+                      </button>
+                    ))}
                   </div>
                 ) : (
-                  <div className="space-y-0.5 max-h-48 overflow-y-auto">
+                  <div className="max-h-44 space-y-0.5 overflow-y-auto">
                     {gmailLabels.map((lbl) => {
                       const active = gmailFolder === 'label' && selectedLabelId === lbl.id;
                       return (
@@ -1490,15 +1485,15 @@ export function WorkspaceToolsView({
             </aside>
 
             {/* Right Main Email Pane (White Rounded Material Canvas) */}
-            <div className="flex flex-1 flex-col overflow-hidden bg-white md:m-2 md:ml-0 md:rounded-2xl md:border md:border-slate-200/70 dark:bg-slate-900 dark:md:border-slate-800">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white md:m-2 md:ml-0 md:rounded-2xl md:border md:border-slate-200/70 dark:bg-slate-900 dark:md:border-slate-800">
               {/* Verification Banner when Google Account is not yet connected */}
               {!googleToken && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-blue-100 bg-[#EDF2FA] px-5 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3">
                     <GmailColorIcon className="h-5 w-5 shrink-0" />
-                    <div className="min-w-0">
+                    <div>
                       <p className="text-xs font-bold text-[#001D35] dark:text-indigo-100">
-                        Verify Your Google Account to Load Live Gmail Inbox &amp; Send Mail
+                        Verify Your Google Account to Load Live Gmail Inbox & Send Mail
                       </p>
                       <p className="text-[11px] text-[#444746] dark:text-slate-300">
                         Authorizes Gmail, Google Docs, Google Sheets, and Google Forms inside NexOps.
@@ -1533,9 +1528,7 @@ export function WorkspaceToolsView({
                         <>
                           <button
                             type="button"
-                            onClick={() =>
-                              handleToggleStar(openedMessage.id, openedMessage.isStarred)
-                            }
+                            onClick={() => handleToggleStar(openedMessage.id, openedMessage.isStarred)}
                             title="Toggle Star"
                             className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
@@ -2922,7 +2915,7 @@ export function WorkspaceToolsView({
                               : prev,
                           )
                         }
-                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0B57D0] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 caret-slate-900 focus:border-[#0B57D0] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:caret-slate-100"
                       />
                     </div>
                     <div>
@@ -2968,7 +2961,7 @@ export function WorkspaceToolsView({
                 className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
                   confirmation.kind === 'delete_link'
                     ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-indigo-600 dark:hover:bg-indigo-500'
+                    : 'bg-[#0B57D0] hover:bg-[#0842A0]'
                 }`}
               >
                 {executingConfirm && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
