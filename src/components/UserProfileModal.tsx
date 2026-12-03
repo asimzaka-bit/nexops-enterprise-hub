@@ -4,6 +4,7 @@ import {
   CalendarOff,
   Camera,
   CheckCircle2,
+  ChevronDown,
   IdCard,
   KeyRound,
   Loader2,
@@ -98,6 +99,9 @@ export function UserProfileModal({
 
   const [signOffTitle, setSignOffTitle] = useState(user.signOffTitle || user.title);
   const [signOffError, setSignOffError] = useState<string | null>(null);
+  const [signOffExpanded, setSignOffExpanded] = useState(false);
+  const [oooExpanded, setOooExpanded] = useState(false);
+  const [passwordExpanded, setPasswordExpanded] = useState(false);
 
   const canDelegateApprovals = true;
   const eligibleDelegates = useMemo(
@@ -423,347 +427,417 @@ export function UserProfileModal({
             </div>
           </section>
 
-          {/* Digital Approval Sign-Off Title Editor */}
-          <form
-            onSubmit={handleSaveSignature}
-            className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/60"
-          >
-            <div className="flex items-center gap-2">
-              <PenTool className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                Digital Approval Sign-Off Title
-              </h3>
-            </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Automatically stamped on exported Official PDF Reports and newly recorded audit
-              trail entries.
-            </p>
-
-            <div className="mt-3">
-              <label
-                htmlFor="signoff-title-input"
-                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-              >
-                Authorized Signatory Title
-              </label>
-              <input
-                id="signoff-title-input"
-                type="text"
-                value={signOffTitle}
-                onChange={(e) => {
-                  setSignOffTitle(e.target.value);
-                  setSignOffError(null);
-                }}
-                placeholder="e.g., Senior QA Lead"
-                className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
-              />
-              {signOffError && (
-                <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">{signOffError}</p>
-              )}
-            </div>
-
-            {/* Live Signature Preview */}
-            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Report &amp; Audit Stamp Preview
-              </p>
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                <BadgeCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0 dark:text-emerald-400" />
-                <span>
-                  {user.name} · {signOffTitle.trim() || user.role} ({user.employeeId})
-                </span>
-              </p>
-            </div>
-
-            <div className="mt-4 flex justify-end">
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
-              >
-                Save Sign-Off Title
-              </button>
-            </div>
-          </form>
-
-          {/* Out-of-Office Coverage Mode */}
-          {canDelegateApprovals && (
-            <form
-              onSubmit={handleSaveDelegation}
-              className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/60"
+          {/* Digital Approval Sign-Off Title Editor (Collapsible, hidden by default) */}
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60">
+            <button
+              type="button"
+              id="profile-signoff-toggle"
+              aria-expanded={signOffExpanded}
+              aria-controls="profile-signoff-panel"
+              onClick={() => setSignOffExpanded((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-slate-50/80 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-slate-800/40"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <CalendarOff className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <div className="flex min-w-0 items-center gap-2.5">
+                <PenTool className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <div className="min-w-0">
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Digital Approval Sign-Off Title
+                  </h3>
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {signOffTitle.trim() || user.role}
+                  </p>
+                </div>
+              </div>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 dark:text-slate-400 ${
+                  signOffExpanded ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {signOffExpanded && (
+              <form
+                id="profile-signoff-panel"
+                aria-labelledby="profile-signoff-toggle"
+                onSubmit={handleSaveSignature}
+                className="border-t border-slate-200 px-5 pt-4 pb-5 dark:border-slate-800"
+              >
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Automatically stamped on exported Official PDF Reports and newly recorded audit
+                  trail entries.
+                </p>
+
+                <div className="mt-3">
+                  <label
+                    htmlFor="signoff-title-input"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                  >
+                    Authorized Signatory Title
+                  </label>
+                  <input
+                    id="signoff-title-input"
+                    type="text"
+                    value={signOffTitle}
+                    onChange={(e) => {
+                      setSignOffTitle(e.target.value);
+                      setSignOffError(null);
+                    }}
+                    placeholder="e.g., Senior QA Lead"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  />
+                  {signOffError && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">
+                      {signOffError}
+                    </p>
+                  )}
+                </div>
+
+                {/* Live Signature Preview */}
+                <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Report &amp; Audit Stamp Preview
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {user.name} · {signOffTitle.trim() || user.role} ({user.employeeId})
+                    </span>
+                  </p>
+                </div>
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
+                  >
+                    Save Sign-Off Title
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          {/* Out-of-Office Coverage Mode (Collapsible, hidden by default) */}
+          {canDelegateApprovals && (
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60">
+              <button
+                type="button"
+                id="profile-ooo-toggle"
+                aria-expanded={oooExpanded}
+                aria-controls="profile-ooo-panel"
+                onClick={() => setOooExpanded((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-slate-50/80 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-slate-800/40"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <CalendarOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
                     Out-of-Office (OOO) Coverage Mode
                   </h3>
+                  {outOfOffice && (
+                    <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
+                      OOO Coverage Active
+                    </span>
+                  )}
                 </div>
-                {outOfOffice && (
-                  <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
-                    OOO Coverage Active
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Publish your away schedule and optional backup colleague across Org Chart, Mail, and
-                Team Chat{user.role === 'Admin' && pendingAssignedCount > 0 ? ` (${pendingAssignedCount} pending approvals can auto-route)` : ''}.
-              </p>
-
-              <label className="mt-3.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-                <div>
-                  <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    Enable Out-of-Office Mode
-                  </span>
-                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                    Show OOO badge, dates, and coverage handoff note to teammates
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={outOfOffice}
-                  onChange={(e) => {
-                    setOutOfOffice(e.target.checked);
-                    setDelegationError(null);
-                  }}
-                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 dark:text-slate-400 ${
+                    oooExpanded ? 'rotate-180' : ''
+                  }`}
                 />
-              </label>
+              </button>
 
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="ooo-start-date"
-                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                  >
-                    Start Date (Optional)
-                  </label>
-                  <input
-                    id="ooo-start-date"
-                    type="date"
-                    value={oooStartDate}
-                    onChange={(e) => {
-                      setOooStartDate(e.target.value);
-                      setDelegationError(null);
-                    }}
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="ooo-end-date"
-                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                  >
-                    Return / End Date (Optional)
-                  </label>
-                  <input
-                    id="ooo-end-date"
-                    type="date"
-                    value={oooEndDate}
-                    onChange={(e) => {
-                      setOooEndDate(e.target.value);
-                      setDelegationError(null);
-                    }}
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-              </div>
-
-              <div className="mt-3">
-                <label
-                  htmlFor="delegate-approver-select"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+              {oooExpanded && (
+                <form
+                  id="profile-ooo-panel"
+                  aria-labelledby="profile-ooo-toggle"
+                  onSubmit={handleSaveDelegation}
+                  className="border-t border-slate-200 px-5 pt-4 pb-5 dark:border-slate-800"
                 >
-                  Backup / Cover Colleague (Optional)
-                </label>
-                <select
-                  id="delegate-approver-select"
-                  value={delegateId}
-                  onChange={(e) => {
-                    setDelegateId(e.target.value);
-                    setDelegationError(null);
-                  }}
-                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                >
-                  <option value="">No specific cover colleague (status notice only)</option>
-                  {eligibleDelegates.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.role} · {m.department})
-                      {m.outOfOffice ? ' [Currently OOO]' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="mt-3">
-                <label
-                  htmlFor="ooo-handoff-note"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Coverage / Handoff Note (Optional)
-                </label>
-                <input
-                  id="ooo-handoff-note"
-                  type="text"
-                  maxLength={180}
-                  value={oooNote}
-                  onChange={(e) => setOooNote(e.target.value)}
-                  placeholder="e.g., On annual leave; urgent client escalations covered by Operations."
-                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
-                />
-                {delegationError && (
-                  <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">
-                    {delegationError}
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Publish your away schedule and optional backup colleague across Org Chart, Mail, and
+                    Team Chat{user.role === 'Admin' && pendingAssignedCount > 0 ? ` (${pendingAssignedCount} pending approvals can auto-route)` : ''}.
                   </p>
-                )}
-              </div>
 
-              {outOfOffice && (
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
-                  <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span>
-                    {delegateId ? (
-                      <>
-                        Coverage routed to{' '}
-                        <strong>
-                          {eligibleDelegates.find((d) => d.id === delegateId)?.name || 'Backup Colleague'}
-                        </strong>
-                        .
-                      </>
-                    ) : (
-                      'Your OOO availability notice will display across Mail, Team Chat, and Org Chart.'
+                  <label className="mt-3.5 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Enable Out-of-Office Mode
+                      </span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Show OOO badge, dates, and coverage handoff note to teammates
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={outOfOffice}
+                      onChange={(e) => {
+                        setOutOfOffice(e.target.checked);
+                        setDelegationError(null);
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="ooo-start-date"
+                        className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Start Date (Optional)
+                      </label>
+                      <input
+                        id="ooo-start-date"
+                        type="date"
+                        value={oooStartDate}
+                        onChange={(e) => {
+                          setOooStartDate(e.target.value);
+                          setDelegationError(null);
+                        }}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="ooo-end-date"
+                        className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                      >
+                        Return / End Date (Optional)
+                      </label>
+                      <input
+                        id="ooo-end-date"
+                        type="date"
+                        value={oooEndDate}
+                        onChange={(e) => {
+                          setOooEndDate(e.target.value);
+                          setDelegationError(null);
+                        }}
+                        className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3">
+                    <label
+                      htmlFor="delegate-approver-select"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Backup / Cover Colleague (Optional)
+                    </label>
+                    <select
+                      id="delegate-approver-select"
+                      value={delegateId}
+                      onChange={(e) => {
+                        setDelegateId(e.target.value);
+                        setDelegationError(null);
+                      }}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    >
+                      <option value="">No specific cover colleague (status notice only)</option>
+                      {eligibleDelegates.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.role} · {m.department})
+                          {m.outOfOffice ? ' [Currently OOO]' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="mt-3">
+                    <label
+                      htmlFor="ooo-handoff-note"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Coverage / Handoff Note (Optional)
+                    </label>
+                    <input
+                      id="ooo-handoff-note"
+                      type="text"
+                      maxLength={180}
+                      value={oooNote}
+                      onChange={(e) => setOooNote(e.target.value)}
+                      placeholder="e.g., On annual leave; urgent client escalations covered by Operations."
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
+                    {delegationError && (
+                      <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">
+                        {delegationError}
+                      </p>
                     )}
-                  </span>
-                </div>
-              )}
+                  </div>
 
-              <div className="mt-4 flex justify-end">
-                <button
-                  type="submit"
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  Save OOO Coverage
-                </button>
-              </div>
-            </form>
+                  {outOfOffice && (
+                    <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
+                      <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span>
+                        {delegateId ? (
+                          <>
+                            Coverage routed to{' '}
+                            <strong>
+                              {eligibleDelegates.find((d) => d.id === delegateId)?.name || 'Backup Colleague'}
+                            </strong>
+                            .
+                          </>
+                        ) : (
+                          'Your OOO availability notice will display across Mail, Team Chat, and Org Chart.'
+                        )}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="mt-4 flex justify-end">
+                    <button
+                      type="submit"
+                      className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      Save OOO Coverage
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
           )}
 
-          {/* Security / Password Update Section */}
-          <form
-            onSubmit={handlePasswordSubmit}
-            className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/60"
-          >
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-slate-700 dark:text-slate-300" />
-              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                Update Account Password
-              </h3>
-            </div>
-
-            {passwordStatus && (
-              <div
-                role="status"
-                className={`mt-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
-                  passwordStatus.type === 'success'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
-                    : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300'
+          {/* Security / Password Update Section (Collapsible, hidden by default) */}
+          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/60">
+            <button
+              type="button"
+              id="profile-password-toggle"
+              aria-expanded={passwordExpanded}
+              aria-controls="profile-password-panel"
+              onClick={() => setPasswordExpanded((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-slate-50/80 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:hover:bg-slate-800/40"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <KeyRound className="h-4 w-4 shrink-0 text-slate-700 dark:text-slate-300" />
+                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Update Account Password
+                </h3>
+              </div>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200 dark:text-slate-400 ${
+                  passwordExpanded ? 'rotate-180' : ''
                 }`}
+              />
+            </button>
+
+            {passwordExpanded && (
+              <form
+                id="profile-password-panel"
+                aria-labelledby="profile-password-toggle"
+                onSubmit={handlePasswordSubmit}
+                className="border-t border-slate-200 px-5 pt-4 pb-5 dark:border-slate-800"
               >
-                {passwordStatus.type === 'success' && (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                )}
-                <span>{passwordStatus.message}</span>
-              </div>
-            )}
-
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label
-                  htmlFor="curr-pw"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Current Password
-                </label>
-                <input
-                  id="curr-pw"
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="new-pw"
-                  className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  New Password
-                </label>
-                  <input
-                    id="new-pw"
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="8+ chars, letter & number"
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="conf-pw"
-                    className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                {passwordStatus && (
+                  <div
+                    role="status"
+                    className={`mb-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                      passwordStatus.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
+                        : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300'
+                    }`}
                   >
-                    Confirm Password
-                  </label>
-                  <input
-                    id="conf-pw"
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-              </div>
+                    {passwordStatus.type === 'success' && (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    )}
+                    <span>{passwordStatus.message}</span>
+                  </div>
+                )}
 
-              {(newPassword.length > 0 || confirmPassword.length > 0) && (
-                <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-500 dark:text-slate-400">Password Strength</span>
-                    <span className={`font-bold ${pwStrength.textClass}`}>{pwStrength.label}</span>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="curr-pw"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Current Password
+                    </label>
+                    <input
+                      id="curr-pw"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                    <div className={`h-full rounded-full transition-all duration-200 ${pwStrength.barClass}`} />
+                  <div>
+                    <label
+                      htmlFor="new-pw"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      New Password
+                    </label>
+                    <input
+                      id="new-pw"
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="8+ chars, letter & number"
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    />
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                    <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasMinLength ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>8+ chars</span>
-                    </span>
-                    <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasLetter ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>1+ letter</span>
-                    </span>
-                    <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasNumber ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>1+ number</span>
-                    </span>
-                    <span className={`inline-flex items-center gap-1 font-medium ${pwMatches ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>Passwords match</span>
-                    </span>
+                  <div>
+                    <label
+                      htmlFor="conf-pw"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                    >
+                      Confirm Password
+                    </label>
+                    <input
+                      id="conf-pw"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
                   </div>
                 </div>
-              )}
 
-              <div className="mt-4 flex justify-end">
-                <button
-                  type="submit"
-                  disabled={updatingPassword || !pwCheck.valid || !pwMatches}
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  {updatingPassword ? 'Updating...' : 'Update Password'}
-                </button>
-              </div>
-            </form>
+                {(newPassword.length > 0 || confirmPassword.length > 0) && (
+                  <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400">Password Strength</span>
+                      <span className={`font-bold ${pwStrength.textClass}`}>{pwStrength.label}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div className={`h-full rounded-full transition-all duration-200 ${pwStrength.barClass}`} />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                      <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasMinLength ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>8+ chars</span>
+                      </span>
+                      <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasLetter ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>1+ letter</span>
+                      </span>
+                      <span className={`inline-flex items-center gap-1 font-medium ${pwCheck.hasNumber ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>1+ number</span>
+                      </span>
+                      <span className={`inline-flex items-center gap-1 font-medium ${pwMatches ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>Passwords match</span>
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={updatingPassword || !pwCheck.valid || !pwMatches}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    {updatingPassword ? 'Updating...' : 'Update Password'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
         </div>
       </div>
     </div>
