@@ -336,6 +336,11 @@ export default function App() {
   );
   const [dbConnected, setDbConnected] = useState(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [avatarSyncError, setAvatarSyncError] = useState<string | null>(() =>
+    dataService.profile.getPendingAvatarSync()
+      ? 'Profile picture saved locally and waiting to sync to the cloud.'
+      : null,
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [tableDiagnostics, setTableDiagnostics] = useState<TableSyncStatus[]>(() =>
@@ -748,12 +753,16 @@ export default function App() {
               (cleanSessEmail && m.email.trim().toLowerCase() === cleanSessEmail),
           );
           if (matchedCloudUser) {
+            const hasPendingAvatar = Boolean(dataService.profile.getPendingAvatarSync());
             if (
               matchedCloudUser.approvalStatus !== activeSess.approvalStatus ||
               matchedCloudUser.role !== activeSess.userRole ||
               matchedCloudUser.department !== activeSess.userDepartment ||
               matchedCloudUser.employeeId !== activeSess.employeeId ||
               matchedCloudUser.id !== activeSess.userId ||
+              (!hasPendingAvatar &&
+                (matchedCloudUser.avatarUrl ?? undefined) !==
+                  (activeSess.avatarUrl ?? undefined)) ||
               Boolean(matchedCloudUser.isSuperAdmin) !== Boolean(activeSess.isSuperAdmin)
             ) {
               const syncedSession: AuthSession = {
@@ -766,6 +775,9 @@ export default function App() {
                 approvalStatus: matchedCloudUser.approvalStatus,
                 isSuperAdmin: isSuperAdminEmail(matchedCloudUser.email),
                 userTitle: matchedCloudUser.title,
+                avatarUrl: hasPendingAvatar
+                  ? activeSess.avatarUrl
+                  : matchedCloudUser.avatarUrl,
               };
               dataService.auth.saveSessionSync(syncedSession);
               setAuthSession(syncedSession);
@@ -842,11 +854,40 @@ export default function App() {
     }
     setIsSyncing(true);
     try {
+      const pendingAvatar = dataService.profile.getPendingAvatarSync();
+      if (pendingAvatar && dataService.isSupabaseConfigured()) {
+        const avatarRes = await dataService.profile.retryPendingAvatarSync(
+          {
+            id: pendingAvatar.userId,
+            employeeId: '',
+            name: pendingAvatar.userName,
+            email: pendingAvatar.email,
+            role: state.activeRole,
+            approvalStatus: 'approved',
+            isSuperAdmin: isSuperAdminEmail(pendingAvatar.email),
+            department: branding.departments[0] || 'Operations',
+            title: '',
+            signOffTitle: '',
+            active: true,
+            lastActive: '',
+            avatarUrl: pendingAvatar.avatarUrl ?? undefined,
+          },
+          state.teamMembers,
+        );
+        if (avatarRes.cloudSynced) {
+          setAvatarSyncError(null);
+        } else if (avatarRes.syncError) {
+          setAvatarSyncError(avatarRes.syncError);
+        }
+      }
       if (pendingSyncCount > 0 && dataService.isSupabaseConfigured()) {
         await dataService.restoreWorkspaceBackup(state, branding);
       }
       await syncFromSupabase(true, false);
-      setPendingSyncCount(0);
+      if (!dataService.profile.getPendingAvatarSync()) {
+        setAvatarSyncError(null);
+        setPendingSyncCount(0);
+      }
     } catch (err) {
       handleCloudWriteError(err);
     } finally {
@@ -870,11 +911,37 @@ export default function App() {
         latestSyncRef.current;
       void (async () => {
         try {
+          const pendingAvatar = dataService.profile.getPendingAvatarSync();
+          if (pendingAvatar && dataService.isSupabaseConfigured()) {
+            const avatarRes = await dataService.profile.retryPendingAvatarSync(
+              {
+                id: pendingAvatar.userId,
+                employeeId: '',
+                name: pendingAvatar.userName,
+                email: pendingAvatar.email,
+                role: curState.activeRole,
+                approvalStatus: 'approved',
+                isSuperAdmin: isSuperAdminEmail(pendingAvatar.email),
+                department: curBranding.departments[0] || 'Operations',
+                title: '',
+                signOffTitle: '',
+                active: true,
+                lastActive: '',
+                avatarUrl: pendingAvatar.avatarUrl ?? undefined,
+              },
+              curState.teamMembers,
+            );
+            if (avatarRes.cloudSynced) {
+              setAvatarSyncError(null);
+            }
+          }
           if (queued > 0 && dataService.isSupabaseConfigured()) {
             await dataService.restoreWorkspaceBackup(curState, curBranding);
           }
           await doSync(false, false);
-          setPendingSyncCount(0);
+          if (!dataService.profile.getPendingAvatarSync()) {
+            setPendingSyncCount(0);
+          }
           if (queued > 0) {
             notify('Back Online · Synced', `Auto-synced ${queued} queued local change${queued === 1 ? '' : 's'}.`, 'success');
           }
@@ -6771,9 +6838,9 @@ export default function App() {
     pushToast('Password Updated', 'Corporate credentials updated securely.', 'success');
   };
 
-  // Profile Picture Upload & Removal (Supabase Storage `avatars` + `profiles.avatar_url`)
+  // Profile Picture Upload, Removal & Cloud Sync Recovery
   const handleUploadAvatar = async (file: File) => {
-    const publicUrl = await dataService.profile.uploadAvatar(
+    const result = await dataService.profile.uploadAvatar(
       currentUser,
       file,
       (resolvedUrl) =>
@@ -6798,7 +6865,7 @@ export default function App() {
         m.id === currentUser.id ||
         (currentUser.email &&
           m.email.toLowerCase() === currentUser.email.toLowerCase())
-          ? { ...m, avatarUrl: publicUrl }
+          ? { ...m, avatarUrl: result.avatarUrl }
           : m,
       ),
       globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
@@ -6806,14 +6873,38 @@ export default function App() {
 
     setAuthSession((prev) => {
       if (!prev) return prev;
-      const updated = { ...prev, avatarUrl: publicUrl };
+      const updated = { ...prev, avatarUrl: result.avatarUrl };
       dataService.auth.saveSessionSync(updated);
       return updated;
     });
 
-    void dataService.auditLogs.append(auditEntry).catch(handleCloudWriteError);
-    if (dataService.isSupabaseConfigured()) setDbConnected(true);
-    pushToast('Profile Picture Updated', 'Synced across header, sidebar, and team directory.', 'success');
+    void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
+      console.warn('[NexOps Audit] Non-blocking avatar audit log skipped:', auditErr);
+    });
+
+    if (result.cloudSynced) {
+      setAvatarSyncError(null);
+      setLastSyncError(null);
+      if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      pushToast(
+        'Profile Picture Updated',
+        result.storageTier === 'supabase_storage'
+          ? 'Synced to cloud storage across header, sidebar, and team directory.'
+          : 'Synced across header, sidebar, and team directory.',
+        'success',
+      );
+    } else {
+      const warnMsg =
+        result.syncError || 'Saved locally; unable to complete cloud sync right now.';
+      setAvatarSyncError(warnMsg);
+      setLastSyncError(warnMsg);
+      setPendingSyncCount((prev) => Math.max(prev, 1));
+      pushToast(
+        'Saved Locally · Cloud Sync Pending',
+        'Your profile picture was saved locally. Use Retry Sync to update the cloud.',
+        'warning',
+      );
+    }
   };
 
   const handleRemoveAvatar = async () => {
@@ -6825,7 +6916,7 @@ export default function App() {
         : m,
     );
 
-    await dataService.profile.removeAvatar(currentUser, nextMembers);
+    const result = await dataService.profile.removeAvatar(currentUser, nextMembers);
 
     const auditEntry = createAuditEvent(
       'PROFILE-AVATAR',
@@ -6852,8 +6943,66 @@ export default function App() {
       return updated;
     });
 
-    void dataService.auditLogs.append(auditEntry).catch(handleCloudWriteError);
-    pushToast('Profile Picture Removed', 'Reverted to default user avatar.', 'info');
+    void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
+      console.warn('[NexOps Audit] Non-blocking avatar removal audit log skipped:', auditErr);
+    });
+
+    if (result.cloudSynced) {
+      setAvatarSyncError(null);
+      setLastSyncError(null);
+      pushToast('Profile Picture Removed', 'Reverted to default user avatar.', 'info');
+    } else {
+      const warnMsg =
+        result.syncError || 'Removed locally; waiting to sync removal to the cloud.';
+      setAvatarSyncError(warnMsg);
+      setLastSyncError(warnMsg);
+      setPendingSyncCount((prev) => Math.max(prev, 1));
+      pushToast(
+        'Removed Locally · Cloud Sync Pending',
+        'Reverted to default avatar locally. Use Retry Sync to update the cloud.',
+        'warning',
+      );
+    }
+  };
+
+  const handleRetryAvatarSync = async () => {
+    const result = await dataService.profile.retryPendingAvatarSync(
+      currentUser,
+      state.teamMembers,
+    );
+    if (result.cloudSynced) {
+      setAvatarSyncError(null);
+      setLastSyncError(null);
+      setPendingSyncCount((prev) => (prev <= 1 ? 0 : prev - 1));
+      if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      setState((prev) => ({
+        ...prev,
+        teamMembers: prev.teamMembers.map((m) =>
+          m.id === currentUser.id ||
+          (currentUser.email &&
+            m.email.toLowerCase() === currentUser.email.toLowerCase())
+            ? { ...m, avatarUrl: result.avatarUrl }
+            : m,
+        ),
+      }));
+      setAuthSession((prev) => {
+        if (!prev) return prev;
+        const updated = { ...prev, avatarUrl: result.avatarUrl };
+        dataService.auth.saveSessionSync(updated);
+        return updated;
+      });
+      pushToast(
+        'Profile Picture Synced',
+        'Your profile picture change is now synchronized with the cloud.',
+        'success',
+      );
+    } else {
+      const warnMsg =
+        result.syncError || 'Cloud service is still unreachable. Changes remain saved locally.';
+      setAvatarSyncError(warnMsg);
+      setLastSyncError(warnMsg);
+      pushToast('Cloud Sync Retry Failed', warnMsg, 'warning');
+    }
   };
 
   // Workspace Tools Handlers (Gmail, Google Docs, Google Sheets, Google Forms)
@@ -10203,6 +10352,8 @@ export default function App() {
                     onOpenVault={() => setActiveSection('vault')}
                     onUploadAvatar={handleUploadAvatar}
                     onRemoveAvatar={handleRemoveAvatar}
+                    avatarSyncError={avatarSyncError}
+                    onRetryAvatarSync={handleRetryAvatarSync}
                     onSaveSignOffTitle={handleSaveSignOffTitle}
                     onUpdateDepartment={handleUpdateMemberDepartment}
                     onSaveDelegation={handleSaveDelegation}
@@ -10321,6 +10472,8 @@ export default function App() {
             onClose={() => setProfileModalOpen(false)}
             onUploadAvatar={handleUploadAvatar}
             onRemoveAvatar={handleRemoveAvatar}
+            avatarSyncError={avatarSyncError}
+            onRetryAvatarSync={handleRetryAvatarSync}
             onSaveSignOffTitle={handleSaveSignOffTitle}
             onUpdateDepartment={handleUpdateMemberDepartment}
             onSaveDelegation={handleSaveDelegation}

@@ -349,6 +349,7 @@ import {
   toDbRole,
   validateStrongPassword,
 } from '../utils/storage';
+import { prepareAvatarUploadAsset } from '../utils/avatarImage';
 
 const STORAGE_KEY = 'nexops_enterprise_hub_state_v3';
 const AUTH_SESSION_KEY = 'nexops_enterprise_auth_session_v1';
@@ -358,6 +359,8 @@ const REQUEST_PROJECTS_MAP_KEY = 'nexops_enterprise_request_projects_v1';
 const REQUEST_ASSETS_MAP_KEY = 'nexops_enterprise_request_assets_v1';
 const REQUEST_META_MAP_KEY = 'nexops_enterprise_request_meta_v1';
 const LOCAL_CREDENTIALS_KEY = 'nexops_enterprise_credentials_v1';
+const USER_AVATARS_LOCAL_KEY = 'nexops_enterprise_user_avatars_v1';
+const PENDING_AVATAR_SYNC_KEY = 'nexops_enterprise_pending_avatar_sync_v1';
 const OWNERSHIP_TRANSFER_LOCAL_KEY = 'nexops_ownership_transfer_hassanzaka018_v1';
 const OWNERSHIP_TRANSFER_SESSION_LOCAL_KEY = 'nexops_ownership_transfer_session_hassanzaka018_v1';
 const SUPER_ADMIN_BOOTSTRAP_DIGEST =
@@ -1179,6 +1182,7 @@ interface NexOpsProfileDbRow {
   department?: string | null;
   status?: string | null;
   role?: string | null;
+  avatar_url?: string | null;
   created_at?: string | null;
   last_active_at?: string | null;
 }
@@ -2135,6 +2139,7 @@ export const SYSTEM_STATE_KEYS = {
   RECYCLE_BIN: 'nexops_recycle_bin_v1',
   SOP_METADATA: 'nexops_sop_metadata_v1',
   OWNERSHIP_TRANSFER_V1: 'ownership_transfer_hassanzaka018_v1',
+  USER_AVATARS: 'nexops_user_avatars_v1',
 } as const;
 
 const SHARED_SYSTEM_STATE_KEYS = [
@@ -2143,6 +2148,7 @@ const SHARED_SYSTEM_STATE_KEYS = [
   SYSTEM_STATE_KEYS.ANNOUNCEMENTS,
   SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
   SYSTEM_STATE_KEYS.USER_PRESENCE,
+  SYSTEM_STATE_KEYS.USER_AVATARS,
   SYSTEM_STATE_KEYS.REQUEST_META,
   SYSTEM_STATE_KEYS.WORKSPACE_GMAIL_PREFS,
   SYSTEM_STATE_KEYS.MASTER_KEY,
@@ -2566,10 +2572,140 @@ function normalizePresenceMap(raw: unknown): Record<string, string> {
   return result;
 }
 
+export interface UserAvatarStateEntry {
+  avatarUrl: string | null;
+  updatedAt: string;
+}
+
+export interface PendingAvatarSyncRecord {
+  action: 'upload' | 'remove';
+  userId: string;
+  email: string;
+  userName: string;
+  avatarUrl?: string | null;
+  updatedAt: string;
+}
+
+export interface AvatarSyncResult {
+  avatarUrl: string | undefined;
+  cloudSynced: boolean;
+  storageTier: 'supabase_storage' | 'cloud_state' | 'local_only';
+  syncError?: string;
+}
+
+function normalizeUserAvatarsMap(raw: unknown): Record<string, UserAvatarStateEntry> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, UserAvatarStateEntry> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = key.trim().toLowerCase();
+    if (!cleanKey) continue;
+    if (typeof val === 'string') {
+      const cleanUrl = val.trim();
+      result[cleanKey] = {
+        avatarUrl: cleanUrl || null,
+        updatedAt: new Date(0).toISOString(),
+      };
+      continue;
+    }
+    if (val && typeof val === 'object') {
+      const entry = val as { avatarUrl?: unknown; updatedAt?: unknown };
+      const rawUrl = typeof entry.avatarUrl === 'string' ? entry.avatarUrl.trim() : null;
+      const updatedAt =
+        typeof entry.updatedAt === 'string' && !Number.isNaN(new Date(entry.updatedAt).getTime())
+          ? entry.updatedAt
+          : new Date().toISOString();
+      result[cleanKey] = {
+        avatarUrl: rawUrl || null,
+        updatedAt,
+      };
+    }
+  }
+  return result;
+}
+
+function readLocalUserAvatarsMap(): Record<string, UserAvatarStateEntry> {
+  try {
+    const raw = localStorage.getItem(USER_AVATARS_LOCAL_KEY);
+    if (!raw) return {};
+    return normalizeUserAvatarsMap(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalUserAvatarsMap(map: Record<string, UserAvatarStateEntry>): void {
+  try {
+    localStorage.setItem(USER_AVATARS_LOCAL_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function writeLocalUserAvatarEntry(
+  emailOrId: string,
+  avatarUrl: string | null,
+  updatedAt = new Date().toISOString(),
+): void {
+  const cleanKey = emailOrId.trim().toLowerCase();
+  if (!cleanKey) return;
+  const current = readLocalUserAvatarsMap();
+  current[cleanKey] = { avatarUrl, updatedAt };
+  writeLocalUserAvatarsMap(current);
+}
+
+function readPendingAvatarSync(): PendingAvatarSyncRecord | null {
+  try {
+    const raw = localStorage.getItem(PENDING_AVATAR_SYNC_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingAvatarSyncRecord>;
+    if (!parsed || (parsed.action !== 'upload' && parsed.action !== 'remove') || !parsed.email) {
+      return null;
+    }
+    return {
+      action: parsed.action,
+      userId: typeof parsed.userId === 'string' ? parsed.userId : '',
+      email: parsed.email.trim().toLowerCase(),
+      userName: typeof parsed.userName === 'string' ? parsed.userName : parsed.email,
+      avatarUrl: typeof parsed.avatarUrl === 'string' ? parsed.avatarUrl : null,
+      updatedAt:
+        typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePendingAvatarSync(record: PendingAvatarSyncRecord | null): void {
+  try {
+    if (!record) {
+      localStorage.removeItem(PENDING_AVATAR_SYNC_KEY);
+    } else {
+      localStorage.setItem(PENDING_AVATAR_SYNC_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function mergeAvatarMapsWithPendingOverlay(
+  cloudRaw: unknown,
+): Record<string, UserAvatarStateEntry> {
+  const cloudMap = normalizeUserAvatarsMap(cloudRaw);
+  const pending = readPendingAvatarSync();
+  if (pending && pending.email) {
+    cloudMap[pending.email] = {
+      avatarUrl: pending.action === 'remove' ? null : pending.avatarUrl ?? null,
+      updatedAt: pending.updatedAt,
+    };
+  }
+  return cloudMap;
+}
+
 function mapProfileRowToMember(
   row: NexOpsProfileDbRow,
   existing?: TeamMember,
   presenceOverride?: string | null,
+  avatarOverride?: UserAvatarStateEntry | null,
 ): TeamMember {
   const email = (row.email ?? existing?.email ?? '').trim();
   const isSuper = isSuperAdminEmail(email);
@@ -2588,6 +2724,11 @@ function mapProfileRowToMember(
     row.last_active_at,
     pickLatestIso(presenceOverride, existing?.lastActiveAt),
   );
+  const rowAvatar =
+    typeof row.avatar_url === 'string' && row.avatar_url.trim() ? row.avatar_url.trim() : undefined;
+  const resolvedAvatarUrl = avatarOverride
+    ? avatarOverride.avatarUrl || undefined
+    : rowAvatar || existing?.avatarUrl || undefined;
   return {
     id: row.id,
     employeeId: (row.employee_id ?? existing?.employeeId ?? deriveEmployeeCode(row.id || email)).trim(),
@@ -2601,7 +2742,7 @@ function mapProfileRowToMember(
     department: (row.department ?? existing?.department ?? DEFAULT_DEPARTMENTS[0]).trim(),
     title,
     signOffTitle: (existing?.signOffTitle ?? title).trim(),
-    avatarUrl: existing?.avatarUrl,
+    avatarUrl: resolvedAvatarUrl,
     active: isSuper ? true : approvalStatus === 'approved',
     lastActive: resolvedLastActive,
     lastActiveAt: resolvedLastActive || undefined,
@@ -2664,22 +2805,30 @@ async function upsertProfileRecord(member: TeamMember): Promise<void> {
   };
 
   const activeIso = member.lastActiveAt || member.lastActive || '';
-  const payloadWithPresence = activeIso
-    ? { ...basePayload, last_active_at: activeIso }
-    : basePayload;
+  const payload: Record<string, unknown> = {
+    ...basePayload,
+    ...(activeIso ? { last_active_at: activeIso } : {}),
+    avatar_url: member.avatarUrl?.trim() ? member.avatarUrl.trim() : null,
+  };
 
-  const { error } = await supabase
-    .from('user_access')
-    .upsert(payloadWithPresence, { onConflict: 'id' });
-  if (error) {
-    if (activeIso && isMissingColumnError(error, 'last_active_at')) {
-      const { error: fallbackErr } = await supabase
-        .from('user_access')
-        .upsert(basePayload, { onConflict: 'id' });
-      if (fallbackErr) throw fallbackErr;
-      return;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const { error } = await supabase
+      .from('user_access')
+      .upsert(payload, { onConflict: 'id' });
+    if (!error) return;
+
+    let stripped = false;
+    if ('last_active_at' in payload && isMissingColumnError(error, 'last_active_at')) {
+      delete payload.last_active_at;
+      stripped = true;
     }
-    throw error;
+    if ('avatar_url' in payload && isMissingColumnError(error, 'avatar_url')) {
+      delete payload.avatar_url;
+      stripped = true;
+    }
+    if (!stripped) {
+      throw error;
+    }
   }
 }
 
@@ -2925,6 +3074,10 @@ export const dataService = {
       : sysAnnouncements;
 
     const presenceMap = normalizePresenceMap(sysMap.get(SYSTEM_STATE_KEYS.USER_PRESENCE)?.payload);
+    const avatarMap = mergeAvatarMapsWithPendingOverlay(
+      sysMap.get(SYSTEM_STATE_KEYS.USER_AVATARS)?.payload,
+    );
+    writeLocalUserAvatarsMap({ ...readLocalUserAvatarsMap(), ...avatarMap });
 
     const baseMembers: TeamMember[] =
       sysMap.get(SYSTEM_STATE_KEYS.TEAM_DIRECTORY) &&
@@ -2944,7 +3097,7 @@ export const dataService = {
           (m) => m.id === pRow.id || m.email.trim().toLowerCase() === key,
         );
         if (existing && isLegacyDemoMember(existing)) continue;
-        const mapped = mapProfileRowToMember(pRow, existing, presenceMap[key]);
+        const mapped = mapProfileRowToMember(pRow, existing, presenceMap[key], avatarMap[key]);
         if (!isLegacyDemoMember(mapped)) {
           mergedByKey.set((mapped.email ?? '').trim().toLowerCase() || mapped.id, mapped);
         }
@@ -2954,8 +3107,10 @@ export const dataService = {
         const key = member.email.trim().toLowerCase() || member.id;
         const pTs = presenceMap[key];
         const latest = pickLatestIso(pTs, member.lastActiveAt);
+        const avatarOverride = avatarMap[key];
         mergedByKey.set(key, {
           ...member,
+          avatarUrl: avatarOverride ? avatarOverride.avatarUrl || undefined : member.avatarUrl,
           lastActive: latest,
           lastActiveAt: latest || undefined,
         });
@@ -3891,7 +4046,15 @@ export const dataService = {
           return null;
         }
 
-        let mapped = enforceMemberInvariants(mapProfileRowToMember(row, localMatch));
+        const cloudAvatarPayload = await dataService.systemState
+          .getKey(SYSTEM_STATE_KEYS.USER_AVATARS)
+          .catch(() => null);
+        const avatarMap = mergeAvatarMapsWithPendingOverlay(cloudAvatarPayload);
+        const avatarEntry = cleanEmail ? avatarMap[cleanEmail] ?? null : null;
+
+        let mapped = enforceMemberInvariants(
+          mapProfileRowToMember(row, localMatch, null, avatarEntry),
+        );
         // Migrate placeholder pre-approved ID onto authenticated Supabase Auth UUID
         const isRealAuthId = userId && !userId.startsWith('pre-') && !userId.startsWith('usr-');
         if (isRealAuthId && mapped.id !== userId && (mapped.id.startsWith('pre-') || mapped.id.startsWith('usr-'))) {
@@ -4003,11 +4166,17 @@ export const dataService = {
           (m) => m.id === authUser?.id || m.email.toLowerCase() === cleanEmail,
         );
 
+        const cloudAvatarPayload = await dataService.systemState
+          .getKey(SYSTEM_STATE_KEYS.USER_AVATARS)
+          .catch(() => null);
+        const avatarMap = mergeAvatarMapsWithPendingOverlay(cloudAvatarPayload);
+        const avatarEntry = avatarMap[cleanEmail] ?? readLocalUserAvatarsMap()[cleanEmail] ?? null;
+
         const loginNow = new Date().toISOString();
         let member: TeamMember;
         if (dbProfileRow) {
           member = enforceMemberInvariants({
-            ...mapProfileRowToMember(dbProfileRow, existingMetaOnly),
+            ...mapProfileRowToMember(dbProfileRow, existingMetaOnly, null, avatarEntry),
             lastActive: loginNow,
             lastActiveAt: loginNow,
           });
@@ -4180,21 +4349,27 @@ export const dataService = {
 
       let dbProfileRow: NexOpsProfileDbRow | null = null;
       let existingInCloud = false;
+      let cloudAvatarEntry: UserAvatarStateEntry | null = null;
 
       if (supabase) {
         try {
-          const { data: byEmail, error: emailLookupErr } = await supabase
-            .from('user_access')
-            .select('*')
-            .ilike('email', cleanEmail)
-            .maybeSingle();
+          const [{ data: byEmail, error: emailLookupErr }, avatarPayload] = await Promise.all([
+            supabase.from('user_access').select('*').ilike('email', cleanEmail).maybeSingle(),
+            dataService.systemState.getKey(SYSTEM_STATE_KEYS.USER_AVATARS).catch(() => null),
+          ]);
           if (!emailLookupErr && byEmail) {
             dbProfileRow = byEmail as NexOpsProfileDbRow;
             existingInCloud = true;
           }
+          const avatarMap = mergeAvatarMapsWithPendingOverlay(avatarPayload);
+          cloudAvatarEntry = avatarMap[cleanEmail] ?? null;
         } catch {
           // Fall back to local team directory when RLS/lookup is unavailable without Supabase JWT
         }
+      }
+      if (!cloudAvatarEntry) {
+        const localAvatars = readLocalUserAvatarsMap();
+        cloudAvatarEntry = localAvatars[cleanEmail] ?? null;
       }
 
       const localMatch = local.teamMembers.find(
@@ -4205,10 +4380,18 @@ export const dataService = {
       let wasInsertedPending = false;
 
       if (dbProfileRow) {
-        const mappedMember = mapProfileRowToMember(dbProfileRow, localMatch);
+        const mappedMember = mapProfileRowToMember(
+          dbProfileRow,
+          localMatch,
+          null,
+          cloudAvatarEntry,
+        );
+        const resolvedAvatar = cloudAvatarEntry
+          ? cloudAvatarEntry.avatarUrl || undefined
+          : mappedMember.avatarUrl || avatarUrl || undefined;
         member = enforceMemberInvariants({
           ...mappedMember,
-          avatarUrl: avatarUrl || mappedMember.avatarUrl || undefined,
+          avatarUrl: resolvedAvatar,
           lastActive: loginNow,
           lastActiveAt: loginNow,
         });
@@ -4219,14 +4402,20 @@ export const dataService = {
             `Account for ${normalized.name} is currently deactivated. Contact your System Administrator.`,
           );
         }
+        const resolvedAvatar = cloudAvatarEntry
+          ? cloudAvatarEntry.avatarUrl || undefined
+          : normalized.avatarUrl || avatarUrl || undefined;
         member = enforceMemberInvariants({
           ...normalized,
-          avatarUrl: avatarUrl || normalized.avatarUrl,
+          avatarUrl: resolvedAvatar,
           lastActive: loginNow,
           lastActiveAt: loginNow,
         });
       } else {
         const assignedRole: Role = isSuper ? 'Admin' : 'Viewer';
+        const resolvedAvatar = cloudAvatarEntry
+          ? cloudAvatarEntry.avatarUrl || undefined
+          : avatarUrl;
         member = enforceMemberInvariants({
           id: isSuper ? 'usr-super-admin-01' : payload.uid?.trim() || `usr-google-${Date.now().toString(36)}`,
           employeeId: isSuper ? SUPER_ADMIN_EMPLOYEE_ID : deriveEmployeeCode(cleanEmail),
@@ -4240,7 +4429,7 @@ export const dataService = {
           department: isSuper ? DEFAULT_DEPARTMENTS[3] || 'Admin' : DEFAULT_DEPARTMENTS[1] || 'Operations',
           title: isSuper ? 'Primary Super Administrator' : defaultTitleForRole(assignedRole),
           signOffTitle: isSuper ? 'Primary Super Administrator' : defaultTitleForRole(assignedRole),
-          avatarUrl,
+          avatarUrl: resolvedAvatar,
           active: isSuper,
           lastActive: loginNow,
           lastActiveAt: loginNow,
@@ -5898,114 +6087,259 @@ export const dataService = {
   // 11. User Profiles & Supabase Storage Avatars (`profiles` + `avatars` bucket)
   // -------------------------------------------------------------------------
   profile: {
+    getPendingAvatarSync(): PendingAvatarSyncRecord | null {
+      return readPendingAvatarSync();
+    },
+
+    async syncAvatarPayloadToCloud(
+      user: TeamMember,
+      resolvedUrl: string | undefined,
+      nextDirectory?: TeamMember[],
+    ): Promise<{ cloudSynced: boolean; syncError?: string }> {
+      const cleanEmail = user.email.trim().toLowerCase();
+      const avatarKey = cleanEmail || user.id.trim().toLowerCase();
+      const now = new Date().toISOString();
+
+      if (avatarKey) {
+        writeLocalUserAvatarEntry(avatarKey, resolvedUrl ?? null, now);
+      }
+
+      if (!supabase) {
+        writePendingAvatarSync(null);
+        return { cloudSynced: true };
+      }
+
+      let avatarMapSynced = false;
+      let profileRowSynced = false;
+      let directorySynced = false;
+      let lastFailure: unknown = null;
+
+      try {
+        await retrySupabaseWrite(
+          `nexops_system_state[${SYSTEM_STATE_KEYS.USER_AVATARS}]`,
+          async () => {
+            const existingRaw = await dataService.systemState.getKey(
+              SYSTEM_STATE_KEYS.USER_AVATARS,
+            );
+            const merged = normalizeUserAvatarsMap(existingRaw);
+            if (avatarKey) {
+              merged[avatarKey] = {
+                avatarUrl: resolvedUrl ?? null,
+                updatedAt: now,
+              };
+            }
+            await dataService.systemState.upsertKey(
+              SYSTEM_STATE_KEYS.USER_AVATARS,
+              merged,
+              user.name,
+            );
+          },
+          1,
+          800,
+        );
+        avatarMapSynced = true;
+      } catch (err) {
+        lastFailure = err;
+      }
+
+      try {
+        await upsertProfileRecord({ ...user, avatarUrl: resolvedUrl });
+        profileRowSynced = true;
+      } catch (err) {
+        lastFailure = lastFailure ?? err;
+      }
+
+      if (nextDirectory) {
+        try {
+          await dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
+            nextDirectory,
+            user.name,
+          );
+          directorySynced = true;
+        } catch (err) {
+          lastFailure = lastFailure ?? err;
+        }
+      }
+
+      // Only mirror short HTTP(S) URLs or explicit null into Supabase Auth JWT metadata
+      if (!resolvedUrl || resolvedUrl.startsWith('http://') || resolvedUrl.startsWith('https://')) {
+        try {
+          const { data: sessionRes } = await supabase.auth.getSession();
+          if (sessionRes.session) {
+            await supabase.auth.updateUser({ data: { avatar_url: resolvedUrl ?? null } });
+          }
+        } catch {
+          // Non-blocking auth metadata sync
+        }
+      }
+
+      const cloudSynced = avatarMapSynced || profileRowSynced || directorySynced;
+      if (cloudSynced) {
+        writePendingAvatarSync(null);
+        return { cloudSynced: true };
+      }
+
+      const syncError = extractSupabaseErrorMessage(lastFailure);
+      writePendingAvatarSync({
+        action: resolvedUrl ? 'upload' : 'remove',
+        userId: user.id,
+        email: cleanEmail || avatarKey,
+        userName: user.name,
+        avatarUrl: resolvedUrl ?? null,
+        updatedAt: now,
+      });
+      return { cloudSynced: false, syncError };
+    },
+
     async uploadAvatar(
       user: TeamMember,
       file: File,
       nextDirectoryBuilder?: (avatarUrl: string) => TeamMember[],
-    ): Promise<string> {
-      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-      if (!allowedTypes.includes(file.type)) {
-        throw new Error('Please upload a JPG, PNG, WebP, or GIF image file.');
-      }
-      if (file.size > 3 * 1024 * 1024) {
-        throw new Error('Profile picture must be 3 MB or smaller.');
-      }
+    ): Promise<AvatarSyncResult> {
+      const prepared = await prepareAvatarUploadAsset(file);
+      const cleanEmail = user.email.trim().toLowerCase();
+      const avatarKey = cleanEmail || user.id.trim().toLowerCase();
+      const now = new Date().toISOString();
 
-      if (!supabase) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            if (typeof reader.result === 'string') resolve(reader.result);
-            else reject(new Error('Failed to read image file.'));
-          };
-          reader.onerror = () => reject(new Error('Failed to read image file.'));
-          reader.readAsDataURL(file);
-        });
-        return dataUrl;
-      }
+      let resolvedUrl = prepared.dataUrl;
+      let storageTier: AvatarSyncResult['storageTier'] = supabase
+        ? 'cloud_state'
+        : 'local_only';
 
-      const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
-      const safeUserId = user.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filePath = `${safeUserId}/avatar-${Date.now()}.${ext}`;
-
-      const { error: uploadErr } = await supabase.storage.from('avatars').upload(filePath, file, {
-        cacheControl: '3600',
-        upsert: true,
-        contentType: file.type,
-      });
-      if (uploadErr) {
-        throw new Error(`Avatar upload failed (${uploadErr.message}). Ensure the public "avatars" storage bucket exists in Supabase.`);
-      }
-
-      const { data: pubData } = supabase.storage.from('avatars').getPublicUrl(filePath);
-      const publicUrl = pubData?.publicUrl;
-      if (!publicUrl) {
-        throw new Error('Uploaded image to avatars bucket but could not resolve public URL.');
-      }
-
-      try {
-        await upsertProfileRecord({ ...user, avatarUrl: publicUrl });
-      } catch (profileErr) {
-        const msg = profileErr instanceof Error ? profileErr.message : String(profileErr);
-        throw new Error(`Uploaded image, but failed saving avatar_url to profiles table: ${msg}`);
-      }
-
-      try {
-        const { data: sessionRes } = await supabase.auth.getSession();
-        if (sessionRes.session) {
-          await supabase.auth.updateUser({ data: { avatar_url: publicUrl } });
+      if (supabase) {
+        const safeUserId = (user.id || cleanEmail || 'user').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const filePath = `${safeUserId}/avatar-${Date.now()}.${prepared.extension}`;
+        try {
+          await retrySupabaseWrite(
+            'storage.avatars.upload',
+            async () => {
+              const { error: uploadErr } = await supabase!.storage
+                .from('avatars')
+                .upload(filePath, prepared.blob, {
+                  cacheControl: '3600',
+                  upsert: true,
+                  contentType: prepared.contentType,
+                });
+              if (uploadErr) throw uploadErr;
+            },
+            1,
+            700,
+          );
+          const { data: pubData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+          if (pubData?.publicUrl) {
+            resolvedUrl = pubData.publicUrl;
+            storageTier = 'supabase_storage';
+          }
+        } catch (storageErr) {
+          // Seamlessly fall back to persisting the compressed avatar in cloud workspace state & profile table
+          console.warn(
+            '[NexOps Avatar Sync] Storage bucket unavailable or restricted; using compressed cloud profile fallback:',
+            extractSupabaseErrorMessage(storageErr),
+          );
         }
-      } catch {
-        // Non-blocking auth metadata update
       }
 
-      if (nextDirectoryBuilder) {
-        await dataService.systemState.upsertKey(
-          SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
-          nextDirectoryBuilder(publicUrl),
-          user.name,
-        );
+      const nextDirectory = nextDirectoryBuilder ? nextDirectoryBuilder(resolvedUrl) : undefined;
+      if (avatarKey) {
+        writeLocalUserAvatarEntry(avatarKey, resolvedUrl, now);
       }
 
-      return publicUrl;
+      const syncOutcome = await dataService.profile.syncAvatarPayloadToCloud(
+        user,
+        resolvedUrl,
+        nextDirectory,
+      );
+
+      if (!syncOutcome.cloudSynced) {
+        return {
+          avatarUrl: resolvedUrl,
+          cloudSynced: false,
+          storageTier: 'local_only',
+          syncError: syncOutcome.syncError,
+        };
+      }
+
+      return {
+        avatarUrl: resolvedUrl,
+        cloudSynced: true,
+        storageTier,
+      };
     },
 
-    async removeAvatar(user: TeamMember, nextDirectory?: TeamMember[]): Promise<void> {
-      if (!supabase) return;
-
+    async removeAvatar(
+      user: TeamMember,
+      nextDirectory?: TeamMember[],
+    ): Promise<AvatarSyncResult> {
       const currentUrl = user.avatarUrl || '';
-      const marker = '/storage/v1/object/public/avatars/';
-      const idx = currentUrl.indexOf(marker);
-      if (idx !== -1) {
-        const objectPath = decodeURIComponent(currentUrl.slice(idx + marker.length).split('?')[0]);
-        if (objectPath) {
-          await supabase.storage.from('avatars').remove([objectPath]).catch(() => {});
+      if (supabase && currentUrl) {
+        const marker = '/storage/v1/object/public/avatars/';
+        const idx = currentUrl.indexOf(marker);
+        if (idx !== -1) {
+          const objectPath = decodeURIComponent(currentUrl.slice(idx + marker.length).split('?')[0]);
+          if (objectPath) {
+            await supabase.storage.from('avatars').remove([objectPath]).catch(() => {});
+          }
         }
       }
 
-      try {
-        await upsertProfileRecord({ ...user, avatarUrl: undefined });
-      } catch (profileErr) {
-        const msg = profileErr instanceof Error ? profileErr.message : String(profileErr);
-        throw new Error(`Failed clearing avatar_url in profiles table: ${msg}`);
+      const syncOutcome = await dataService.profile.syncAvatarPayloadToCloud(
+        user,
+        undefined,
+        nextDirectory,
+      );
+
+      if (!syncOutcome.cloudSynced) {
+        return {
+          avatarUrl: undefined,
+          cloudSynced: false,
+          storageTier: 'local_only',
+          syncError: syncOutcome.syncError,
+        };
       }
 
-      try {
-        const { data: sessionRes } = await supabase.auth.getSession();
-        if (sessionRes.session) {
-          await supabase.auth.updateUser({ data: { avatar_url: null } });
-        }
-      } catch {
-        // Non-blocking auth metadata clear
-      }
+      return {
+        avatarUrl: undefined,
+        cloudSynced: true,
+        storageTier: supabase ? 'cloud_state' : 'local_only',
+      };
+    },
 
-      if (nextDirectory) {
-        await dataService.systemState.upsertKey(
-          SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
-          nextDirectory,
-          user.name,
-        );
-      }
+    async retryPendingAvatarSync(
+      user: TeamMember,
+      nextDirectory?: TeamMember[],
+    ): Promise<AvatarSyncResult> {
+      const pending = readPendingAvatarSync();
+      const targetEmail = (pending?.email || user.email).trim().toLowerCase();
+      const targetMember =
+        nextDirectory?.find(
+          (m) => m.email.trim().toLowerCase() === targetEmail || m.id === user.id,
+        ) ?? user;
+
+      const resolvedUrl = pending
+        ? pending.action === 'remove'
+          ? undefined
+          : pending.avatarUrl || targetMember.avatarUrl || undefined
+        : targetMember.avatarUrl || undefined;
+
+      const syncOutcome = await dataService.profile.syncAvatarPayloadToCloud(
+        targetMember,
+        resolvedUrl,
+        nextDirectory,
+      );
+
+      return {
+        avatarUrl: resolvedUrl,
+        cloudSynced: syncOutcome.cloudSynced,
+        storageTier: !syncOutcome.cloudSynced
+          ? 'local_only'
+          : resolvedUrl?.startsWith('http')
+            ? 'supabase_storage'
+            : supabase
+              ? 'cloud_state'
+              : 'local_only',
+        syncError: syncOutcome.syncError,
+      };
     },
   },
 
@@ -6057,13 +6391,15 @@ export const dataService = {
         return base.map((m, idx) => enforceMemberInvariants(m, idx));
       }
 
-      const [profilesRes, presencePayload] = await Promise.all([
+      const [profilesRes, presencePayload, avatarPayload] = await Promise.all([
         supabase.from('user_access').select('*').order('created_at', { ascending: false }),
         dataService.systemState.getKey<Record<string, string>>(SYSTEM_STATE_KEYS.USER_PRESENCE),
+        dataService.systemState.getKey(SYSTEM_STATE_KEYS.USER_AVATARS),
       ]);
       if (profilesRes.error) throw profilesRes.error;
 
       const presenceMap = normalizePresenceMap(presencePayload);
+      const avatarMap = mergeAvatarMapsWithPendingOverlay(avatarPayload);
       const rows = (profilesRes.data ?? []) as NexOpsProfileDbRow[];
       const mergedByKey = new Map<string, TeamMember>();
       // `user_access` is the authoritative user directory so deleted users do not resurrect from cache
@@ -6073,7 +6409,7 @@ export const dataService = {
           (m) => m.id === row.id || m.email.trim().toLowerCase() === key,
         );
         const mapped = enforceMemberInvariants(
-          mapProfileRowToMember(row, existing, presenceMap[key]),
+          mapProfileRowToMember(row, existing, presenceMap[key], avatarMap[key]),
         );
         if (!isLegacyDemoMember(mapped)) {
           mergedByKey.set((mapped.email ?? '').trim().toLowerCase() || mapped.id, mapped);

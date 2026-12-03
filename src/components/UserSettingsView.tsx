@@ -29,6 +29,7 @@ import {
   Monitor,
   Moon,
   PenTool,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
@@ -103,6 +104,8 @@ interface UserSettingsViewProps {
   onOpenVault: () => void;
   onUploadAvatar: (file: File) => Promise<void>;
   onRemoveAvatar: () => Promise<void>;
+  avatarSyncError?: string | null;
+  onRetryAvatarSync?: () => Promise<void>;
   onSaveSignOffTitle: (userId: string, signOffTitle: string) => void;
   onUpdateDepartment: (userId: string, department: Department) => void;
   onSaveDelegation?: (
@@ -248,6 +251,8 @@ export function UserSettingsView({
   onOpenVault,
   onUploadAvatar,
   onRemoveAvatar,
+  avatarSyncError,
+  onRetryAvatarSync,
   onSaveSignOffTitle,
   onUpdateDepartment,
   onSaveDelegation,
@@ -361,6 +366,19 @@ export function UserSettingsView({
       await onRemoveAvatar();
     } catch (err) {
       setAvatarError(err instanceof Error ? err.message : 'Unable to remove profile picture.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const handleRetrySync = async () => {
+    if (!onRetryAvatarSync) return;
+    setAvatarError(null);
+    setAvatarBusy(true);
+    try {
+      await onRetryAvatarSync();
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : 'Unable to retry cloud sync.');
     } finally {
       setAvatarBusy(false);
     }
@@ -966,7 +984,7 @@ export function UserSettingsView({
                     <span>Corporate Profile Photo</span>
                   </p>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    JPG, PNG, WebP or GIF up to 3 MB
+                    JPG, PNG, WebP or GIF up to 5 MB (auto-optimized)
                   </p>
                 </div>
               </div>
@@ -1008,6 +1026,22 @@ export function UserSettingsView({
                 <p className="w-full rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
                   {avatarError}
                 </p>
+              )}
+              {avatarSyncError && !avatarError && (
+                <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <span>{avatarSyncError}</span>
+                  {onRetryAvatarSync && (
+                    <button
+                      type="button"
+                      disabled={avatarBusy}
+                      onClick={() => void handleRetrySync()}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 transition-colors hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${avatarBusy ? 'animate-spin' : ''}`} />
+                      <span>Retry Sync</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
