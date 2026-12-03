@@ -1754,7 +1754,7 @@ export function MailChatHubView({
                   department: currentUser.department,
                   attendees: [currentUser.name],
                   meetUrl,
-                  sourceLabel: 'Mail & Chat Hub Header',
+                  sourceLabel: teamChatEnabled ? 'Mail & Chat Hub Header' : 'Enterprise Mail Header',
                 });
               }}
               className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900/60"

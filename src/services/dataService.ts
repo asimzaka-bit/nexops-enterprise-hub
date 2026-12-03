@@ -2290,6 +2290,7 @@ export const SUPABASE_TABLE_REGISTRY: {
 
 export const SYSTEM_STATE_KEYS = {
   BRANDING: 'branding',
+  TEAM_CHAT_ENABLED: 'nexops_team_chat_enabled',
   PERMISSION_MATRIX: 'permission_matrix',
   ANNOUNCEMENTS: 'announcements',
   TEAM_DIRECTORY: 'team_directory',
@@ -2311,6 +2312,7 @@ export const SYSTEM_STATE_KEYS = {
 
 const SHARED_SYSTEM_STATE_KEYS = [
   SYSTEM_STATE_KEYS.BRANDING,
+  SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
   SYSTEM_STATE_KEYS.PERMISSION_MATRIX,
   SYSTEM_STATE_KEYS.ANNOUNCEMENTS,
   SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
@@ -2384,7 +2386,6 @@ async function retrySupabaseWrite<T>(
       } else {
         console.error(
           `[NexOps Cloud Sync] ${operationLabel} failed after ${maxRetries + 1} attempts: ${msg}`,
-          err,
         );
       }
     }
@@ -2592,6 +2593,16 @@ function normalizeBrandingCandidate(raw: unknown, fallback: CompanyBrandingConfi
         ? parsed.teamChatEnabled
         : (fallback.teamChatEnabled ?? true),
   };
+}
+
+function extractTeamChatEnabledFlag(payload: unknown): boolean | undefined {
+  if (typeof payload === 'boolean') return payload;
+  if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (typeof rec.enabled === 'boolean') return rec.enabled;
+    if (typeof rec.teamChatEnabled === 'boolean') return rec.teamChatEnabled;
+  }
+  return undefined;
 }
 
 function writeSyncedRequestMetaCaches(bundle: SyncedRequestMetaBundle): void {
@@ -3051,11 +3062,7 @@ export const dataService = {
       if (config?.keyHash && (await verifyMasterKeySecret(trimmedCandidate, config.keyHash))) {
         return true;
       }
-      const envMasterKey = String(import.meta.env.VITE_NEXOPS_MASTER_KEY || '').trim();
-      if (!envMasterKey) {
-        return false;
-      }
-      return trimmedCandidate === envMasterKey;
+      return false;
     },
   },
 
@@ -3075,6 +3082,20 @@ export const dataService = {
     async saveCloud(config: CompanyBrandingConfig, updatedBy?: string): Promise<void> {
       const normalized = writeBrandingConfig(config);
       await dataService.systemState.upsertKey(SYSTEM_STATE_KEYS.BRANDING, normalized, updatedBy);
+    },
+
+    async saveTeamChatEnabledCloud(enabled: boolean, updatedBy?: string): Promise<void> {
+      const current = readBrandingConfig();
+      writeBrandingConfig({ ...current, teamChatEnabled: enabled });
+      await dataService.systemState.upsertKey(
+        SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
+        {
+          enabled,
+          updatedBy: updatedBy ?? null,
+          updatedAt: new Date().toISOString(),
+        },
+        updatedBy,
+      );
     },
   },
 
@@ -3210,9 +3231,20 @@ export const dataService = {
     }
 
     const brandingRow = sysMap.get(SYSTEM_STATE_KEYS.BRANDING);
-    const branding = brandingRow
-      ? writeBrandingConfig(normalizeBrandingCandidate(brandingRow.payload, localBranding))
+    const teamChatRow = sysMap.get(SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED);
+    const baseBranding = brandingRow
+      ? normalizeBrandingCandidate(brandingRow.payload, localBranding)
       : localBranding;
+    const remoteTeamChatFlag = teamChatRow
+      ? extractTeamChatEnabledFlag(teamChatRow.payload)
+      : undefined;
+    const branding = writeBrandingConfig({
+      ...baseBranding,
+      teamChatEnabled:
+        typeof remoteTeamChatFlag === 'boolean'
+          ? remoteTeamChatFlag
+          : baseBranding.teamChatEnabled ?? true,
+    });
 
     const masterKeyRow = sysMap.get(SYSTEM_STATE_KEYS.MASTER_KEY);
     const masterKeyConfig =
@@ -3995,6 +4027,14 @@ export const dataService = {
         {
           state_key: SYSTEM_STATE_KEYS.BRANDING,
           payload: brandingOverride ?? readBrandingConfig(),
+          updated_at: now,
+        },
+        {
+          state_key: SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
+          payload: {
+            enabled: (brandingOverride ?? readBrandingConfig()).teamChatEnabled !== false,
+            updatedAt: now,
+          },
           updated_at: now,
         },
         {

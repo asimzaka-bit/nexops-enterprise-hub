@@ -27,8 +27,11 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     };
   }
 
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('NexOps ErrorBoundary caught an error:', error, errorInfo);
+  public componentDidCatch(error: Error) {
+    console.error(
+      'NexOps ErrorBoundary caught an error:',
+      sanitizeUserFacingErrorText(error?.message, 'Unexpected client rendering error.'),
+    );
   }
 
   private handleReload = () => {

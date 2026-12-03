@@ -69,6 +69,7 @@ import {
   formatDateTime,
   isStrictWorkspaceEmailParticipant,
   sanitizeExternalHttpUrl,
+  sanitizeUserFacingErrorText,
 } from '../utils/storage';
 import {
   GmailColorIcon,
@@ -486,7 +487,12 @@ export function WorkspaceToolsView({
         setGmailLabels(labelInfo.labels);
         setInboxUnreadCount(labelInfo.inboxUnread);
       } catch (err) {
-        setMailboxError(err instanceof Error ? err.message : 'Unable to fetch Gmail messages.');
+        setMailboxError(
+          sanitizeUserFacingErrorText(
+            err instanceof Error ? err.message : undefined,
+            'Unable to fetch Gmail messages.',
+          ),
+        );
       } finally {
         setLoadingMailbox(false);
       }
@@ -1165,7 +1171,10 @@ export function WorkspaceToolsView({
     } catch (err) {
       onNotify(
         'Google Workspace Operation Failed',
-        err instanceof Error ? err.message : 'Unable to complete Google Workspace request.',
+        sanitizeUserFacingErrorText(
+          err instanceof Error ? err.message : undefined,
+          'Unable to complete Google Workspace request.',
+        ),
         'error',
       );
     } finally {
@@ -1191,7 +1200,10 @@ export function WorkspaceToolsView({
       setLiveMetadata(meta);
     } catch (err) {
       setMetadataError(
-        err instanceof Error ? err.message : 'Unable to fetch file metadata from Google API.',
+        sanitizeUserFacingErrorText(
+          err instanceof Error ? err.message : undefined,
+          'Unable to fetch file metadata from Google API.',
+        ),
       );
     } finally {
       setLoadingMetadata(false);

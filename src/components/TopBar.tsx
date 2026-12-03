@@ -22,6 +22,7 @@ import {
   LayoutGrid,
   Link2,
   LogOut,
+  Mail,
   Megaphone,
   Menu,
   MessageSquare,
@@ -148,6 +149,7 @@ interface TopBarProps {
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
   onShareLink?: (url: string, copied: boolean, customMessage?: string) => void;
+  teamChatEnabled?: boolean;
   viewport?: ViewportInfo;
 }
 
@@ -331,6 +333,7 @@ export function TopBar({
   onToggleFocusMode,
   onClearFocusCatchUp,
   onShareLink,
+  teamChatEnabled = true,
   viewport,
 }: TopBarProps) {
   const [notifOpen, setNotifOpen] = useState(false);
@@ -562,7 +565,13 @@ export function TopBar({
     return visibleNotifications.filter((n) => idSet.has(n.id));
   }, [focusActive, focusMode?.snoozedNotificationIds, visibleNotifications]);
   const isSuperAdmin = isSuperAdminEmail(currentUser.email);
-  const sectionMeta = SECTION_TITLES[activeSection];
+  const sectionMeta =
+    activeSection === 'mailchat' && !teamChatEnabled
+      ? {
+          title: 'Enterprise Mail',
+          subtitle: 'Corporate inbox, attachments, compose & Google Meet calls',
+        }
+      : SECTION_TITLES[activeSection];
 
   const commandResults = useMemo(() => {
     const q = commandQuery.trim().toLowerCase();
@@ -714,8 +723,14 @@ export function TopBar({
       )
       .map((section) => ({
         section,
-        title: SECTION_TITLES[section].title,
-        subtitle: SECTION_TITLES[section].subtitle,
+        title:
+          section === 'mailchat' && !teamChatEnabled
+            ? 'Enterprise Mail'
+            : SECTION_TITLES[section].title,
+        subtitle:
+          section === 'mailchat' && !teamChatEnabled
+            ? 'Corporate inbox, attachments, compose & Google Meet calls'
+            : SECTION_TITLES[section].subtitle,
       }));
 
     const matchedWorkspaceTools = (
@@ -1868,12 +1883,16 @@ export function TopBar({
                 }`}
               >
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-white dark:border-indigo-800 dark:bg-slate-900">
-                  <MessageSquare className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  {teamChatEnabled ? (
+                    <MessageSquare className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  ) : (
+                    <Mail className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center justify-between gap-2">
                     <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                      Mail &amp; Chat Hub
+                      {teamChatEnabled ? 'Mail & Chat Hub' : 'Enterprise Mail'}
                     </span>
                     {unreadCommsCount > 0 ? (
                       <span className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
@@ -1884,7 +1903,9 @@ export function TopBar({
                     )}
                   </span>
                   <span className="block truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    Mail compose, live chat &amp; Google Meet
+                    {teamChatEnabled
+                      ? 'Mail compose, live chat & Google Meet'
+                      : 'Corporate inbox, compose & Google Meet'}
                   </span>
                 </span>
               </button>

@@ -808,7 +808,7 @@ export default function App() {
         }
       } catch (err) {
         const message = extractSupabaseErrorMessage(err);
-        console.error('[NexOps Cloud Sync Error] Full workspace sync failed:', message, err);
+        console.error('[NexOps Cloud Sync Error] Full workspace sync failed:', message);
         setDbConnected(false);
         setLastSyncError(message);
         setTableDiagnostics(dataService.getOfflineDiagnostics());
@@ -1915,6 +1915,31 @@ export default function App() {
           calendarEvents: prev.calendarEvents.filter((ev) => ev.id !== deletedId),
         }));
       })
+      .on('broadcast', { event: 'chat:availability' }, ({ payload }) => {
+        const update = payload as
+          | { enabled?: boolean; updatedByEmail?: string }
+          | undefined;
+        if (
+          typeof update?.enabled !== 'boolean' ||
+          !isSuperAdminEmail(update?.updatedByEmail)
+        ) {
+          return;
+        }
+        const nextEnabled = update.enabled;
+        setBranding((prev) =>
+          dataService.branding.saveSync({
+            ...prev,
+            teamChatEnabled: nextEnabled,
+          }),
+        );
+        pushToast(
+          nextEnabled ? 'Team Chat Enabled' : 'Team Chat Disabled',
+          nextEnabled
+            ? 'Team Chat has been enabled across the workspace by Super Admin.'
+            : 'Team Chat has been disabled across the workspace by Super Admin.',
+          'info',
+        );
+      })
       .subscribe();
 
     const userScopedChannel = client
@@ -1975,6 +2000,53 @@ export default function App() {
       void client.removeChannel(userScopedChannel);
     };
   }, [authSession?.isAuthenticated, authSession?.userEmail, isApprovedUser, pushToast]);
+
+  // Cross-tab browser synchronization for global Team Chat On/Off toggle
+  useEffect(() => {
+    const handleStorageSync = (e: StorageEvent) => {
+      if (e.key !== 'nexops_enterprise_branding_v1' || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as { teamChatEnabled?: unknown };
+        if (typeof parsed.teamChatEnabled === 'boolean') {
+          const nextEnabled = parsed.teamChatEnabled;
+          setBranding((prev) =>
+            prev.teamChatEnabled === nextEnabled
+              ? prev
+              : { ...prev, teamChatEnabled: nextEnabled },
+          );
+        }
+      } catch {
+        // Ignore malformed localStorage payload
+      }
+    };
+
+    window.addEventListener('storage', handleStorageSync);
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('nexops_team_chat_control');
+        bc.onmessage = (evt) => {
+          const payload = evt.data as { enabled?: unknown } | undefined;
+          if (typeof payload?.enabled === 'boolean') {
+            const nextEnabled = payload.enabled;
+            setBranding((prev) =>
+              dataService.branding.saveSync({
+                ...prev,
+                teamChatEnabled: nextEnabled,
+              }),
+            );
+          }
+        };
+      } catch {
+        bc = null;
+      }
+    }
+
+    return () => {
+      window.removeEventListener('storage', handleStorageSync);
+      bc?.close();
+    };
+  }, []);
 
   const currentActor = currentUser;
 
@@ -6962,7 +7034,10 @@ export default function App() {
     });
 
     void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
-      console.warn('[NexOps Audit] Non-blocking avatar audit log skipped:', auditErr);
+      console.warn(
+        '[NexOps Audit] Non-blocking avatar audit log skipped:',
+        extractSupabaseErrorMessage(auditErr),
+      );
     });
 
     if (result.cloudSynced) {
@@ -7027,7 +7102,10 @@ export default function App() {
     });
 
     void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
-      console.warn('[NexOps Audit] Non-blocking avatar removal audit log skipped:', auditErr);
+      console.warn(
+        '[NexOps Audit] Non-blocking avatar removal audit log skipped:',
+        extractSupabaseErrorMessage(auditErr),
+      );
     });
 
     if (result.cloudSynced) {
@@ -9638,6 +9716,26 @@ export default function App() {
       teamChatEnabled: enabled,
     });
     setBranding(saved);
+    if (commsChannelRef.current) {
+      void commsChannelRef.current.send({
+        type: 'broadcast',
+        event: 'chat:availability',
+        payload: {
+          enabled,
+          updatedByEmail: currentUser.email,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('nexops_team_chat_control');
+        bc.postMessage({ enabled });
+        bc.close();
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+    }
     const auditEntry = createAuditEvent(
       'SYS-TEAM-CHAT',
       'Team Updated',
@@ -9649,6 +9747,7 @@ export default function App() {
     }));
     void Promise.all([
       dataService.auditLogs.append(auditEntry),
+      dataService.branding.saveTeamChatEnabledCloud(enabled, currentUser.name),
       dataService.branding.saveCloud(saved, currentUser.name),
     ])
       .then(() => {
@@ -9658,8 +9757,8 @@ export default function App() {
     pushToast(
       enabled ? 'Team Chat Enabled' : 'Team Chat Disabled',
       enabled
-        ? 'Floating Team Chat button and chat panel are now active across the workspace.'
-        : 'Floating Team Chat button and chat panel are now hidden across the workspace.',
+        ? 'Floating Team Chat button and chat panel are now active for all users across the workspace.'
+        : 'Floating Team Chat button and chat panel are now hidden for all users across the workspace.',
       enabled ? 'success' : 'info',
     );
   };
@@ -9953,6 +10052,7 @@ export default function App() {
           onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
+          teamChatEnabled={isTeamChatEnabled}
           viewport={viewport}
         />
 
@@ -10032,6 +10132,7 @@ export default function App() {
             focusMode={userPreferences.focusMode}
             onToggleFocusMode={handleToggleFocusMode}
             onClearFocusCatchUp={handleClearFocusCatchUp}
+            teamChatEnabled={isTeamChatEnabled}
             onShareLink={(url, copied, customMessage) => {
               if (customMessage) {
                 pushToast(
@@ -10088,6 +10189,7 @@ export default function App() {
                   activeSection={activeSection}
                   activeRole={currentUser.role}
                   isSuperAdmin={isSuperAdminOperator}
+                  teamChatEnabled={isTeamChatEnabled}
                   onSelectSection={handleSelectSection}
                   onUpdateBookmarks={handleUpdateQuickBookmarks}
                 />

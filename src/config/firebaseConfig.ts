@@ -24,18 +24,9 @@ export interface NexOpsFirebaseConfig {
   firestoreDatabaseId?: string;
 }
 
-export interface FirebaseEnvVarStatus {
-  name: (typeof REQUIRED_FIREBASE_ENV_VARS)[number];
-  present: boolean;
-}
-
 export interface FirebaseDiagnostics {
   configured: boolean;
-  projectId: string;
   projectLabel: string;
-  authDomain: string;
-  missingVars: string[];
-  envStatus: FirebaseEnvVarStatus[];
   diagnosticMessage: string | null;
 }
 
@@ -99,19 +90,9 @@ export function isFirebaseConfigured(): boolean {
 }
 
 export function getFirebaseDiagnostics(): FirebaseDiagnostics {
-  const cfg = getFirebaseConfigFromEnv();
   const missingVars = getMissingFirebaseEnvVars();
   const configured = missingVars.length === 0;
-  const projectId = cfg.projectId;
   const projectLabel = DEFAULT_FIREBASE_PROJECT_LABEL;
-  const envStatus: FirebaseEnvVarStatus[] = [
-    { name: 'VITE_FIREBASE_API_KEY', present: Boolean(cfg.apiKey) },
-    { name: 'VITE_FIREBASE_AUTH_DOMAIN', present: Boolean(cfg.authDomain) },
-    { name: 'VITE_FIREBASE_PROJECT_ID', present: Boolean(cfg.projectId) },
-    { name: 'VITE_FIREBASE_STORAGE_BUCKET', present: Boolean(cfg.storageBucket) },
-    { name: 'VITE_FIREBASE_MESSAGING_SENDER_ID', present: Boolean(cfg.messagingSenderId) },
-    { name: 'VITE_FIREBASE_APP_ID', present: Boolean(cfg.appId) },
-  ];
 
   let diagnosticMessage: string | null = null;
   if (!configured) {
@@ -120,11 +101,7 @@ export function getFirebaseDiagnostics(): FirebaseDiagnostics {
 
   return {
     configured,
-    projectId,
     projectLabel,
-    authDomain: cfg.authDomain,
-    missingVars,
-    envStatus,
     diagnosticMessage,
   };
 }

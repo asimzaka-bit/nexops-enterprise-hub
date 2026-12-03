@@ -75,10 +75,16 @@ export function QuickChatDrawer({
   const selfEmail = currentUser.email.trim().toLowerCase();
 
   useEffect(() => {
-    if (!open) return;
+    if (!teamChatEnabled && open) {
+      setOpen(false);
+    }
+  }, [teamChatEnabled, open]);
+
+  useEffect(() => {
+    if (!open || !teamChatEnabled) return;
     const timer = window.setInterval(() => setNowMs(Date.now()), 15_000);
     return () => window.clearInterval(timer);
-  }, [open]);
+  }, [open, teamChatEnabled]);
 
   const activeTeammates = useMemo(
     () =>

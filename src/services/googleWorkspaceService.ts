@@ -13,7 +13,27 @@ import {
   FormSubmissionItem,
   WorkspaceDocToolType,
 } from '../types/nexops';
-import { sanitizeExternalHttpUrl } from '../utils/storage';
+import {
+  sanitizeExternalHttpUrl,
+  sanitizeUserFacingErrorText,
+} from '../utils/storage';
+
+function sanitizeGoogleApiError(rawMessage: string | undefined, fallback: string): string {
+  const cleaned = sanitizeUserFacingErrorText(rawMessage, fallback);
+  const lower = cleaned.toLowerCase();
+  if (
+    lower.includes('projects/') ||
+    lower.includes('console.developers.google.com') ||
+    lower.includes('console.cloud.google.com') ||
+    lower.includes('api_key') ||
+    lower.includes('accessnotconfigured') ||
+    lower.includes('has not been used in project') ||
+    lower.includes('insufficient authentication scopes')
+  ) {
+    return fallback;
+  }
+  return cleaned.length > 220 ? `${cleaned.slice(0, 217)}…` : cleaned;
+}
 
 export const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.send',
@@ -485,7 +505,7 @@ export async function sendEmailViaGmailApi(
 
   const data = (await res.json()) as { id?: string; threadId?: string; error?: { message?: string } };
   if (!res.ok) {
-    throw new Error(data.error?.message || `Gmail API error (${res.status}).`);
+    throw new Error(sanitizeGoogleApiError(data.error?.message, `Gmail API error (${res.status}).`));
   }
   if (!data.id) {
     throw new Error('Gmail API did not return a sent message ID.');
@@ -564,7 +584,9 @@ export async function fetchRecentGmailMessages(
     error?: { message?: string };
   };
   if (!listRes.ok) {
-    throw new Error(listData.error?.message || `Unable to list Gmail messages (${listRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(listData.error?.message, `Unable to list Gmail messages (${listRes.status}).`),
+    );
   }
 
   const items = listData.messages ?? [];
@@ -634,7 +656,9 @@ export async function fetchGmailMessageDetail(messageId: string): Promise<GmailR
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw new Error(data.error?.message || `Unable to load message detail (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Unable to load message detail (${res.status}).`),
+    );
   }
 
   const headers = data.payload?.headers ?? [];
@@ -740,7 +764,9 @@ export async function createGoogleDoc(
     error?: { message?: string };
   };
   if (!res.ok || !data.documentId) {
-    throw new Error(data.error?.message || `Google Docs API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Docs API error (${res.status}).`),
+    );
   }
   return {
     fileId: data.documentId,
@@ -771,7 +797,9 @@ export async function createGoogleSheet(
     error?: { message?: string };
   };
   if (!res.ok || !data.spreadsheetId) {
-    throw new Error(data.error?.message || `Google Sheets API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Sheets API error (${res.status}).`),
+    );
   }
   return {
     fileId: data.spreadsheetId,
@@ -809,7 +837,9 @@ export async function createGoogleForm(
     error?: { message?: string };
   };
   if (!res.ok || !data.formId) {
-    throw new Error(data.error?.message || `Google Forms API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Forms API error (${res.status}).`),
+    );
   }
   return {
     fileId: data.formId,
@@ -846,7 +876,9 @@ export async function fetchGoogleResourceMetadata(
       error?: { message?: string };
     };
     if (!res.ok) {
-      throw new Error(data.error?.message || `Google Docs API error (${res.status}).`);
+      throw new Error(
+        sanitizeGoogleApiError(data.error?.message, `Google Docs API error (${res.status}).`),
+      );
     }
     const blocks = data.body?.content ?? [];
     const paragraphCount = blocks.filter((b) => Boolean(b.paragraph)).length;
@@ -874,7 +906,9 @@ export async function fetchGoogleResourceMetadata(
       error?: { message?: string };
     };
     if (!res.ok) {
-      throw new Error(data.error?.message || `Google Sheets API error (${res.status}).`);
+      throw new Error(
+        sanitizeGoogleApiError(data.error?.message, `Google Sheets API error (${res.status}).`),
+      );
     }
     const tabs = data.sheets ?? [];
     return {
@@ -897,7 +931,9 @@ export async function fetchGoogleResourceMetadata(
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw new Error(data.error?.message || `Google Forms API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Forms API error (${res.status}).`),
+    );
   }
   const items = data.items ?? [];
   return {
@@ -938,7 +974,9 @@ export async function fetchGoogleDocPlainText(documentId: string): Promise<{
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw new Error(data.error?.message || `Google Docs API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Docs API error (${res.status}).`),
+    );
   }
   const lines: string[] = [];
   for (const block of data.body?.content ?? []) {
@@ -967,7 +1005,9 @@ export async function syncTextToGoogleDoc(documentId: string, plainText: string)
     error?: { message?: string };
   };
   if (!docRes.ok) {
-    throw new Error(docData.error?.message || `Google Docs API error (${docRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(docData.error?.message, `Google Docs API error (${docRes.status}).`),
+    );
   }
 
   const content = docData.body?.content ?? [];
@@ -1006,7 +1046,9 @@ export async function syncTextToGoogleDoc(documentId: string, plainText: string)
   );
   if (!updateRes.ok) {
     const errData = (await updateRes.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(errData.error?.message || `Google Docs sync failed (${updateRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(errData.error?.message, `Google Docs sync failed (${updateRes.status}).`),
+    );
   }
 }
 
@@ -1032,7 +1074,9 @@ export async function fetchGoogleSheetValues(spreadsheetId: string): Promise<{
     error?: { message?: string };
   };
   if (!metaRes.ok) {
-    throw new Error(metaData.error?.message || `Google Sheets API error (${metaRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(metaData.error?.message, `Google Sheets API error (${metaRes.status}).`),
+    );
   }
   const sheetName = metaData.sheets?.[0]?.properties?.title || 'Sheet1';
   const range = encodeURIComponent(`${sheetName}!A1:Z100`);
@@ -1047,7 +1091,9 @@ export async function fetchGoogleSheetValues(spreadsheetId: string): Promise<{
     error?: { message?: string };
   };
   if (!valRes.ok) {
-    throw new Error(valData.error?.message || `Google Sheets values error (${valRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(valData.error?.message, `Google Sheets values error (${valRes.status}).`),
+    );
   }
   return {
     title: metaData.properties?.title || 'Spreadsheet',
@@ -1080,7 +1126,9 @@ export async function updateGoogleSheetValues(
   );
   if (!res.ok) {
     const errData = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(errData.error?.message || `Google Sheets update failed (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(errData.error?.message, `Google Sheets update failed (${res.status}).`),
+    );
   }
 }
 
@@ -1118,7 +1166,9 @@ export async function fetchGoogleFormStructure(formId: string): Promise<{
     error?: { message?: string };
   };
   if (!res.ok) {
-    throw new Error(data.error?.message || `Google Forms API error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Forms API error (${res.status}).`),
+    );
   }
 
   const questions: FormQuestionItem[] = (data.items ?? []).map((item, idx) => {
@@ -1192,7 +1242,12 @@ export async function syncQuestionsToGoogleForm(
     error?: { message?: string };
   };
   if (!existingRes.ok) {
-    throw new Error(existingData.error?.message || `Google Forms API error (${existingRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(
+        existingData.error?.message,
+        `Google Forms API error (${existingRes.status}).`,
+      ),
+    );
   }
 
   const existingCount = existingData.items?.length ?? 0;
@@ -1279,7 +1334,9 @@ export async function syncQuestionsToGoogleForm(
   });
   if (!batchRes.ok) {
     const errData = (await batchRes.json().catch(() => ({}))) as { error?: { message?: string } };
-    throw new Error(errData.error?.message || `Google Forms sync failed (${batchRes.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(errData.error?.message, `Google Forms sync failed (${batchRes.status}).`),
+    );
   }
 }
 
@@ -1313,7 +1370,9 @@ export async function fetchGoogleFormResponses(formId: string): Promise<FormSubm
         'Google Forms responses endpoint requires responses.readonly scope. Showing in-app captured responses.',
       );
     }
-    throw new Error(data.error?.message || `Google Forms responses error (${res.status}).`);
+    throw new Error(
+      sanitizeGoogleApiError(data.error?.message, `Google Forms responses error (${res.status}).`),
+    );
   }
 
   return (data.responses ?? []).map((r, idx) => {

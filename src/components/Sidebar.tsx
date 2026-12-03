@@ -12,6 +12,7 @@ import {
   FolderKanban,
   FolderLock,
   LayoutDashboard,
+  Mail,
   MessageSquare,
   Network,
   Package,
@@ -73,6 +74,7 @@ interface SidebarProps {
   onToggleCollapse: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  teamChatEnabled?: boolean;
   viewport?: ViewportInfo;
 }
 
@@ -135,6 +137,7 @@ export function Sidebar({
   onToggleCollapse,
   mobileOpen,
   onCloseMobile,
+  teamChatEnabled = true,
   viewport,
 }: SidebarProps) {
   const showDesktopFixedSidebar = viewport ? viewport.isDesktop : true;
@@ -198,8 +201,8 @@ export function Sidebar({
     },
     {
       id: 'mailchat',
-      label: 'Mail & Chat',
-      icon: MessageSquare,
+      label: teamChatEnabled ? 'Mail & Chat' : 'Enterprise Mail',
+      icon: teamChatEnabled ? MessageSquare : Mail,
       badge: unreadCommsCount,
     },
   ];

@@ -15,6 +15,7 @@ import {
   FolderLock,
   LayoutDashboard,
   Link2,
+  Mail,
   MessageSquare,
   Network,
   Package,
@@ -33,6 +34,7 @@ interface QuickLaunchBarProps {
   activeSection: NavSection;
   activeRole: Role;
   isSuperAdmin: boolean;
+  teamChatEnabled?: boolean;
   onSelectSection: (section: NavSection) => void;
   onUpdateBookmarks: (next: QuickBookmark[]) => void;
 }
@@ -62,7 +64,7 @@ const MODULE_OPTIONS: {
   { section: 'settings', label: 'Admin Panel', adminOnly: true },
 ];
 
-function getModuleIcon(section?: NavSection) {
+function getModuleIcon(section?: NavSection, teamChatEnabled = true) {
   switch (section) {
     case 'dashboard':
       return LayoutDashboard;
@@ -93,7 +95,7 @@ function getModuleIcon(section?: NavSection) {
     case 'bottleneck_radar':
       return Activity;
     case 'mailchat':
-      return MessageSquare;
+      return teamChatEnabled ? MessageSquare : Mail;
     case 'workspace':
       return Briefcase;
     case 'audit':
@@ -112,6 +114,7 @@ export function QuickLaunchBar({
   activeSection,
   activeRole,
   isSuperAdmin,
+  teamChatEnabled = true,
   onSelectSection,
   onUpdateBookmarks,
 }: QuickLaunchBarProps) {
@@ -135,6 +138,10 @@ export function QuickLaunchBar({
 
   const availableModules = MODULE_OPTIONS.filter(
     (mod) => !mod.adminOnly || (isSuperAdmin && activeRole === 'Admin'),
+  ).map((mod) =>
+    mod.section === 'mailchat' && !teamChatEnabled
+      ? { ...mod, label: 'Enterprise Mail' }
+      : mod,
   );
 
   const pinnedSections = new Set(
@@ -201,7 +208,9 @@ export function QuickLaunchBar({
       ) : (
         bookmarks.map((bm) => {
           if (bm.kind === 'module' && bm.section) {
-            const Icon = getModuleIcon(bm.section);
+            const Icon = getModuleIcon(bm.section, teamChatEnabled);
+            const displayLabel =
+              bm.section === 'mailchat' && !teamChatEnabled ? 'Enterprise Mail' : bm.label;
             const isActive = activeSection === bm.section;
             return (
               <div
@@ -218,7 +227,7 @@ export function QuickLaunchBar({
                   className="inline-flex min-w-0 items-center gap-1.5 py-1 pr-1.5 pl-2.5 text-left"
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[130px] truncate">{bm.label}</span>
+                  <span className="max-w-[130px] truncate">{displayLabel}</span>
                 </button>
                 <button
                   type="button"
