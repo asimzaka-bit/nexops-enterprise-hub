@@ -1,5 +1,6 @@
 import { AlertTriangle, RefreshCw, RotateCcw } from 'lucide-react';
 import { Component, ErrorInfo, ReactNode } from 'react';
+import { sanitizeUserFacingErrorText } from '../utils/storage';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -19,7 +20,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   public static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      errorMessage: error.message || 'An unexpected rendering error occurred.',
+      errorMessage: sanitizeUserFacingErrorText(
+        error.message,
+        'An unexpected rendering error occurred.',
+      ),
     };
   }
 

@@ -2351,6 +2351,9 @@ export function sanitizeUserFacingErrorText(
     lower.includes('column "') ||
     lower.includes('syntax error at or near') ||
     lower.includes('schema cache') ||
+    lower.includes('nexops_') ||
+    lower.includes('user_access') ||
+    lower.includes('vite_') ||
     lower.includes('stack trace') ||
     /\bat\s+[^\s]+\s+\([^)]+:\d+:\d+\)/.test(raw)
   ) {
@@ -2361,6 +2364,7 @@ export function sanitizeUserFacingErrorText(
     .replace(/\b(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[redacted]')
     .replace(/\b((?:api[_-]?key|apikey|token|secret|password)\s*[:=]\s*)[^\s,;)"']+/gi, '$1[redacted]')
     .replace(/([?&](?:apikey|api_key|token|access_token|secret)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/https?:\/\/(?:ais-(?:dev|pre)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app|localhost|127\.0\.0\.1)(?::\d+)?[^\s]*/gi, '[internal-url]')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -3233,7 +3237,7 @@ const VALID_WORKSPACE_TOOLS: readonly WorkspaceToolType[] = [
   'forms',
 ];
 
-function resolveCleanShareOrigin(): string {
+export function resolveCleanShareOrigin(): string {
   const configuredOrigin =
     typeof import.meta !== 'undefined' &&
     typeof import.meta.env?.VITE_PUBLIC_APP_URL === 'string'

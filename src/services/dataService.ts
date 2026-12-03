@@ -399,21 +399,108 @@ export function getPersistenceMode(): PersistenceMode {
 // LocalStorage Fallback Cache & Credential Helpers
 // ---------------------------------------------------------------------------
 
+function getWebCryptoSubtle(): SubtleCrypto {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (!cryptoObj?.subtle) {
+    throw new Error('Secure cryptographic hashing is unavailable in this browser.');
+  }
+  return cryptoObj.subtle;
+}
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function hexToBytes(hex: string): Uint8Array | null {
+  if (!hex || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+function constantTimeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function sha256HexLegacy(input: string): Promise<string> {
+  const subtle = getWebCryptoSubtle();
+  const encoded = new TextEncoder().encode(input);
+  const digest = await subtle.digest('SHA-256', encoded);
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function derivePbkdf2Sha256Hex(
+  secret: string,
+  saltBytes: Uint8Array,
+  iterations = 100_000,
+): Promise<string> {
+  const subtle = getWebCryptoSubtle();
+  const baseKey = await subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const saltBuffer = new Uint8Array(saltBytes).buffer;
+  const bits = await subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBuffer,
+      iterations,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
 async function hashCredentialSecret(email: string, password: string): Promise<string> {
   const input = `${email.trim().toLowerCase()}::${password}`;
-  if (typeof window !== 'undefined' && window.crypto?.subtle) {
-    const encoded = new TextEncoder().encode(input);
-    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (!cryptoObj?.subtle || !cryptoObj.getRandomValues) {
+    throw new Error('Secure cryptographic hashing is unavailable in this browser.');
   }
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+  const salt = new Uint8Array(16);
+  cryptoObj.getRandomValues(salt);
+  const derivedHex = await derivePbkdf2Sha256Hex(input, salt, 100_000);
+  return `v2$${bytesToHex(salt)}$${derivedHex}`;
+}
+
+async function verifyCredentialSecret(
+  email: string,
+  password: string,
+  storedDigest?: string | null,
+): Promise<{ matched: boolean; needsUpgrade: boolean }> {
+  if (!storedDigest) return { matched: false, needsUpgrade: false };
+  const input = `${email.trim().toLowerCase()}::${password}`;
+  if (storedDigest.startsWith('v2$')) {
+    const parts = storedDigest.split('$');
+    if (parts.length !== 3) return { matched: false, needsUpgrade: false };
+    const saltBytes = hexToBytes(parts[1]);
+    if (!saltBytes) return { matched: false, needsUpgrade: false };
+    const candidateHex = await derivePbkdf2Sha256Hex(input, saltBytes, 100_000);
+    return {
+      matched: constantTimeHexEqual(candidateHex, parts[2]),
+      needsUpgrade: false,
+    };
   }
-  return `fnv-${(hash >>> 0).toString(16)}`;
+  if (/^[0-9a-f]{64}$/i.test(storedDigest)) {
+    const legacyHex = await sha256HexLegacy(input);
+    const matched = constantTimeHexEqual(legacyHex, storedDigest.toLowerCase());
+    return { matched, needsUpgrade: matched };
+  }
+  return { matched: false, needsUpgrade: false };
 }
 
 function readLocalCredentials(): Record<string, string> {
@@ -593,6 +680,55 @@ function getUserChatStateKey(email: string): string {
 
 const CHANNEL_CHAT_STATE_KEY = 'nexops_channel_chats';
 
+function resolveActorRoleForScope(
+  members: TeamMember[],
+  safeEmail: string | null,
+  fallbackRole: Role = 'Viewer',
+): Role {
+  if (!safeEmail) return 'Viewer';
+  if (isSuperAdminEmail(safeEmail)) return 'Admin';
+  const matched = members.find(
+    (m) => m.email && m.email.trim().toLowerCase() === safeEmail,
+  );
+  if (!matched) {
+    const normFallback = normalizeRole(fallbackRole);
+    return normFallback === 'Editor' ? 'Editor' : 'Viewer';
+  }
+  const norm = normalizeRole(matched.role);
+  return norm === 'Editor' ? 'Editor' : 'Viewer';
+}
+
+function filterScopedNotifications(
+  notifications: AppNotification[],
+  safeEmail: string | null,
+  role: Role,
+): AppNotification[] {
+  if (!safeEmail) return [];
+  return notifications.filter((n) => {
+    if (n.recipientEmail) {
+      return n.recipientEmail.trim().toLowerCase() === safeEmail;
+    }
+    if (n.recipientRole && n.recipientRole !== 'all') {
+      return role === 'Admin' || n.recipientRole === role;
+    }
+    return true;
+  });
+}
+
+function filterScopedVaultDocuments(
+  docs: DocumentVaultItem[],
+  safeEmail: string | null,
+  role: Role,
+): DocumentVaultItem[] {
+  if (!safeEmail) return [];
+  if (isSuperAdminEmail(safeEmail)) return docs;
+  return docs.filter((doc) => {
+    if (doc.accessTag === 'Admin Restricted') return false;
+    if (doc.accessTag === 'Editors & Admins') return role === 'Editor';
+    return true;
+  });
+}
+
 function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
   try {
     const safeEmail =
@@ -668,9 +804,10 @@ function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
             .filter((m) => isStrictChatParticipant(m, safeEmail))
         : [];
 
+    const scopedRole = resolveActorRoleForScope(normalizedMembers, safeEmail, parsed.activeRole);
     const resultState: NexOpsState = {
       ...parsed,
-      activeRole: transferNeededLocally ? 'Viewer' : normalizeRole(parsed.activeRole),
+      activeRole: transferNeededLocally ? 'Viewer' : scopedRole,
       requests: parsed.requests.map((r) => ({
         ...r,
         auditTrail: Array.isArray(r.auditTrail)
@@ -692,10 +829,18 @@ function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
             .filter((a) => !isPrivateCommsAuditEvent(a))
             .map((a) => ({ ...a, actorRole: normalizeRole(a.actorRole) }))
         : [],
-      notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      notifications: filterScopedNotifications(
+        Array.isArray(parsed.notifications) ? parsed.notifications : [],
+        safeEmail,
+        scopedRole,
+      ),
       subtasks: Array.isArray(parsed.subtasks) ? parsed.subtasks : [],
       taskComments: Array.isArray(parsed.taskComments) ? parsed.taskComments : [],
-      vaultDocuments: Array.isArray(parsed.vaultDocuments) ? parsed.vaultDocuments : [],
+      vaultDocuments: filterScopedVaultDocuments(
+        Array.isArray(parsed.vaultDocuments) ? parsed.vaultDocuments : [],
+        safeEmail,
+        scopedRole,
+      ),
       pendingEditorChanges: Array.isArray(parsed.pendingEditorChanges)
         ? parsed.pendingEditorChanges
         : [],
@@ -823,11 +968,26 @@ function saveRequestMeta(requestId: string, meta: RequestExtendedMeta): void {
 function writeWorkspaceState(state: NexOpsState, activeEmailOverride?: string | null): void {
   const safeEmail =
     sanitizePostgrestEmailFilter(activeEmailOverride) ?? getActiveSessionEmailSync();
+  const scopedRole = resolveActorRoleForScope(
+    Array.isArray(state.teamMembers) ? state.teamMembers : [],
+    safeEmail,
+    state.activeRole,
+  );
   const sanitizedState: NexOpsState = {
     ...state,
     globalAuditLogs: Array.isArray(state.globalAuditLogs)
       ? state.globalAuditLogs.filter((a) => !isPrivateCommsAuditEvent(a))
       : [],
+    notifications: filterScopedNotifications(
+      Array.isArray(state.notifications) ? state.notifications : [],
+      safeEmail,
+      scopedRole,
+    ),
+    vaultDocuments: filterScopedVaultDocuments(
+      Array.isArray(state.vaultDocuments) ? state.vaultDocuments : [],
+      safeEmail,
+      scopedRole,
+    ),
     workspaceEmails:
       safeEmail && Array.isArray(state.workspaceEmails)
         ? state.workspaceEmails.filter((e) => isStrictWorkspaceEmailParticipant(e, safeEmail))
@@ -2495,19 +2655,32 @@ export interface ProvisionEmployeePayload {
 
 async function hashMasterKeySecret(rawKey: string): Promise<string> {
   const input = `nexops-master-key::${rawKey.trim()}`;
-  if (typeof window !== 'undefined' && window.crypto?.subtle) {
-    const encoded = new TextEncoder().encode(input);
-    const digest = await window.crypto.subtle.digest('SHA-256', encoded);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (!cryptoObj?.subtle || !cryptoObj.getRandomValues) {
+    throw new Error('Secure cryptographic hashing is unavailable in this browser.');
   }
-  let hash = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+  const salt = new Uint8Array(16);
+  cryptoObj.getRandomValues(salt);
+  const derivedHex = await derivePbkdf2Sha256Hex(input, salt, 100_000);
+  return `v2$${bytesToHex(salt)}$${derivedHex}`;
+}
+
+async function verifyMasterKeySecret(rawKey: string, storedDigest?: string | null): Promise<boolean> {
+  if (!storedDigest) return false;
+  const input = `nexops-master-key::${rawKey.trim()}`;
+  if (storedDigest.startsWith('v2$')) {
+    const parts = storedDigest.split('$');
+    if (parts.length !== 3) return false;
+    const saltBytes = hexToBytes(parts[1]);
+    if (!saltBytes) return false;
+    const candidateHex = await derivePbkdf2Sha256Hex(input, saltBytes, 100_000);
+    return constantTimeHexEqual(candidateHex, parts[2]);
   }
-  return `fnv-${(hash >>> 0).toString(16)}`;
+  if (/^[0-9a-f]{64}$/i.test(storedDigest)) {
+    const legacyHex = await sha256HexLegacy(input);
+    return constantTimeHexEqual(legacyHex, storedDigest.toLowerCase());
+  }
+  return false;
 }
 
 function readMasterKeyConfigSync(): MasterKeyConfig | null {
@@ -2874,17 +3047,15 @@ export const dataService = {
     async verifyKey(plainKey: string, configOverride?: MasterKeyConfig | null): Promise<boolean> {
       const trimmedCandidate = plainKey.trim();
       if (!trimmedCandidate) return false;
-      const candidateHash = await hashMasterKeySecret(trimmedCandidate);
       const config = configOverride ?? readMasterKeyConfigSync();
-      if (config?.keyHash && candidateHash === config.keyHash) {
+      if (config?.keyHash && (await verifyMasterKeySecret(trimmedCandidate, config.keyHash))) {
         return true;
       }
       const envMasterKey = String(import.meta.env.VITE_NEXOPS_MASTER_KEY || '').trim();
       if (!envMasterKey) {
         return false;
       }
-      const envHash = await hashMasterKeySecret(envMasterKey);
-      return candidateHash === envHash;
+      return trimmedCandidate === envMasterKey;
     },
   },
 
@@ -3294,9 +3465,19 @@ export const dataService = {
           )
         : localSnapshot.globalAuditLogs;
 
-    const notifications: AppNotification[] = !notifRes.error
-      ? ((notifRes.data ?? []) as NexOpsNotificationDbRow[]).map(mapDbNotification)
-      : localSnapshot.notifications;
+    const resolvedSyncRole = resolveActorRoleForScope(
+      teamMembers,
+      safeEmail,
+      localSnapshot.activeRole,
+    );
+
+    const notifications: AppNotification[] = filterScopedNotifications(
+      !notifRes.error
+        ? ((notifRes.data ?? []) as NexOpsNotificationDbRow[]).map(mapDbNotification)
+        : localSnapshot.notifications,
+      safeEmail,
+      resolvedSyncRole,
+    );
 
     const attendanceLogs: AttendanceLog[] = !attendanceRes.error
       ? ((attendanceRes.data ?? []) as NexOpsAttendanceDbRow[]).map(mapDbAttendance)
@@ -3319,7 +3500,7 @@ export const dataService = {
 
     const localVaultById = new Map(localSnapshot.vaultDocuments.map((d) => [d.id, d]));
 
-    let vaultDocuments: DocumentVaultItem[];
+    let rawVaultDocuments: DocumentVaultItem[];
     if (!vaultRes.error) {
       const dbDocs = ((vaultRes.data ?? []) as NexOpsVaultDocumentDbRow[]).map((row) => {
         const mapped = mapDbVaultDocument(row);
@@ -3344,12 +3525,17 @@ export const dataService = {
       });
       const dbIds = new Set(dbDocs.map((d) => d.id));
       const extraSysDocs = sysVaultDocs.filter((d) => !dbIds.has(d.id));
-      vaultDocuments = [...dbDocs, ...extraSysDocs];
+      rawVaultDocuments = [...dbDocs, ...extraSysDocs];
     } else if (sysVaultDocs.length > 0) {
-      vaultDocuments = sysVaultDocs;
+      rawVaultDocuments = sysVaultDocs;
     } else {
-      vaultDocuments = localSnapshot.vaultDocuments;
+      rawVaultDocuments = localSnapshot.vaultDocuments;
     }
+    const vaultDocuments = filterScopedVaultDocuments(
+      rawVaultDocuments,
+      safeEmail,
+      resolvedSyncRole,
+    );
 
     const pendingChangesRow = sysMap.get(SYSTEM_STATE_KEYS.PENDING_EDITOR_CHANGES);
     const pendingEditorChanges: PendingEditorChange[] =
@@ -4115,8 +4301,12 @@ export const dataService = {
           const creds = readLocalCredentials();
           const hasLocalResetOverride = Boolean(creds[cleanEmail]);
           if (isSuper && !hasLocalResetOverride) {
-            const enteredDigest = await hashCredentialSecret(cleanEmail, password);
-            if (enteredDigest === SUPER_ADMIN_BOOTSTRAP_DIGEST) {
+            const { matched: bootstrapMatched } = await verifyCredentialSecret(
+              cleanEmail,
+              password,
+              SUPER_ADMIN_BOOTSTRAP_DIGEST,
+            );
+            if (bootstrapMatched) {
               const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
                 email: cleanEmail,
                 password,
@@ -4260,9 +4450,12 @@ export const dataService = {
       let match = local.teamMembers.find((m) => m.email.toLowerCase() === cleanEmail);
       const creds = readLocalCredentials();
       const storedHash = creds[cleanEmail];
-      const enteredHash = await hashCredentialSecret(cleanEmail, password);
+      const bootstrapCheck =
+        !match && isSuper && !storedHash
+          ? await verifyCredentialSecret(cleanEmail, password, SUPER_ADMIN_BOOTSTRAP_DIGEST)
+          : { matched: false, needsUpgrade: false };
 
-      if (!match && isSuper && !storedHash && enteredHash === SUPER_ADMIN_BOOTSTRAP_DIGEST) {
+      if (!match && isSuper && !storedHash && bootstrapCheck.matched) {
         const bootstrapNow = new Date().toISOString();
         const superAdminMember: TeamMember = enforceMemberInvariants({
           id: 'usr-super-admin-01',
@@ -4299,9 +4492,14 @@ export const dataService = {
       }
 
       const expectedHash =
-        storedHash || (isSuper ? SUPER_ADMIN_BOOTSTRAP_DIGEST : undefined);
-      if (!expectedHash || enteredHash !== expectedHash) {
+        readLocalCredentials()[cleanEmail] ||
+        (isSuper ? SUPER_ADMIN_BOOTSTRAP_DIGEST : undefined);
+      const verified = await verifyCredentialSecret(cleanEmail, password, expectedHash);
+      if (!verified.matched) {
         throw new Error('Invalid corporate email or password.');
+      }
+      if (verified.needsUpgrade || !readLocalCredentials()[cleanEmail]) {
+        await saveLocalCredential(cleanEmail, password);
       }
 
       const now = new Date().toISOString();
@@ -5075,24 +5273,57 @@ export const dataService = {
       return { member, emailConfirmationPending };
     },
 
-    async updatePassword(newPassword: string, userEmail?: string): Promise<void> {
+    async updatePassword(
+      newPassword: string,
+      userEmail?: string,
+      currentPassword?: string,
+    ): Promise<void> {
       const pwCheck = validateStrongPassword(newPassword);
       if (!pwCheck.valid) {
         throw new Error(pwCheck.error || 'Password must be at least 8 characters with letters and numbers.');
       }
+      const cleanEmail = userEmail?.trim().toLowerCase();
       if (supabase) {
         const { data } = await supabase.auth.getSession();
         if (data.session) {
+          const sessionEmail = data.session.user?.email?.trim().toLowerCase() || cleanEmail;
+          if (currentPassword !== undefined) {
+            if (!currentPassword.trim()) {
+              throw new Error('Current password is required to update credentials.');
+            }
+            if (!sessionEmail) {
+              throw new Error('Unable to verify active account identity.');
+            }
+            const { error: verifyErr } = await supabase.auth.signInWithPassword({
+              email: sessionEmail,
+              password: currentPassword,
+            });
+            if (verifyErr) {
+              throw new Error('Current password is incorrect.');
+            }
+          }
           const { error } = await supabase.auth.updateUser({ password: newPassword });
           if (error) throw error;
-          if (userEmail) {
-            await saveLocalCredential(userEmail, newPassword);
+          if (cleanEmail) {
+            await saveLocalCredential(cleanEmail, newPassword);
           }
           return;
         }
       }
-      if (userEmail) {
-        await saveLocalCredential(userEmail, newPassword);
+      if (cleanEmail && currentPassword !== undefined) {
+        const creds = readLocalCredentials();
+        const storedHash = creds[cleanEmail];
+        const expectedHash =
+          storedHash || (isSuperAdminEmail(cleanEmail) ? SUPER_ADMIN_BOOTSTRAP_DIGEST : undefined);
+        if (expectedHash) {
+          const check = await verifyCredentialSecret(cleanEmail, currentPassword, expectedHash);
+          if (!check.matched) {
+            throw new Error('Current password is incorrect.');
+          }
+        }
+      }
+      if (cleanEmail) {
+        await saveLocalCredential(cleanEmail, newPassword);
       }
     },
 
@@ -6873,6 +7104,10 @@ export const dataService = {
           corporateMails: [],
           chatMessages: [],
           workspaceEmails: [],
+          notifications: [],
+          vaultDocuments: [],
+          pendingEditorChanges: [],
+          recycleBin: [],
           globalAuditLogs: Array.isArray(parsed.globalAuditLogs)
             ? parsed.globalAuditLogs.filter((a) => !isPrivateCommsAuditEvent(a))
             : [],

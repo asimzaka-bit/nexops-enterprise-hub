@@ -115,10 +115,7 @@ export function getFirebaseDiagnostics(): FirebaseDiagnostics {
 
   let diagnosticMessage: string | null = null;
   if (!configured) {
-    const statusSummary = envStatus
-      .map((item) => `${item.name}: ${item.present ? 'loaded' : 'empty/undefined'}`)
-      .join(' | ');
-    diagnosticMessage = `Missing Firebase environment variable${missingVars.length === 1 ? '' : 's'}: ${missingVars.join(', ')}. Runtime check (${statusSummary}). Configure them in your gitignored .env file or hosting environment variables (and restart/redeploy) for "${projectLabel}".`;
+    diagnosticMessage = `Google Workspace sign-in is not configured for "${projectLabel}" yet. Contact your System Administrator to enable Google Workspace authentication.`;
   }
 
   return {

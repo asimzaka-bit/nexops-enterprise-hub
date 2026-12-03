@@ -46,6 +46,29 @@ async function startServer() {
   });
   app.use(express.json({ limit: '1mb' }));
 
+  const aiRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+  const AI_RATE_LIMIT_MAX = 30;
+  const AI_RATE_LIMIT_WINDOW_MS = 60_000;
+
+  const checkAiRateLimit = (clientKey: string): boolean => {
+    const now = Date.now();
+    if (aiRateLimitMap.size > 500) {
+      for (const [k, entry] of aiRateLimitMap.entries()) {
+        if (entry.resetAt <= now) aiRateLimitMap.delete(k);
+      }
+    }
+    const existing = aiRateLimitMap.get(clientKey);
+    if (!existing || existing.resetAt <= now) {
+      aiRateLimitMap.set(clientKey, { count: 1, resetAt: now + AI_RATE_LIMIT_WINDOW_MS });
+      return true;
+    }
+    if (existing.count >= AI_RATE_LIMIT_MAX) {
+      return false;
+    }
+    existing.count += 1;
+    return true;
+  };
+
   app.get('/api/ai/status', (_req, res) => {
     res.json({
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
@@ -53,6 +76,14 @@ async function startServer() {
   });
 
   app.post('/api/ai/review-brief', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkAiRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many AI review brief requests. Please wait a moment and try again.',
+      });
+      return;
+    }
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       res.status(503).json({
@@ -135,11 +166,35 @@ async function startServer() {
         },
       });
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const rawParsed = JSON.parse((response.text ?? '{}').trim()) as Record<string, unknown>;
+      const allowedRiskLevels = new Set(['Low Risk', 'Elevated Risk', 'Critical SLA Risk']);
+      const riskLevel =
+        typeof rawParsed.riskLevel === 'string' && allowedRiskLevels.has(rawParsed.riskLevel)
+          ? rawParsed.riskLevel
+          : 'Elevated Risk';
+      const summary = cleanField(
+        rawParsed.summary,
+        1500,
+        'Operational scope requires standard governance review.',
+      );
+      const completenessStatus = cleanField(
+        rawParsed.completenessStatus,
+        1500,
+        'Checklist gates and deliverable links require reviewer verification.',
+      );
+      const recommendedAction = cleanField(
+        rawParsed.recommendedAction,
+        1000,
+        'Verify mandatory QA gates before advancing to the next workflow stage.',
+      );
+
       res.json({
         source: 'gemini-4-hydrogen',
         generatedAt: new Date().toISOString(),
-        ...parsed,
+        riskLevel,
+        summary,
+        completenessStatus,
+        recommendedAction,
       });
     } catch (err) {
       const status =
@@ -152,6 +207,29 @@ async function startServer() {
       });
     }
   });
+
+  app.use(
+    (
+      err: { status?: number; type?: string },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err.type === 'entity.parse.failed' || err.status === 400) {
+        res.status(400).json({ error: 'Malformed JSON request body.' });
+        return;
+      }
+      if (err.type === 'entity.too.large' || err.status === 413) {
+        res.status(413).json({ error: 'Request payload exceeds the allowed size limit.' });
+        return;
+      }
+      res.status(500).json({ error: 'Internal server error.' });
+    },
+  );
 
   if (!isProduction) {
     app.use((_req, res, next) => {

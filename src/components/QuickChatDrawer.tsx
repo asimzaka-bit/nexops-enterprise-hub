@@ -35,6 +35,7 @@ interface QuickChatDrawerProps {
   onMarkChatRoomRead: (roomId: string) => void;
   onStartGoogleMeetSession: (payload: StartGoogleMeetPayload) => void;
   onOpenFullHub: () => void;
+  teamChatEnabled?: boolean;
   viewport?: ViewportInfo;
 }
 
@@ -61,6 +62,7 @@ export function QuickChatDrawer({
   onMarkChatRoomRead,
   onStartGoogleMeetSession,
   onOpenFullHub,
+  teamChatEnabled = true,
   viewport,
 }: QuickChatDrawerProps) {
   const isCompactMobile = viewport ? viewport.isMobile : false;
@@ -159,7 +161,7 @@ export function QuickChatDrawer({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !teamChatEnabled) return;
     const hasUnread = roomMessages.some(
       (m) =>
         m.senderEmail.trim().toLowerCase() !== selfEmail &&
@@ -169,9 +171,10 @@ export function QuickChatDrawer({
       onMarkChatRoomRead(activeRoom.roomId);
     }
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [open, roomMessages, activeRoom.roomId, selfEmail, onMarkChatRoomRead]);
+  }, [open, teamChatEnabled, roomMessages, activeRoom.roomId, selfEmail, onMarkChatRoomRead]);
 
   const handleSend = () => {
+    if (!teamChatEnabled) return;
     const clean = draft.trim();
     if (!clean) return;
     if (activeRoom.roomType === 'dm' && !isDmParticipant(activeRoom.roomId, selfEmail)) return;
@@ -192,6 +195,7 @@ export function QuickChatDrawer({
   };
 
   const handleStartMeet = () => {
+    if (!teamChatEnabled) return;
     const meetUrl = 'https://meet.google.com/new';
     openExternalUrlSafely(meetUrl);
     const nowIso = new Date().toISOString();
@@ -224,6 +228,8 @@ export function QuickChatDrawer({
   };
 
   const isXsMobile = viewport ? viewport.isXs : false;
+
+  if (!teamChatEnabled) return null;
 
   return (
     <div className="no-print fixed right-2.5 bottom-2.5 z-30 max-w-[calc(100vw-20px)] sm:right-6 sm:bottom-6">

@@ -30,6 +30,7 @@ import {
   isRequestOverdue,
   isSuperAdminEmail,
   isSuperAdminEmployeeId,
+  resolveCleanShareOrigin,
   sanitizeExternalHttpUrl,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_EMPLOYEE_ID,
@@ -162,16 +163,24 @@ export function OfficialReportModal({
     [requests, departmentFilter, fromDate, toDate],
   );
 
-  const filteredAttendance = useMemo(
-    () =>
-      attendanceLogs.filter((a) => {
-        if (departmentFilter !== 'ALL' && a.department !== departmentFilter) return false;
-        if (fromDate && a.attendanceDate < fromDate) return false;
-        if (toDate && a.attendanceDate > toDate) return false;
-        return true;
-      }),
-    [attendanceLogs, departmentFilter, fromDate, toDate],
-  );
+  const filteredAttendance = useMemo(() => {
+    const canViewAllAttendance =
+      currentUser.role === 'Admin' || isSuperAdminEmail(currentUser.email);
+    const selfEmailLower = currentUser.email.trim().toLowerCase();
+    return attendanceLogs.filter((a) => {
+      if (
+        !canViewAllAttendance &&
+        a.userId !== currentUser.id &&
+        a.userEmail.trim().toLowerCase() !== selfEmailLower
+      ) {
+        return false;
+      }
+      if (departmentFilter !== 'ALL' && a.department !== departmentFilter) return false;
+      if (fromDate && a.attendanceDate < fromDate) return false;
+      if (toDate && a.attendanceDate > toDate) return false;
+      return true;
+    });
+  }, [attendanceLogs, currentUser.email, currentUser.id, currentUser.role, departmentFilter, fromDate, toDate]);
 
   const reportDepartments = useMemo(
     () =>
@@ -200,11 +209,7 @@ export function OfficialReportModal({
 
   const sourceRecordUrl = useMemo(() => {
     try {
-      const base =
-        typeof window !== 'undefined'
-          ? window.location.href
-          : 'https://nexops.enterprise.local/';
-      const url = new URL(base);
+      const url = new URL(resolveCleanShareOrigin());
       url.search = '';
       url.hash = '';
       url.searchParams.set('section', 'requests');

@@ -81,6 +81,7 @@ import {
   isSuperAdminEmail,
   maskSensitiveIdentifiers,
   resolveLivePresenceOverride,
+  sanitizeUserFacingErrorText,
 } from '../utils/storage';
 import type { ViewportInfo } from '../hooks/useViewport';
 import {
@@ -746,14 +747,15 @@ export function TopBar({
     const activeUsers = teamMembers.filter(
       (m) => m.active && (m.approvalStatus ?? 'approved') === 'approved',
     );
+    const canInspectPeerDirectory = activeRole === 'Admin' && isSuperAdmin;
     const matchedUsers = (
       q
         ? activeUsers.filter(
             (m) =>
               m.name.toLowerCase().includes(q) ||
-              m.email.toLowerCase().includes(q) ||
               m.department.toLowerCase().includes(q) ||
-              m.employeeId.toLowerCase().includes(q),
+              ((canInspectPeerDirectory || m.id === currentUser.id) &&
+                (m.email.toLowerCase().includes(q) || m.employeeId.toLowerCase().includes(q))),
           )
         : []
     ).slice(0, 4);
@@ -1466,7 +1468,9 @@ export function TopBar({
                           {member.name}
                         </p>
                         <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                          {member.department} · {member.role} · {member.email}
+                          {activeRole === 'Admin' && isSuperAdmin || member.id === currentUser.id
+                            ? `${member.department} · ${member.role} · ${member.email}`
+                            : `${member.department} · ${member.role}`}
                         </p>
                       </div>
                     </div>
@@ -1629,10 +1633,10 @@ export function TopBar({
             <span
               title={
                 lastSyncError
-                  ? `Supabase Sync Error: ${lastSyncError}`
+                  ? `Cloud Sync Warning: ${sanitizeUserFacingErrorText(lastSyncError)}`
                   : dbConnected
-                    ? 'Connected to live Supabase Cloud Sync (nexops_system_state)'
-                    : 'Offline Storage active (unable to reach Supabase)'
+                    ? 'Connected to live cloud sync'
+                    : 'Offline storage active (unable to reach cloud sync)'
               }
               className={`hidden shrink-0 items-center gap-1.5 rounded-md border text-xs font-semibold whitespace-nowrap md:inline-flex md:h-8 md:w-8 md:justify-center xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 ${
                 lastSyncError

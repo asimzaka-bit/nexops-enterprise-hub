@@ -120,7 +120,7 @@ interface UserSettingsViewProps {
   ) => void;
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
-  onUpdatePassword: (newPassword: string) => Promise<void>;
+  onUpdatePassword: (newPassword: string, currentPassword?: string) => Promise<void>;
   authSession?: AuthSession | null;
   onSignOutAllDevices?: () => Promise<void> | void;
   teamChatEnabled?: boolean;
@@ -426,7 +426,7 @@ export function UserSettingsView({
 
     setUpdatingPassword(true);
     try {
-      await onUpdatePassword(newPassword);
+      await onUpdatePassword(newPassword, currentPassword);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

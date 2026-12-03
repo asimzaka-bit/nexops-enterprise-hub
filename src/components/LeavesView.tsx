@@ -288,14 +288,24 @@ export function LeavesView({
     [myAttendanceLogs, normalizedRosters],
   );
 
+  const scopedAttendanceLogs = useMemo(() => {
+    if (isAdmin) return attendanceLogs;
+    const emailLower = currentUser.email.trim().toLowerCase();
+    return attendanceLogs.filter(
+      (log) =>
+        log.userId === currentUser.id ||
+        log.userEmail.trim().toLowerCase() === emailLower,
+    );
+  }, [attendanceLogs, isAdmin, currentUser.id, currentUser.email]);
+
   const teamPunctuality = useMemo(
-    () => calculatePunctualityStats(attendanceLogs, normalizedRosters),
-    [attendanceLogs, normalizedRosters],
+    () => calculatePunctualityStats(scopedAttendanceLogs, normalizedRosters),
+    [scopedAttendanceLogs, normalizedRosters],
   );
 
   const employeePunctualityMap = useMemo(() => {
     const grouped = new Map<string, AttendanceLog[]>();
-    for (const log of attendanceLogs) {
+    for (const log of scopedAttendanceLogs) {
       const key = (log.userEmail || log.userId || log.userName).trim().toLowerCase();
       const arr = grouped.get(key) ?? [];
       arr.push(log);
@@ -306,13 +316,13 @@ export function LeavesView({
       result.set(key, calculatePunctualityStats(logs, normalizedRosters));
     });
     return result;
-  }, [attendanceLogs, normalizedRosters]);
+  }, [scopedAttendanceLogs, normalizedRosters]);
 
   const attendanceSummaryRows = useMemo(() => {
     const allRows = buildAttendanceSummaryRows({
-      attendanceLogs,
-      leaves,
-      teamMembers,
+      attendanceLogs: scopedAttendanceLogs,
+      leaves: scopedLeaves,
+      teamMembers: isAdmin ? teamMembers : teamMembers.filter((m) => m.id === currentUser.id),
       shiftRosters: normalizedRosters,
       startDate: summaryStartDate,
       endDate: summaryEndDate,
@@ -328,14 +338,15 @@ export function LeavesView({
         r.name.trim().toLowerCase() === nameLower,
     );
   }, [
-    attendanceLogs,
-    leaves,
+    scopedAttendanceLogs,
+    scopedLeaves,
     teamMembers,
     normalizedRosters,
     summaryStartDate,
     summaryEndDate,
     isAdmin,
     summaryDept,
+    currentUser.id,
     currentUser.email,
     currentUser.employeeId,
     currentUser.name,
@@ -364,14 +375,14 @@ export function LeavesView({
   const metrics = useMemo(() => {
     const pendingCount = scopedLeaves.filter((l) => isLeavePendingStatus(l.status)).length;
     const approvedCount = scopedLeaves.filter((l) => l.status === 'Approved').length;
-    const presentTodayCount = attendanceLogs.filter(
+    const presentTodayCount = scopedAttendanceLogs.filter(
       (a) => a.attendanceDate === today,
     ).length;
-    const onLeaveTodayCount = leaves.filter(
+    const onLeaveTodayCount = scopedLeaves.filter(
       (l) => l.status === 'Approved' && l.startDate <= today && l.endDate >= today,
     ).length;
     return { pendingCount, approvedCount, presentTodayCount, onLeaveTodayCount };
-  }, [scopedLeaves, attendanceLogs, leaves, today]);
+  }, [scopedLeaves, scopedAttendanceLogs, today]);
 
   const filteredLeaves = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

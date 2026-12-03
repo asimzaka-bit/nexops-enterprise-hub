@@ -793,7 +793,8 @@ export function MailChatHubView({
 
   // Mark messages in the active room read automatically when chat panel is open
   useEffect(() => {
-    if (viewMode !== 'chat' && viewMode !== 'split') return;
+    if (!teamChatEnabled) return;
+    if (effectiveViewMode !== 'chat' && effectiveViewMode !== 'split') return;
     const hasUnread = activeRoomMessages.some(
       (m) =>
         m.senderEmail.trim().toLowerCase() !== selfEmail &&
@@ -802,14 +803,15 @@ export function MailChatHubView({
     if (hasUnread) {
       onMarkChatRoomRead(activeRoomMeta.roomId);
     }
-  }, [viewMode, activeRoomMeta.roomId, activeRoomMessages, selfEmail, onMarkChatRoomRead]);
+  }, [teamChatEnabled, effectiveViewMode, activeRoomMeta.roomId, activeRoomMessages, selfEmail, onMarkChatRoomRead]);
 
   // Smooth auto-scroll on room switch or incoming messages
   useEffect(() => {
-    if (viewMode === 'chat' || viewMode === 'split') {
+    if (!teamChatEnabled) return;
+    if (effectiveViewMode === 'chat' || effectiveViewMode === 'split') {
       chatScrollRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeRoomMessages.length, activeRoomMeta.roomId, viewMode]);
+  }, [teamChatEnabled, activeRoomMessages.length, activeRoomMeta.roomId, effectiveViewMode]);
 
   const filteredChannels = useMemo(() => {
     const q = chatDirectoryQuery.trim().toLowerCase();
@@ -829,6 +831,7 @@ export function MailChatHubView({
   }, [activeTeammates, chatDirectoryQuery]);
 
   const handleSendChat = () => {
+    if (!teamChatEnabled) return;
     const clean = chatDraft.trim();
     if (!clean) return;
     if (activeRoomMeta.roomType === 'dm' && !isDmParticipant(activeRoomMeta.roomId, selfEmail)) {
@@ -851,6 +854,7 @@ export function MailChatHubView({
   };
 
   const handleStartGoogleMeetInChat = () => {
+    if (!teamChatEnabled) return;
     const meetUrl = 'https://meet.google.com/new';
     openExternalUrlSafely(meetUrl);
     const nowIso = new Date().toISOString();

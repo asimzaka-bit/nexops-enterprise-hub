@@ -265,6 +265,24 @@ html[data-density='comfortable'] main table td {
   z-index: 0 !important;
 }
 
+/* Step 3 Welcome Screen — Clean White Surface Simple 3D Typography */
+.nexops-welcome-3d-blue {
+  color: #2563eb;
+  text-shadow:
+    0 1px 0 #1d4ed8,
+    0 2px 0 #1e40af,
+    0 3px 0 #1e3a8a,
+    0 6px 14px rgba(37, 99, 235, 0.22);
+}
+
+.nexops-welcome-3d-name {
+  color: #0f172a;
+  text-shadow:
+    0 1px 0 #cbd5e1,
+    0 2px 0 #94a3b8,
+    0 5px 12px rgba(15, 23, 42, 0.14);
+}
+
 @media print {
 
   @page {

@@ -35,6 +35,7 @@ import { TopBar } from './components/TopBar';
 import { UserProfileModal } from './components/UserProfileModal';
 import { UserSettingsView } from './components/UserSettingsView';
 import { DocumentVaultView, VaultNewVersionPayload } from './components/DocumentVaultView';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { WorkspaceSkeleton } from './components/WorkspaceSkeleton';
 import { WorkspaceToolsView } from './components/WorkspaceToolsView';
 import { BottleneckRadarView } from './components/ops/BottleneckRadarView';
@@ -244,21 +245,10 @@ export default function App() {
     active: boolean;
     email: string;
   }>({ active: false, email: '' });
+  const [welcomeStepPending, setWelcomeStepPending] = useState(false);
 
   const isDarkMode = themePreference === 'system' ? systemPrefersDark : themePreference === 'dark';
   const showLoginScreenGate = !authSession || !authSession.isAuthenticated || passwordRecoveryState.active;
-  const applyPostLoginDarkTheme =
-    !showLoginScreenGate && authSession?.identityVerified !== false && isDarkMode;
-
-  useEffect(() => {
-    try {
-      document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
-      localStorage.setItem('nexops_theme_preference_v2', themePreference);
-      localStorage.setItem('nexops_theme_v1', applyPostLoginDarkTheme ? 'dark' : 'light');
-    } catch {
-      // Ignore storage restrictions
-    }
-  }, [applyPostLoginDarkTheme, themePreference]);
 
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(() =>
     loadUserPreferences(authSession?.userEmail),
@@ -649,12 +639,20 @@ export default function App() {
         if (isSigningInRef.current) return;
         applySupabaseUser(session.user, false);
       } else if (event === 'SIGNED_OUT') {
+        setWelcomeStepPending(false);
         dataService.comms.purgeLocalCache();
+        setLastSyncError(null);
+        setAvatarSyncError(null);
         setState((prev) => ({
           ...prev,
           corporateMails: [],
           chatMessages: [],
           workspaceEmails: [],
+          notifications: [],
+          vaultDocuments: [],
+          pendingEditorChanges: [],
+          recycleBin: [],
+          globalAuditLogs: [],
         }));
         setAuthSession((prev) => {
           if (prev?.authProvider === 'supabase') {
@@ -693,7 +691,7 @@ export default function App() {
         if (showFeedbackToast) {
           pushToast(
             'Offline Storage Active',
-            'Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to connect live Supabase.',
+            'Cloud sync is not configured; running in local browser storage mode.',
             'info',
           );
         }
@@ -843,7 +841,7 @@ export default function App() {
     } catch (err) {
       pushToast(
         'Health Check Error',
-        err instanceof Error ? err.message : 'Unable to query table diagnostics.',
+        extractSupabaseErrorMessage(err),
         'warning',
       );
     } finally {
@@ -1058,6 +1056,29 @@ export default function App() {
       (isSuperAdminEmail(currentUser.email) ||
         ((currentUser.approvalStatus ?? 'pending') === 'approved' && currentUser.active)),
   );
+
+  const showWelcomeScreen = Boolean(
+    !showLoginScreenGate &&
+      authSession?.identityVerified !== false &&
+      isApprovedUser &&
+      welcomeStepPending,
+  );
+
+  const applyPostLoginDarkTheme =
+    !showLoginScreenGate &&
+    authSession?.identityVerified !== false &&
+    !showWelcomeScreen &&
+    isDarkMode;
+
+  useEffect(() => {
+    try {
+      document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
+      localStorage.setItem('nexops_theme_preference_v2', themePreference);
+      localStorage.setItem('nexops_theme_v1', applyPostLoginDarkTheme ? 'dark' : 'light');
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, [applyPostLoginDarkTheme, themePreference]);
 
   const pendingUsersCount = useMemo(
     () =>
@@ -1684,6 +1705,12 @@ export default function App() {
             return;
           }
           if (
+            !teamChatEnabledRef.current &&
+            (key === 'nexops_channel_chats' || key.startsWith('nexops_user_chats:'))
+          ) {
+            return;
+          }
+          if (
             (key.startsWith('nexops_user_mails:') || key.startsWith('nexops_user_chats:')) &&
             (!selfLower || !key.endsWith(`:${selfLower}`))
           ) {
@@ -1800,10 +1827,12 @@ export default function App() {
     };
   }, [authSession, isApprovedUser, currentUser, pushToast, syncFromSupabase]);
 
-  // Sub-second Supabase Realtime Broadcast channel for Live Team Chat, Corporate Mail & Google Meet
+  // Sub-second Supabase Realtime Broadcast channel for Public Team Channels, Meet & Calendar,
+  // plus user-scoped Realtime channels for Private 1:1 DMs and Private Corporate Mail
   useEffect(() => {
     const client = supabase;
-    if (!client || !authSession?.isAuthenticated || !isApprovedUser) {
+    const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
+    if (!client || !authSession?.isAuthenticated || !isApprovedUser || !selfLower) {
       commsChannelRef.current = null;
       return;
     }
@@ -1813,10 +1842,14 @@ export default function App() {
         config: { broadcast: { self: false } },
       })
       .on('broadcast', { event: 'chat:message' }, ({ payload }) => {
+        if (!teamChatEnabledRef.current) return;
         const rawIncoming = payload as TeamChatMessage | undefined;
         if (!rawIncoming?.id) return;
         const incoming = normalizePrivateChatMessage(rawIncoming);
-        const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
+        // Shared public broadcast channel strictly accepts public channels only (never DMs)
+        if (incoming.roomType !== 'channel' || incoming.roomId.startsWith('dm:')) {
+          return;
+        }
         if (!isStrictChatParticipant(incoming, selfLower)) {
           return;
         }
@@ -1825,7 +1858,6 @@ export default function App() {
           chatMessages: mergeChatMessages(prev.chatMessages, [incoming]),
         }));
         if (
-          teamChatEnabledRef.current &&
           userPrefsRef.current.teamChatAlerts &&
           incoming.senderEmail.trim().toLowerCase() !== selfLower
         ) {
@@ -1834,28 +1866,6 @@ export default function App() {
             incoming.body.slice(0, 90),
             'info',
           );
-        }
-      })
-      .on('broadcast', { event: 'mail:upsert' }, ({ payload }) => {
-        const incoming = payload as CorporateMailMessage | undefined;
-        if (!incoming?.id || incoming.status !== 'sent') return;
-        const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
-        if (!isStrictMailParticipant(incoming, selfLower)) return;
-        setState((prev) => ({
-          ...prev,
-          corporateMails: mergeCorporateMails(
-            prev.corporateMails,
-            [incoming],
-            deletedMailIdsRef.current,
-          ),
-        }));
-        const isRecipient = isStrictMailRecipient(incoming, selfLower);
-        if (
-          userPrefsRef.current.mailNotifications &&
-          isRecipient &&
-          incoming.fromEmail.trim().toLowerCase() !== selfLower
-        ) {
-          pushToast(`New Mail · ${incoming.fromName}`, incoming.subject, 'info');
         }
       })
       .on('broadcast', { event: 'meet:invite' }, ({ payload }) => {
@@ -1887,8 +1897,7 @@ export default function App() {
         }));
         if (
           userPrefsRef.current.calendarReminders &&
-          incomingEvent.createdByEmail.trim().toLowerCase() !==
-            (authSession?.userEmail ?? '').trim().toLowerCase()
+          incomingEvent.createdByEmail.trim().toLowerCase() !== selfLower
         ) {
           pushToast(
             `Calendar Update · ${incomingEvent.type}`,
@@ -1908,6 +1917,54 @@ export default function App() {
       })
       .subscribe();
 
+    const userScopedChannel = client
+      .channel(`nexops-comms-user:${selfLower}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'chat:dm' }, ({ payload }) => {
+        if (!teamChatEnabledRef.current) return;
+        const rawIncoming = payload as TeamChatMessage | undefined;
+        if (!rawIncoming?.id) return;
+        const incoming = normalizePrivateChatMessage(rawIncoming);
+        if (!isStrictChatParticipant(incoming, selfLower)) return;
+        setState((prev) => ({
+          ...prev,
+          chatMessages: mergeChatMessages(prev.chatMessages, [incoming]),
+        }));
+        if (
+          userPrefsRef.current.teamChatAlerts &&
+          incoming.senderEmail.trim().toLowerCase() !== selfLower
+        ) {
+          pushToast(
+            `Direct Message · ${incoming.senderName}`,
+            incoming.body.slice(0, 90),
+            'info',
+          );
+        }
+      })
+      .on('broadcast', { event: 'mail:upsert' }, ({ payload }) => {
+        const incoming = payload as CorporateMailMessage | undefined;
+        if (!incoming?.id || incoming.status !== 'sent') return;
+        if (!isStrictMailParticipant(incoming, selfLower)) return;
+        setState((prev) => ({
+          ...prev,
+          corporateMails: mergeCorporateMails(
+            prev.corporateMails,
+            [incoming],
+            deletedMailIdsRef.current,
+          ),
+        }));
+        const isRecipient = isStrictMailRecipient(incoming, selfLower);
+        if (
+          userPrefsRef.current.mailNotifications &&
+          isRecipient &&
+          incoming.fromEmail.trim().toLowerCase() !== selfLower
+        ) {
+          pushToast(`New Mail · ${incoming.fromName}`, incoming.subject, 'info');
+        }
+      })
+      .subscribe();
+
     commsChannelRef.current = commsChannel;
 
     return () => {
@@ -1915,6 +1972,7 @@ export default function App() {
         commsChannelRef.current = null;
       }
       void client.removeChannel(commsChannel);
+      void client.removeChannel(userScopedChannel);
     };
   }, [authSession?.isAuthenticated, authSession?.userEmail, isApprovedUser, pushToast]);
 
@@ -2358,6 +2416,7 @@ export default function App() {
       identityVerified: true,
     };
     dataService.auth.saveSessionSync(nextSession);
+    setWelcomeStepPending(true);
     setAuthSession(nextSession);
     const pendingNotif: AppNotification | null = wasInsertedPending
       ? {
@@ -2490,7 +2549,7 @@ export default function App() {
     } catch (err) {
       pushToast(
         'Unable to Check Cloud Status',
-        err instanceof Error ? err.message : 'Could not reach Supabase profiles table.',
+        extractSupabaseErrorMessage(err),
         'error',
       );
       return;
@@ -2654,11 +2713,18 @@ export default function App() {
       });
     }
     dataService.comms.purgeLocalCache();
+    setLastSyncError(null);
+    setAvatarSyncError(null);
     setState((prev) => ({
       ...prev,
       corporateMails: [],
       chatMessages: [],
       workspaceEmails: [],
+      notifications: [],
+      vaultDocuments: [],
+      pendingEditorChanges: [],
+      recycleBin: [],
+      globalAuditLogs: [],
     }));
     setIdleWarningSecondsLeft(null);
     idleWarningActiveRef.current = false;
@@ -2668,6 +2734,7 @@ export default function App() {
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
     setGoogleAuthError(null);
+    setWelcomeStepPending(false);
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -2700,11 +2767,18 @@ export default function App() {
     } catch (err) {
       handleCloudWriteError(err);
     }
+    setLastSyncError(null);
+    setAvatarSyncError(null);
     setState((prev) => ({
       ...prev,
       corporateMails: [],
       chatMessages: [],
       workspaceEmails: [],
+      notifications: [],
+      vaultDocuments: [],
+      pendingEditorChanges: [],
+      recycleBin: [],
+      globalAuditLogs: [],
     }));
     setIdleWarningSecondsLeft(null);
     idleWarningActiveRef.current = false;
@@ -2714,6 +2788,7 @@ export default function App() {
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
     setGoogleAuthError(null);
+    setWelcomeStepPending(false);
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -6830,8 +6905,8 @@ export default function App() {
     });
   }, [state.notifications, userPreferences.focusMode, currentUser.email, currentUser.role]);
 
-  const handleUpdatePassword = async (newPassword: string) => {
-    await dataService.auth.updatePassword(newPassword, currentUser.email);
+  const handleUpdatePassword = async (newPassword: string, currentPassword?: string) => {
+    await dataService.auth.updatePassword(newPassword, currentUser.email, currentPassword);
     const auditEntry = createAuditEvent(
       'AUTH-CREDENTIAL',
       'Team Updated',
@@ -7086,11 +7161,38 @@ export default function App() {
       ),
     }));
 
-    void commsChannelRef.current?.send({
-      type: 'broadcast',
-      event: 'mail:upsert',
-      payload: newMail,
-    });
+    const sendTargetedCommsEvent = (
+      recipientEmail: string,
+      event: 'mail:upsert' | 'chat:dm',
+      payload: unknown,
+    ) => {
+      const client = supabase;
+      const cleanRecipient = recipientEmail.trim().toLowerCase();
+      if (!client || !cleanRecipient || cleanRecipient === selfEmailLower) return;
+      const targetChannel = client.channel(`nexops-comms-user:${cleanRecipient}`);
+      let finished = false;
+      const cleanup = () => {
+        if (finished) return;
+        finished = true;
+        void client.removeChannel(targetChannel);
+      };
+      const timeoutId = window.setTimeout(cleanup, 4000);
+      targetChannel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void targetChannel
+            .send({ type: 'broadcast', event, payload })
+            .finally(() => {
+              window.clearTimeout(timeoutId);
+              cleanup();
+            });
+        }
+      });
+    };
+
+    const uniqueMailRecipients = Array.from(new Set([...sanitizedTo, ...sanitizedCc]));
+    for (const recipient of uniqueMailRecipients) {
+      sendTargetedCommsEvent(recipient, 'mail:upsert', newMail);
+    }
 
     void dataService.comms
       .saveCorporateMails(
@@ -7208,6 +7310,7 @@ export default function App() {
 
   const handleMarkMailRead = useCallback(
     (mailId: string) => {
+      if (!isApprovedUser) return;
       const selfEmailLower = currentUser.email.trim().toLowerCase();
       if (!selfEmailLower) return;
       let changedMail: CorporateMailMessage | null = null;
@@ -7234,11 +7337,11 @@ export default function App() {
           .catch(() => {});
       }
     },
-    [currentUser.email, currentUser.name],
+    [currentUser.email, currentUser.name, isApprovedUser],
   );
 
   const handleSendChatMessage = (payload: SendChatMessagePayload) => {
-    if (!isApprovedUser) return;
+    if (!isApprovedUser || !teamChatEnabledRef.current) return;
     if (payload.roomType === 'dm' && !isDmParticipant(payload.roomId, currentUser.email)) {
       pushToast('Private DM Restricted', 'You cannot post in a private conversation you are not part of.', 'warning');
       return;
@@ -7283,11 +7386,33 @@ export default function App() {
       ),
     }));
 
-    void commsChannelRef.current?.send({
-      type: 'broadcast',
-      event: 'chat:message',
-      payload: msg,
-    });
+    if (msg.roomType === 'channel' && !msg.roomId.startsWith('dm:')) {
+      void commsChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'chat:message',
+        payload: msg,
+      });
+    } else if (supabase && receiverEmail && receiverEmail !== selfEmailLower) {
+      const client = supabase;
+      const peerChannel = client.channel(`nexops-comms-user:${receiverEmail}`);
+      let finished = false;
+      const cleanup = () => {
+        if (finished) return;
+        finished = true;
+        void client.removeChannel(peerChannel);
+      };
+      const timeoutId = window.setTimeout(cleanup, 4000);
+      peerChannel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          void peerChannel
+            .send({ type: 'broadcast', event: 'chat:dm', payload: msg })
+            .finally(() => {
+              window.clearTimeout(timeoutId);
+              cleanup();
+            });
+        }
+      });
+    }
 
     void dataService.comms
       .saveChatMessages([msg], currentUser.name, currentUser.email, true)
@@ -7308,6 +7433,7 @@ export default function App() {
 
   const handleMarkChatRoomRead = useCallback(
     (roomId: string) => {
+      if (!isApprovedUser || !teamChatEnabledRef.current) return;
       const selfEmailLower = currentUser.email.trim().toLowerCase();
       if (!selfEmailLower) return;
       const changedMessages: TeamChatMessage[] = [];
@@ -7328,7 +7454,7 @@ export default function App() {
           .catch(() => {});
       }
     },
-    [currentUser.email, currentUser.name],
+    [currentUser.email, currentUser.name, isApprovedUser],
   );
 
   const handleStartGoogleMeetSession = (payload: StartGoogleMeetPayload) => {
@@ -8476,6 +8602,14 @@ export default function App() {
     if (
       notification.recipientEmail &&
       notification.recipientEmail.trim().toLowerCase() !== currentUser.email.trim().toLowerCase()
+    ) {
+      return;
+    }
+    if (
+      notification.recipientRole &&
+      notification.recipientRole !== 'all' &&
+      !isSuperAdminOperator &&
+      notification.recipientRole !== currentUser.role
     ) {
       return;
     }
@@ -9769,6 +9903,20 @@ export default function App() {
     );
   }
 
+  // Step 3 Guard: clean white Welcome screen with blue 3D heading before entering portal
+  if (showWelcomeScreen) {
+    return (
+      <>
+        <WelcomeScreen
+          branding={branding}
+          user={currentUser}
+          onContinue={() => setWelcomeStepPending(false)}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Main App Shell (hidden during window.print() when OfficialReportModal or AttendanceSummaryPrint is open) */}
@@ -10585,6 +10733,7 @@ export default function App() {
             onMarkChatRoomRead={handleMarkChatRoomRead}
             onStartGoogleMeetSession={handleStartGoogleMeetSession}
             onOpenFullHub={() => setActiveSection('mailchat')}
+            teamChatEnabled={isTeamChatEnabled}
             viewport={viewport}
           />
         )}

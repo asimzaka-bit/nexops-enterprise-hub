@@ -50,7 +50,7 @@ interface UserProfileModalProps {
       oooNote?: string;
     },
   ) => void;
-  onUpdatePassword: (newPassword: string) => Promise<void>;
+  onUpdatePassword: (newPassword: string, currentPassword?: string) => Promise<void>;
 }
 
 export function UserProfileModal({
@@ -231,7 +231,7 @@ export function UserProfileModal({
 
     setUpdatingPassword(true);
     try {
-      await onUpdatePassword(newPassword);
+      await onUpdatePassword(newPassword, currentPassword);
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
