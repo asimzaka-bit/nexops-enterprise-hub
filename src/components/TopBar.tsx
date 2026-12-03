@@ -1543,7 +1543,7 @@ export function TopBar({
 
   return (
     <>
-    <header className="gpu-accelerated sticky top-0 z-30 w-full max-w-full border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
+    <header className="gpu-accelerated sticky top-0 z-40 w-full max-w-full border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
       <div className="mx-auto flex h-16 w-full min-w-0 max-w-[1680px] items-center justify-between gap-1.5 px-2.5 sm:gap-2.5 sm:px-5 lg:px-6 2xl:px-8">
         {/* Left: Mobile/Tablet Menu + Breadcrumb / Page Title */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 sm:gap-2.5">

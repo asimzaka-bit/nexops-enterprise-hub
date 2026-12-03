@@ -258,6 +258,13 @@ html[data-density='comfortable'] main table td {
   }
 }
 
+/* Keep Leaflet internal panes (z-index 400-1000) strictly scoped inside the map container */
+.leaflet-container {
+  isolation: isolate;
+  position: relative;
+  z-index: 0 !important;
+}
+
 @media print {
 
   @page {

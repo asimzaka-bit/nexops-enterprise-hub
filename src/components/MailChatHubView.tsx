@@ -114,6 +114,7 @@ interface MailChatHubViewProps {
   onSendChatMessage: (payload: SendChatMessagePayload) => void;
   onMarkChatRoomRead: (roomId: string) => void;
   onStartGoogleMeetSession: (payload: StartGoogleMeetPayload) => void;
+  teamChatEnabled?: boolean;
   onNotify: (
     title: string,
     description?: string,
@@ -299,6 +300,7 @@ export function MailChatHubView({
   onSendChatMessage,
   onMarkChatRoomRead,
   onStartGoogleMeetSession,
+  teamChatEnabled = true,
   onNotify,
 }: MailChatHubViewProps) {
   const selfEmail = currentUser.email.trim().toLowerCase();
@@ -310,6 +312,7 @@ export function MailChatHubView({
   }, []);
 
   const [viewMode, setViewMode] = useState<HubViewMode>('mail');
+  const effectiveViewMode: HubViewMode = teamChatEnabled ? viewMode : 'mail';
 
   // =========================================================================
   // ENTERPRISE MAIL STATE
@@ -1686,7 +1689,7 @@ export function MailChatHubView({
               type="button"
               onClick={() => setViewMode('mail')}
               className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                viewMode === 'mail'
+                effectiveViewMode === 'mail'
                   ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
               }`}
@@ -1700,36 +1703,40 @@ export function MailChatHubView({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setViewMode('chat')}
-              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                viewMode === 'chat'
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              <MessageSquare className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>Live Team Chat</span>
-              {totalUnreadChatCount > 0 && (
-                <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
-                  {totalUnreadChatCount}
-                </span>
-              )}
-            </button>
+            {teamChatEnabled && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('chat')}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                    effectiveViewMode === 'chat'
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <MessageSquare className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>Live Team Chat</span>
+                  {totalUnreadChatCount > 0 && (
+                    <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                      {totalUnreadChatCount}
+                    </span>
+                  )}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => setViewMode('split')}
-              className={`hidden items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors xl:inline-flex ${
-                viewMode === 'split'
-                  ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Users className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
-              <span>Split View</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('split')}
+                  className={`hidden items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors xl:inline-flex ${
+                    effectiveViewMode === 'split'
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Users className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>Split View</span>
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1773,12 +1780,12 @@ export function MailChatHubView({
       </div>
 
       {/* Main Mail & Chat Body */}
-      {viewMode === 'split' ? (
+      {effectiveViewMode === 'split' ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <div>{renderMailSection()}</div>
           <div>{renderChatSection()}</div>
         </div>
-      ) : viewMode === 'mail' ? (
+      ) : effectiveViewMode === 'mail' ? (
         renderMailSection()
       ) : (
         renderChatSection()

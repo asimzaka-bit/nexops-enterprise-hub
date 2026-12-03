@@ -81,6 +81,7 @@ export interface CompanyBrandingConfig {
   approvalBudgetThresholdUsd: number;
   slaPolicy?: SlaPolicyConfig;
   shiftRosters?: Record<string, DepartmentShiftConfig>;
+  teamChatEnabled?: boolean;
 }
 
 export type ProjectStatus = 'Active' | 'On Hold' | 'Completed';

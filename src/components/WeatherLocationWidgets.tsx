@@ -691,7 +691,7 @@ export function InteractiveMapCard({
 
         {/* Search & Office Presets */}
         <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2">
-          <form onSubmit={handleSearch} className="relative w-full min-w-0 flex-1 sm:min-w-[200px]">
+          <form onSubmit={handleSearch} className="relative z-10 w-full min-w-0 flex-1 sm:min-w-[200px]">
             <div className="flex gap-1.5">
               <div className="relative flex-1">
                 <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
@@ -713,7 +713,7 @@ export function InteractiveMapCard({
             </div>
 
             {searchResults.length > 0 && (
-              <div className="absolute z-[500] mt-1 w-full rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute z-20 mt-1 w-full rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900">
                 {searchResults.map((place) => (
                   <button
                     key={place.id}
@@ -766,8 +766,8 @@ export function InteractiveMapCard({
         </div>
 
         {/* Interactive Leaflet Map Canvas */}
-        <div className="relative mt-3.5 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
-          <div ref={mapContainerRef} className="h-[235px] w-full bg-slate-100 dark:bg-slate-950 sm:h-[260px]" />
+        <div className="relative isolate z-0 mt-3.5 overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+          <div ref={mapContainerRef} className="relative z-0 h-[235px] w-full bg-slate-100 dark:bg-slate-950 sm:h-[260px]" />
 
           {/* Floating Map Zoom & Center Controls */}
           <div className="absolute top-3 right-3 z-[400] flex flex-col gap-1">

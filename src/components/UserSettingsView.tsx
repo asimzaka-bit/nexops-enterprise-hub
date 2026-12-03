@@ -123,6 +123,8 @@ interface UserSettingsViewProps {
   onUpdatePassword: (newPassword: string) => Promise<void>;
   authSession?: AuthSession | null;
   onSignOutAllDevices?: () => Promise<void> | void;
+  teamChatEnabled?: boolean;
+  onToggleTeamChat?: (enabled: boolean) => void;
   viewport: ViewportInfo;
 }
 
@@ -261,10 +263,12 @@ export function UserSettingsView({
   onUpdatePassword,
   authSession,
   onSignOutAllDevices,
+  teamChatEnabled = true,
+  onToggleTeamChat,
   viewport,
 }: UserSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<SettingsTabId>('all');
-  const isSuperAdmin = isSuperAdminEmail(currentUser.email);
+  const isSuperAdmin = activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
 
   // Profile Photo state
   const avatarInputRef = useRef<HTMLInputElement>(null);
@@ -1102,6 +1106,63 @@ export function UserSettingsView({
                 )}
               </div>
             </div>
+
+            {/* Primary Super Admin Only: Team Chat Workspace On/Off Control */}
+            {isSuperAdmin && onToggleTeamChat && (
+              <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Team Chat
+                        </h3>
+                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          Super Admin Only
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        Control availability of the floating Team Chat launcher and live chat panel across the workspace.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2.5">
+                    <span
+                      className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                        teamChatEnabled
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
+                          : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {teamChatEnabled ? 'On' : 'Off'}
+                    </span>
+                    <button
+                      type="button"
+                      id="superadmin-team-chat-toggle"
+                      role="switch"
+                      aria-checked={teamChatEnabled}
+                      aria-label="Team Chat"
+                      onClick={() => onToggleTeamChat(!teamChatEnabled)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                        teamChatEnabled
+                          ? 'border-indigo-600 bg-indigo-600'
+                          : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                          teamChatEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Digital Signature / Sign-Off Title */}
             <form

@@ -179,6 +179,11 @@ export default function App() {
   const [branding, setBranding] = useState<CompanyBrandingConfig>(() =>
     dataService.branding.loadSync(),
   );
+  const isTeamChatEnabled = branding.teamChatEnabled !== false;
+  const teamChatEnabledRef = useRef<boolean>(isTeamChatEnabled);
+  useEffect(() => {
+    teamChatEnabledRef.current = isTeamChatEnabled;
+  }, [isTeamChatEnabled]);
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     dataService.auth.loadSessionSync(),
   );
@@ -1820,6 +1825,7 @@ export default function App() {
           chatMessages: mergeChatMessages(prev.chatMessages, [incoming]),
         }));
         if (
+          teamChatEnabledRef.current &&
           userPrefsRef.current.teamChatAlerts &&
           incoming.senderEmail.trim().toLowerCase() !== selfLower
         ) {
@@ -2100,18 +2106,20 @@ export default function App() {
       return !m.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower);
     }).length;
 
-    const unreadChat = state.chatMessages.filter((msg) => {
-      if (!isStrictChatParticipant(msg, selfEmailLower)) {
-        return false;
-      }
-      return (
-        msg.senderEmail.trim().toLowerCase() !== selfEmailLower &&
-        !msg.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower)
-      );
-    }).length;
+    const unreadChat = isTeamChatEnabled
+      ? state.chatMessages.filter((msg) => {
+          if (!isStrictChatParticipant(msg, selfEmailLower)) {
+            return false;
+          }
+          return (
+            msg.senderEmail.trim().toLowerCase() !== selfEmailLower &&
+            !msg.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower)
+          );
+        }).length
+      : 0;
 
     return unreadMail + unreadChat;
-  }, [state.corporateMails, state.chatMessages, currentUser.email]);
+  }, [state.corporateMails, state.chatMessages, currentUser.email, isTeamChatEnabled]);
 
   const pendingAssignedCount = useMemo(
     () =>
@@ -9402,7 +9410,14 @@ export default function App() {
       denyPermission('Update company branding and SLA configuration', 'Super Admin');
       return;
     }
-    const saved = dataService.branding.saveSync(nextBranding);
+    const saved = dataService.branding.saveSync({
+      ...branding,
+      ...nextBranding,
+      teamChatEnabled:
+        typeof nextBranding.teamChatEnabled === 'boolean'
+          ? nextBranding.teamChatEnabled
+          : branding.teamChatEnabled ?? true,
+    });
     setBranding(saved);
     const sla = saved.slaPolicy ?? DEFAULT_SLA_POLICY;
     const auditEntry = createAuditEvent(
@@ -9476,6 +9491,42 @@ export default function App() {
       'Shift Rosters Saved',
       'Department shift start/end times and grace periods updated.',
       'success',
+    );
+  };
+
+  const handleToggleTeamChat = (enabled: boolean) => {
+    if (!isSuperAdminOperator) {
+      denyPermission('Toggle workspace Team Chat availability', 'Super Admin');
+      return;
+    }
+    const saved = dataService.branding.saveSync({
+      ...branding,
+      teamChatEnabled: enabled,
+    });
+    setBranding(saved);
+    const auditEntry = createAuditEvent(
+      'SYS-TEAM-CHAT',
+      'Team Updated',
+      `${enabled ? 'Enabled' : 'Disabled'} workspace Team Chat floating launcher and live chat panel by ${currentUser.name}.`,
+    );
+    setState((prev) => ({
+      ...prev,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+    void Promise.all([
+      dataService.auditLogs.append(auditEntry),
+      dataService.branding.saveCloud(saved, currentUser.name),
+    ])
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      })
+      .catch(handleCloudWriteError);
+    pushToast(
+      enabled ? 'Team Chat Enabled' : 'Team Chat Disabled',
+      enabled
+        ? 'Floating Team Chat button and chat panel are now active across the workspace.'
+        : 'Floating Team Chat button and chat panel are now hidden across the workspace.',
+      enabled ? 'success' : 'info',
     );
   };
 
@@ -10308,6 +10359,7 @@ export default function App() {
                     onSendChatMessage={handleSendChatMessage}
                     onMarkChatRoomRead={handleMarkChatRoomRead}
                     onStartGoogleMeetSession={handleStartGoogleMeetSession}
+                    teamChatEnabled={isTeamChatEnabled}
                     onNotify={pushToast}
                   />
                 )}
@@ -10366,6 +10418,8 @@ export default function App() {
                     onUpdatePassword={handleUpdatePassword}
                     authSession={authSession}
                     onSignOutAllDevices={handleSignOutAllDevices}
+                    teamChatEnabled={isTeamChatEnabled}
+                    onToggleTeamChat={isSuperAdminOperator ? handleToggleTeamChat : undefined}
                     viewport={viewport}
                   />
                 )}
@@ -10517,7 +10571,7 @@ export default function App() {
         )}
 
         {/* Quick-Access Floating Team Chat & Google Meet Drawer */}
-        {activeSection !== 'mailchat' && (
+        {isTeamChatEnabled && activeSection !== 'mailchat' && (
           <QuickChatDrawer
             currentUser={currentUser}
             teamMembers={state.teamMembers}

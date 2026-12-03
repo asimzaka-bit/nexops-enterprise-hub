@@ -373,6 +373,7 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingConfig = {
   categories: [...DEFAULT_CATEGORIES],
   approvalBudgetThresholdUsd: 5000,
   slaPolicy: { ...DEFAULT_SLA_POLICY },
+  teamChatEnabled: true,
 };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
@@ -899,6 +900,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
         ...DEFAULT_COMPANY_BRANDING,
         slaPolicy: { ...DEFAULT_SLA_POLICY },
         shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
+        teamChatEnabled: true,
       };
     }
     const parsed = JSON.parse(raw) as Partial<CompanyBrandingConfig>;
@@ -922,12 +924,15 @@ function readBrandingConfig(): CompanyBrandingConfig {
           : DEFAULT_COMPANY_BRANDING.approvalBudgetThresholdUsd,
       slaPolicy: normalizeSlaPolicy(parsed.slaPolicy, DEFAULT_SLA_POLICY),
       shiftRosters: normalizeShiftRosters(parsed.shiftRosters, departments),
+      teamChatEnabled:
+        typeof parsed.teamChatEnabled === 'boolean' ? parsed.teamChatEnabled : true,
     };
   } catch {
     return {
       ...DEFAULT_COMPANY_BRANDING,
       slaPolicy: { ...DEFAULT_SLA_POLICY },
       shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
+      teamChatEnabled: true,
     };
   }
 }
@@ -947,6 +952,8 @@ function writeBrandingConfig(config: CompanyBrandingConfig): CompanyBrandingConf
         : DEFAULT_COMPANY_BRANDING.approvalBudgetThresholdUsd,
     slaPolicy: normalizeSlaPolicy(config.slaPolicy, DEFAULT_SLA_POLICY),
     shiftRosters: normalizeShiftRosters(config.shiftRosters, departments),
+    teamChatEnabled:
+      typeof config.teamChatEnabled === 'boolean' ? config.teamChatEnabled : true,
   };
   try {
     localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(normalized));
@@ -2420,6 +2427,10 @@ function normalizeBrandingCandidate(raw: unknown, fallback: CompanyBrandingConfi
       parsed.shiftRosters ?? fallback.shiftRosters,
       departments,
     ),
+    teamChatEnabled:
+      typeof parsed.teamChatEnabled === 'boolean'
+        ? parsed.teamChatEnabled
+        : (fallback.teamChatEnabled ?? true),
   };
 }
 
