@@ -1,10 +1,12 @@
 import {
   AlertCircle,
+  Check,
   Copy,
   Download,
   Eye,
   Filter,
   Kanban,
+  MoreVertical,
   Plus,
   RotateCcw,
   Search,
@@ -12,7 +14,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_SLA_POLICY,
   Department,
@@ -125,6 +127,8 @@ export function RequestsQueueView({
   onOpenCreateModal,
 }: RequestsQueueViewProps) {
   const [viewMode, setViewMode] = useState<'table' | 'board'>('table');
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkPriority, setBulkPriority] = useState<Priority>('High');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -133,6 +137,26 @@ export function RequestsQueueView({
     const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(event.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setViewMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [viewMenuOpen]);
 
   const departmentFilterOptions = useMemo(
     () => [
@@ -330,38 +354,74 @@ export function RequestsQueueView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Table / Board View Switcher */}
-          <div
-            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-900"
-            role="group"
-            aria-label="Queue layout view switcher"
-          >
+          {/* Table / Board View Switcher Menu */}
+          <div ref={viewMenuRef} className="relative">
             <button
               type="button"
-              aria-pressed={viewMode === 'table'}
-              onClick={() => setViewMode('table')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'table'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
+              id="queue-view-menu-button"
+              aria-haspopup="menu"
+              aria-expanded={viewMenuOpen}
+              aria-controls="queue-view-menu"
+              aria-label={`Queue view options (current: ${viewMode === 'table' ? 'Table View' : 'Board View'})`}
+              title={`View options (${viewMode === 'table' ? 'Table View' : 'Board View'})`}
+              onClick={() => setViewMenuOpen((prev) => !prev)}
+              className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
             >
-              <Table2 className="h-3.5 w-3.5" />
-              <span>Table View</span>
+              <MoreVertical className="h-4 w-4" aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'board'}
-              onClick={() => setViewMode('board')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                viewMode === 'board'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-              }`}
-            >
-              <Kanban className="h-3.5 w-3.5" />
-              <span>Board View</span>
-            </button>
+
+            {viewMenuOpen && (
+              <div
+                id="queue-view-menu"
+                role="menu"
+                aria-labelledby="queue-view-menu-button"
+                className="absolute left-0 z-30 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg sm:right-0 sm:left-auto dark:border-slate-700 dark:bg-slate-900"
+              >
+                <p className="px-2.5 py-1 text-[10px] font-bold tracking-wider text-slate-400 uppercase dark:text-slate-500">
+                  Layout View
+                </p>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={viewMode === 'table'}
+                  onClick={() => {
+                    setViewMode('table');
+                    setViewMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                    viewMode === 'table'
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Table View</span>
+                  </span>
+                  {viewMode === 'table' && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={viewMode === 'board'}
+                  onClick={() => {
+                    setViewMode('board');
+                    setViewMenuOpen(false);
+                  }}
+                  className={`mt-0.5 flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                    viewMode === 'board'
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Kanban className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Board View</span>
+                  </span>
+                  {viewMode === 'board' && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                </button>
+              </div>
+            )}
           </div>
 
           {!isViewer && (

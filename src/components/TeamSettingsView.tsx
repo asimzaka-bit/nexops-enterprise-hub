@@ -4,6 +4,7 @@ import {
   CalendarOff,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Cloud,
   Database,
@@ -250,6 +251,7 @@ export function TeamSettingsView({
   const [preError, setPreError] = useState<string | null>(null);
 
   const [draftMatrix, setDraftMatrix] = useState<PermissionMatrix>(permissionMatrix);
+  const [permissionMatrixExpanded, setPermissionMatrixExpanded] = useState(false);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -2534,13 +2536,23 @@ export function TeamSettingsView({
         </div>
       </div>
 
-      {/* Role Permission Matrix (Synced via nexops_system_state) */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-          <div>
+      {/* Role Permission Matrix (Synced via nexops_system_state, collapsible & hidden by default) */}
+      <section
+        aria-labelledby="permission-matrix-heading"
+        className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div
+          className={`flex flex-wrap items-center justify-between gap-4 px-6 py-4 ${
+            permissionMatrixExpanded ? 'border-b border-slate-200 dark:border-slate-800' : ''
+          }`}
+        >
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-              <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+              <h3
+                id="permission-matrix-heading"
+                className="font-display text-base font-bold text-slate-900 dark:text-slate-100"
+              >
                 Role Permission Matrix
               </h3>
             </div>
@@ -2549,68 +2561,92 @@ export function TeamSettingsView({
               <span className="font-mono">nexops_system_state</span>.
             </p>
           </div>
-          {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onUpdatePermissionMatrix(draftMatrix)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Save Permission Matrix</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => onUpdatePermissionMatrix(draftMatrix)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap"
+              id="permission-matrix-toggle"
+              aria-expanded={permissionMatrixExpanded}
+              aria-controls="permission-matrix-panel"
+              onClick={() => setPermissionMatrixExpanded((prev) => !prev)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
             >
-              <Check className="h-3.5 w-3.5" />
-              <span>Save Permission Matrix</span>
+              <span>{permissionMatrixExpanded ? 'Hide Matrix' : 'Show Matrix'}</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                  permissionMatrixExpanded ? 'rotate-180' : ''
+                }`}
+              />
             </button>
-          )}
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                <th className="py-3 pr-3 pl-6">Capability</th>
-                <th className="px-3 py-3">Module Scope</th>
-                {ROLES.map((role) => (
-                  <th key={role} className="px-3 py-3 text-center">
-                    {role}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {PERMISSION_LABELS.map((perm) => (
-                <tr key={perm.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
-                  <td className="py-3 pr-3 pl-6 text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    {perm.label}
-                  </td>
-                  <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">{perm.scope}</td>
-                  {ROLES.map((role) => {
-                    const enabled = Boolean(draftMatrix[role]?.[perm.key]);
-                    const locked =
-                      !isAdmin ||
-                      role !== 'Admin' ||
-                      perm.key === 'manage_admin_settings';
-                    return (
-                      <td key={role} className="px-3 py-3 text-center">
-                        <button
-                          type="button"
-                          disabled={locked}
-                          onClick={() => handleTogglePermission(role, perm.key)}
-                          aria-label={`${perm.label} for ${role}: ${enabled ? 'Enabled' : 'Disabled'}`}
-                          className={`inline-flex h-7 min-w-[68px] items-center justify-center rounded-md border px-2 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
-                            enabled
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50'
-                              : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
-                          }`}
-                        >
-                          {enabled ? 'Allowed' : 'Restricted'}
-                        </button>
-                      </td>
-                    );
-                  })}
+        {permissionMatrixExpanded && (
+          <div
+            id="permission-matrix-panel"
+            aria-labelledby="permission-matrix-toggle"
+            className="overflow-x-auto"
+          >
+            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                  <th className="py-3 pr-3 pl-6">Capability</th>
+                  <th className="px-3 py-3">Module Scope</th>
+                  {ROLES.map((role) => (
+                    <th key={role} className="px-3 py-3 text-center">
+                      {role}
+                    </th>
+                  ))}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {PERMISSION_LABELS.map((perm) => (
+                  <tr key={perm.key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                    <td className="py-3 pr-3 pl-6 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {perm.label}
+                    </td>
+                    <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">{perm.scope}</td>
+                    {ROLES.map((role) => {
+                      const enabled = Boolean(draftMatrix[role]?.[perm.key]);
+                      const locked =
+                        !isAdmin ||
+                        role !== 'Admin' ||
+                        perm.key === 'manage_admin_settings';
+                      return (
+                        <td key={role} className="px-3 py-3 text-center">
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={() => handleTogglePermission(role, perm.key)}
+                            aria-label={`${perm.label} for ${role}: ${enabled ? 'Enabled' : 'Disabled'}`}
+                            className={`inline-flex h-7 min-w-[68px] items-center justify-center rounded-md border px-2 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-70 ${
+                              enabled
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-900/50'
+                                : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            {enabled ? 'Allowed' : 'Restricted'}
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Delete Rejected / Deactivated User Confirmation Modal */}
       {deleteConfirmTarget && onDeleteMember && (

@@ -9864,33 +9864,37 @@ export default function App() {
             }}
           />
 
-          <AnnouncementBanner
-            announcements={state.announcements}
-            activeRole={currentUser.role}
-            currentUserEmail={currentUser.email}
-            highlightedNoticeId={jumpAnnouncementId}
-            onClearHighlightedNotice={() => setJumpAnnouncementId(null)}
-            onPublishAnnouncement={handlePublishAnnouncement}
-            onArchiveAnnouncement={handleArchiveAnnouncement}
-            onRestoreAnnouncement={handleRestoreAnnouncement}
-          />
+          {activeSection === 'dashboard' && (
+            <>
+              <AnnouncementBanner
+                announcements={state.announcements}
+                activeRole={currentUser.role}
+                currentUserEmail={currentUser.email}
+                highlightedNoticeId={jumpAnnouncementId}
+                onClearHighlightedNotice={() => setJumpAnnouncementId(null)}
+                onPublishAnnouncement={handlePublishAnnouncement}
+                onArchiveAnnouncement={handleArchiveAnnouncement}
+                onRestoreAnnouncement={handleRestoreAnnouncement}
+              />
 
-          <div
-            className={`mx-auto w-full min-w-0 max-w-[1680px] pt-2.5 sm:pt-3 ${
-              viewport.isXs
-                ? 'px-2.5'
-                : 'px-3.5 sm:px-6 lg:px-8 2xl:px-10'
-            }`}
-          >
-            <QuickLaunchBar
-              bookmarks={quickBookmarks}
-              activeSection={activeSection}
-              activeRole={currentUser.role}
-              isSuperAdmin={isSuperAdminOperator}
-              onSelectSection={handleSelectSection}
-              onUpdateBookmarks={handleUpdateQuickBookmarks}
-            />
-          </div>
+              <div
+                className={`mx-auto w-full min-w-0 max-w-[1680px] pt-2.5 sm:pt-3 ${
+                  viewport.isXs
+                    ? 'px-2.5'
+                    : 'px-3.5 sm:px-6 lg:px-8 2xl:px-10'
+                }`}
+              >
+                <QuickLaunchBar
+                  bookmarks={quickBookmarks}
+                  activeSection={activeSection}
+                  activeRole={currentUser.role}
+                  isSuperAdmin={isSuperAdminOperator}
+                  onSelectSection={handleSelectSection}
+                  onUpdateBookmarks={handleUpdateQuickBookmarks}
+                />
+              </div>
+            </>
+          )}
 
           {!isOnline && (
             <div className="mx-auto mt-3 w-full min-w-0 max-w-[1680px] px-2.5 sm:px-6 lg:px-8 2xl:px-10">
