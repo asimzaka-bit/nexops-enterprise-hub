@@ -12,14 +12,11 @@ import {
   FileOutput,
   FileText,
   Megaphone,
-  Moon,
   Pin,
   PinOff,
   Plus,
   ShieldAlert,
   ShieldCheck,
-  Sun,
-  Sunset,
   Trash2,
   TrendingUp,
   UserCheck,
@@ -761,13 +758,6 @@ export function DashboardView({
 
   let cumulativeOffset = 0;
 
-  const GreetingIcon =
-    greeting.period === 'morning'
-      ? Sun
-      : greeting.period === 'afternoon'
-        ? Sunset
-        : Moon;
-
   return (
     <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip sm:space-y-6">
       {/* Dynamic Time-of-Day Personalized Greeting Banner */}
@@ -776,17 +766,12 @@ export function DashboardView({
         className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:px-6"
       >
         <div className="flex min-w-0 items-start gap-3 sm:items-center">
-          <div
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
-              greeting.period === 'morning'
-                ? 'border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
-                : greeting.period === 'afternoon'
-                  ? 'border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/50 dark:text-indigo-300'
-                  : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-            }`}
-          >
-            <GreetingIcon className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <UserAvatar
+            name={currentUser.name}
+            avatarUrl={currentUser.avatarUrl}
+            sizeClass="h-10 w-10"
+            roundedClass="rounded-full"
+          />
           <div className="min-w-0">
             <h2 className="break-words font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-xl">
               {greeting.fullText}

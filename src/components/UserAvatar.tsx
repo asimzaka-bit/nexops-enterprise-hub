@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 interface UserAvatarProps {
   name: string;
@@ -24,23 +24,28 @@ export function UserAvatar({
   name,
   avatarUrl,
   sizeClass = 'h-8 w-8',
-  textClass = 'text-xs',
-  roundedClass = 'rounded-lg',
+  roundedClass = 'rounded-full',
   className = '',
 }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const clipId = useId().replace(/:/g, '');
 
   useEffect(() => {
     setImgFailed(false);
   }, [avatarUrl]);
 
-  const cleanUrl = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
+  const rawUrl = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
+  const cleanUrl =
+    rawUrl && rawUrl.toLowerCase() !== 'null' && rawUrl.toLowerCase() !== 'undefined'
+      ? rawUrl
+      : '';
 
   if (cleanUrl && !imgFailed) {
     return (
       <img
         src={cleanUrl}
         alt={`${name} profile avatar`}
+        referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`shrink-0 object-cover border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${sizeClass} ${roundedClass} ${className}`}
       />
@@ -49,10 +54,28 @@ export function UserAvatar({
 
   return (
     <span
-      aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center bg-slate-900 font-display font-bold text-white dark:bg-indigo-600 ${sizeClass} ${textClass} ${roundedClass} ${className}`}
+      role="img"
+      aria-label={`${name} default profile avatar`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#E5E7EB] ring-1 ring-black/5 select-none dark:ring-white/15 ${sizeClass} ${className}`}
     >
-      {getUserInitials(name)}
+      <svg
+        viewBox="0 0 100 100"
+        className="block h-full w-full"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <defs>
+          <clipPath id={`nexops-avatar-clip-${clipId}`}>
+            <circle cx="50" cy="50" r="50" />
+          </clipPath>
+        </defs>
+        <circle cx="50" cy="50" r="50" fill="#E5E7EB" />
+        <g clipPath={`url(#nexops-avatar-clip-${clipId})`} fill="#525866">
+          <circle cx="50" cy="36" r="16.5" />
+          <ellipse cx="50" cy="88" rx="33" ry="27.5" />
+        </g>
+      </svg>
     </span>
   );
 }

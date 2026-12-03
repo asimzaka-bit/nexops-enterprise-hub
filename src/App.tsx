@@ -6853,7 +6853,7 @@ export default function App() {
     });
 
     void dataService.auditLogs.append(auditEntry).catch(handleCloudWriteError);
-    pushToast('Profile Picture Removed', 'Reverted to corporate initials badge.', 'info');
+    pushToast('Profile Picture Removed', 'Reverted to default user avatar.', 'info');
   };
 
   // Workspace Tools Handlers (Gmail, Google Docs, Google Sheets, Google Forms)

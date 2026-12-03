@@ -77,6 +77,7 @@ import {
   GoogleGColorIcon,
   GoogleSheetsColorIcon,
 } from './GoogleWorkspaceIcons';
+import { UserAvatar } from './UserAvatar';
 import { DocsStudioEditor } from './workspace/DocsStudioEditor';
 import { FormsStudioEditor } from './workspace/FormsStudioEditor';
 import { SheetsStudioEditor } from './workspace/SheetsStudioEditor';
@@ -1257,17 +1258,12 @@ export function WorkspaceToolsView({
                   title="Verified Google session shared across Gmail, Docs, Sheets, and Forms"
                   className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/80 py-1 pr-3 pl-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
                 >
-                  {googlePhotoUrl ? (
-                    <img
-                      src={googlePhotoUrl}
-                      alt={googleDisplayName || googleEmail || 'Google User'}
-                      className="h-6 w-6 rounded-full object-cover"
-                    />
-                  ) : (
-                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-[10px] font-bold text-white">
-                      {(googleEmail || 'G').charAt(0).toUpperCase()}
-                    </span>
-                  )}
+                  <UserAvatar
+                    name={googleDisplayName || googleEmail || 'Google User'}
+                    avatarUrl={googlePhotoUrl}
+                    sizeClass="h-6 w-6"
+                    roundedClass="rounded-full"
+                  />
                   <span className="h-2 w-2 rounded-full bg-emerald-500" />
                   <span className="max-w-[200px] truncate font-semibold">
                     {googleEmail || 'Google Verified'}
