@@ -160,16 +160,23 @@ export function AssetsInventoryView({
   const [mntNotes, setMntNotes] = useState('');
   const [mntError, setMntError] = useState<string | null>(null);
 
-  const availableEmployees = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          'Unassigned — Stockroom',
-          ...teamMembers.filter((m) => m.active).map((m) => m.name),
-        ]),
-      ),
-    [teamMembers],
-  );
+  const availableEmployees = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const candidates = [
+      'Unassigned — Stockroom',
+      ...teamMembers.filter((m) => m.active).map((m) => m.name),
+    ];
+    for (const raw of candidates) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      list.push(clean);
+    }
+    return list;
+  }, [teamMembers]);
 
   const availableDepartments = useMemo(
     () => Array.from(new Set([...departments, ...assets.map((a) => a.department)])),
@@ -810,8 +817,8 @@ export function AssetsInventoryView({
                     className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                   <datalist id="nexops-asset-assignees">
-                    {availableEmployees.map((emp) => (
-                      <option key={emp} value={emp} />
+                    {availableEmployees.map((emp, idx) => (
+                      <option key={`asset-emp-${idx}-${emp}`} value={emp} />
                     ))}
                   </datalist>
                 </div>

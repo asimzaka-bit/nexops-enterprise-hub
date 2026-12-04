@@ -411,7 +411,18 @@ export function CalendarView({
     setEventDepartment(ev.department);
     setEventType(ev.type);
     setLocationOrLink(ev.locationOrLink || '');
-    setAttendees(Array.isArray(ev.attendees) ? [...ev.attendees] : []);
+    setAttendees(
+      Array.isArray(ev.attendees)
+        ? Array.from(
+            new Map(
+              ev.attendees
+                .map((a) => a.trim())
+                .filter(Boolean)
+                .map((a) => [a.toLowerCase(), a]),
+            ).values(),
+          )
+        : [],
+    );
     setCustomAttendeeInput('');
     setOverrideConflict(false);
     setDescription(ev.description || '');
@@ -1181,9 +1192,9 @@ export function CalendarView({
 
                 {attendees.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
-                    {attendees.map((person) => (
+                    {attendees.map((person, idx) => (
                       <span
-                        key={person}
+                        key={`attendee-${idx}-${person}`}
                         className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-800/80 dark:bg-indigo-950/60 dark:text-indigo-300"
                       >
                         <span>{person}</span>

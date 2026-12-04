@@ -131,12 +131,21 @@ export function ProjectsDirectoryView({
   const [formError, setFormError] = useState<string | null>(null);
 
   const availableManagers = useMemo(() => {
-    return Array.from(
-      new Set([
-        ...teamMembers.filter((m) => m.active).map((m) => m.name),
-        ...projects.map((p) => p.leadManager),
-      ]),
-    ).filter(Boolean);
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const candidates = [
+      ...teamMembers.filter((m) => m.active).map((m) => m.name),
+      ...projects.map((p) => p.leadManager),
+    ];
+    for (const raw of candidates) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      list.push(clean);
+    }
+    return list;
   }, [teamMembers, projects]);
 
   const availableDepartments = useMemo(
@@ -975,8 +984,8 @@ export function ProjectsDirectoryView({
                     className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
                   <datalist id="nexops-lead-managers">
-                    {availableManagers.map((m) => (
-                      <option key={m} value={m} />
+                    {availableManagers.map((m, idx) => (
+                      <option key={`prj-mgr-${idx}-${m}`} value={m} />
                     ))}
                   </datalist>
                 </div>

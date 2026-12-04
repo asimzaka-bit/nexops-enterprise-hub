@@ -1631,9 +1631,9 @@ export function WorkspaceToolsView({
                       <h2 className="font-display text-xl font-normal text-[#1F1F1F] dark:text-slate-100">
                         {openedMessage.subject}
                       </h2>
-                      {openedMessage.labels.slice(0, 3).map((lbl) => (
+                      {openedMessage.labels.slice(0, 3).map((lbl, idx) => (
                         <span
-                          key={lbl}
+                          key={`${lbl}-${idx}`}
                           className="rounded bg-[#E8EAED] px-2 py-0.5 text-[10px] font-semibold text-[#444746] dark:bg-slate-800 dark:text-slate-300"
                         >
                           {lbl}

@@ -192,10 +192,20 @@ export function MeetingsMomView({
   const [inlineStatus, setInlineStatus] = useState<'Todo' | 'In Progress' | 'Done'>('Todo');
   const [inlineDue, setInlineDue] = useState(getDefaultDueDate(5));
 
-  const availableMembers = useMemo(
-    () => teamMembers.filter((m) => m.active).map((m) => m.name),
-    [teamMembers],
-  );
+  const availableMembers = useMemo(() => {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    for (const m of teamMembers) {
+      if (!m.active) continue;
+      const cleanName = m.name.trim();
+      if (!cleanName) continue;
+      const lower = cleanName.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      names.push(cleanName);
+    }
+    return names;
+  }, [teamMembers]);
 
   const availableDepartments = useMemo(
     () => Array.from(new Set([...departments, ...meetings.map((m) => m.department)])),
@@ -920,8 +930,8 @@ export function MeetingsMomView({
       )}
 
       <datalist id="mom-team-owners">
-        {availableMembers.map((name) => (
-          <option key={name} value={name} />
+        {availableMembers.map((name, idx) => (
+          <option key={`mom-owner-${idx}-${name}`} value={name} />
         ))}
       </datalist>
 

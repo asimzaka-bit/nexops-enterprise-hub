@@ -1187,18 +1187,14 @@ export default function App() {
           if (!refreshed) return;
           setState((prev) => ({
             ...prev,
-            teamMembers: prev.teamMembers.some(
-              (m) =>
-                m.id === refreshed.id ||
-                m.email.toLowerCase() === refreshed.email.toLowerCase(),
-            )
-              ? prev.teamMembers.map((m) =>
-                  m.id === refreshed.id ||
-                  m.email.toLowerCase() === refreshed.email.toLowerCase()
-                    ? refreshed
-                    : m,
-                )
-              : [refreshed, ...prev.teamMembers],
+            teamMembers: [
+              refreshed,
+              ...prev.teamMembers.filter(
+                (m) =>
+                  m.id !== refreshed.id &&
+                  m.email.toLowerCase() !== refreshed.email.toLowerCase(),
+              ),
+            ],
           }));
           if (
             refreshed.approvalStatus !== authSession.approvalStatus ||
@@ -1631,18 +1627,14 @@ export default function App() {
             if (!refreshed) return;
             setState((prev) => ({
               ...prev,
-              teamMembers: prev.teamMembers.some(
-                (m) =>
-                  m.id === refreshed.id ||
-                  m.email.toLowerCase() === refreshed.email.toLowerCase(),
-              )
-                ? prev.teamMembers.map((m) =>
-                    m.id === refreshed.id ||
-                    m.email.toLowerCase() === refreshed.email.toLowerCase()
-                      ? refreshed
-                      : m,
-                  )
-                : [refreshed, ...prev.teamMembers],
+              teamMembers: [
+                refreshed,
+                ...prev.teamMembers.filter(
+                  (m) =>
+                    m.id !== refreshed.id &&
+                    m.email.toLowerCase() !== refreshed.email.toLowerCase(),
+                ),
+              ],
             }));
             if (
               refreshed.approvalStatus !== authSession.approvalStatus ||
@@ -2594,18 +2586,14 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       activeRole: updatedUser.role,
-      teamMembers: prev.teamMembers.some(
-        (m) =>
-          m.id === updatedUser.id ||
-          m.email.toLowerCase() === updatedUser.email.toLowerCase(),
-      )
-        ? prev.teamMembers.map((m) =>
-            m.id === updatedUser.id ||
-            m.email.toLowerCase() === updatedUser.email.toLowerCase()
-              ? updatedUser
-              : m,
-          )
-        : [updatedUser, ...prev.teamMembers],
+      teamMembers: [
+        updatedUser,
+        ...prev.teamMembers.filter(
+          (m) =>
+            m.id !== updatedUser.id &&
+            m.email.toLowerCase() !== updatedUser.email.toLowerCase(),
+        ),
+      ],
       notifications: pendingNotif
         ? [pendingNotif, ...prev.notifications]
         : prev.notifications,
@@ -2726,18 +2714,14 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       activeRole: refreshed.role,
-      teamMembers: prev.teamMembers.some(
-        (m) =>
-          m.id === refreshed.id ||
-          m.email.toLowerCase() === refreshed.email.toLowerCase(),
-      )
-        ? prev.teamMembers.map((m) =>
-            m.id === refreshed.id ||
-            m.email.toLowerCase() === refreshed.email.toLowerCase()
-              ? refreshed
-              : m,
-          )
-        : [refreshed, ...prev.teamMembers],
+      teamMembers: [
+        refreshed,
+        ...prev.teamMembers.filter(
+          (m) =>
+            m.id !== refreshed.id &&
+            m.email.toLowerCase() !== refreshed.email.toLowerCase(),
+        ),
+      ],
     }));
 
     const updatedSession: AuthSession = {

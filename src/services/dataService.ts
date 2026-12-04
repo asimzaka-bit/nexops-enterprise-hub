@@ -584,6 +584,22 @@ function enforceMemberInvariants(member: TeamMember, idx = 0): TeamMember {
   };
 }
 
+function dedupeTeamMembers(members: TeamMember[]): TeamMember[] {
+  const seenIds = new Set<string>();
+  const seenEmails = new Set<string>();
+  const result: TeamMember[] = [];
+  for (const m of members) {
+    const cleanId = (m.id ?? '').trim();
+    const cleanEmail = (m.email ?? '').trim().toLowerCase();
+    if (cleanId && seenIds.has(cleanId)) continue;
+    if (cleanEmail && seenEmails.has(cleanEmail)) continue;
+    if (cleanId) seenIds.add(cleanId);
+    if (cleanEmail) seenEmails.add(cleanEmail);
+    result.push(m);
+  }
+  return result;
+}
+
 function hasLocalOwnershipTransferApplied(): boolean {
   try {
     return Boolean(localStorage.getItem(OWNERSHIP_TRANSFER_LOCAL_KEY));
@@ -745,9 +761,11 @@ function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
       writeWorkspaceState(seed, safeEmail);
       return seed;
     }
-    const baseMembers = parsed.teamMembers
-      .filter((m) => !isLegacyDemoMember(m))
-      .map((m, idx) => enforceMemberInvariants(m, idx));
+    const baseMembers = dedupeTeamMembers(
+      parsed.teamMembers
+        .filter((m) => !isLegacyDemoMember(m))
+        .map((m, idx) => enforceMemberInvariants(m, idx)),
+    );
 
     const transferNeededLocally = !hasLocalOwnershipTransferApplied();
     const { members: normalizedMembers, changed: membersChanged } = transferNeededLocally
@@ -3543,8 +3561,10 @@ export const dataService = {
         });
       }
     }
-    let teamMembers: TeamMember[] = Array.from(mergedByKey.values()).map((m, idx) =>
-      enforceMemberInvariants(m, idx),
+    let teamMembers: TeamMember[] = dedupeTeamMembers(
+      Array.from(mergedByKey.values()).map((m, idx) =>
+        enforceMemberInvariants(m, idx),
+      ),
     );
 
     // One-time cloud ownership transfer migration:
@@ -7145,8 +7165,10 @@ export const dataService = {
         }
       }
 
-      const result = Array.from(mergedByKey.values()).map((m, idx) =>
-        enforceMemberInvariants(m, idx),
+      const result = dedupeTeamMembers(
+        Array.from(mergedByKey.values()).map((m, idx) =>
+          enforceMemberInvariants(m, idx),
+        ),
       );
       writeWorkspaceState({
         ...local,

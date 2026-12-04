@@ -1097,9 +1097,9 @@ export function FormsStudioEditor({
 
                     {q.type === 'multiple_choice' && (
                       <div className="space-y-1.5">
-                        {(q.options ?? []).map((opt) => (
+                        {(q.options ?? []).map((opt, optIdx) => (
                           <label
-                            key={opt}
+                            key={`${q.id}-mc-${optIdx}-${opt}`}
                             className="flex cursor-pointer items-center gap-2 text-xs text-slate-800 dark:text-slate-200"
                           >
                             <input
@@ -1121,12 +1121,12 @@ export function FormsStudioEditor({
 
                     {q.type === 'checkboxes' && (
                       <div className="space-y-1.5">
-                        {(q.options ?? []).map((opt) => {
+                        {(q.options ?? []).map((opt, optIdx) => {
                           const arr = Array.isArray(value) ? value : [];
                           const checked = arr.includes(opt);
                           return (
                             <label
-                              key={opt}
+                              key={`${q.id}-cb-${optIdx}-${opt}`}
                               className="flex cursor-pointer items-center gap-2 text-xs text-slate-800 dark:text-slate-200"
                             >
                               <input
@@ -1159,8 +1159,8 @@ export function FormsStudioEditor({
                         className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       >
                         <option value="">Choose...</option>
-                        {(q.options ?? []).map((opt) => (
-                          <option key={opt} value={opt}>
+                        {(q.options ?? []).map((opt, optIdx) => (
+                          <option key={`${q.id}-dd-${optIdx}-${opt}`} value={opt}>
                             {opt}
                           </option>
                         ))}
@@ -1384,12 +1384,12 @@ export function FormsStudioEditor({
                             q.type === 'dropdown' ||
                             q.type === 'linear_scale') ? (
                             <div className="mt-2.5 space-y-1.5">
-                              {Array.from(counts.entries()).map(([opt, count]) => {
+                              {Array.from(counts.entries()).map(([opt, count], optIdx) => {
                                 const pct = Math.round(
                                   (count / Math.max(1, formState.responses.length)) * 100,
                                 );
                                 return (
-                                  <div key={opt} className="space-y-0.5 text-[11px]">
+                                  <div key={`${q.id}-stat-${optIdx}-${opt}`} className="space-y-0.5 text-[11px]">
                                     <div className="flex items-center justify-between text-slate-700 dark:text-slate-300">
                                       <span className="truncate font-medium">{opt}</span>
                                       <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
