@@ -710,14 +710,6 @@ export function resolveEffectiveReviewer(
 }
 
 export function exportAuditLogsCsv(logs: AuditEvent[]): void {
-  const escapeCell = (value: string) => {
-    const str = String(value ?? '');
-    if (/[",\n\r]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
   const headers = [
     'Audit ID',
     'Timestamp (UTC)',
@@ -731,15 +723,15 @@ export function exportAuditLogsCsv(logs: AuditEvent[]): void {
   ];
   const safeLogs = logs.filter((ev) => !isPrivateCommsAuditEvent(ev));
   const rows = safeLogs.map((log) => [
-    escapeCell(log.id),
-    escapeCell(log.timestamp),
-    escapeCell(log.actorName),
-    escapeCell(log.actorEmail || ''),
-    escapeCell(log.actorSignOffTitle || log.actorRole),
-    escapeCell(log.actorRole),
-    escapeCell(log.actionType),
-    escapeCell(log.requestId),
-    escapeCell(log.details),
+    escapeCsvCell(log.id),
+    escapeCsvCell(log.timestamp),
+    escapeCsvCell(log.actorName),
+    escapeCsvCell(log.actorEmail ? maskEmailForLog(log.actorEmail) : ''),
+    escapeCsvCell(log.actorSignOffTitle || log.actorRole),
+    escapeCsvCell(log.actorRole),
+    escapeCsvCell(log.actionType),
+    escapeCsvCell(log.requestId),
+    escapeCsvCell(maskSensitiveIdentifiers(log.details)),
   ]);
 
   const csvContent = [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
@@ -757,11 +749,16 @@ export function exportAuditLogsCsv(logs: AuditEvent[]): void {
 }
 
 function escapeCsvCell(value: string): string {
-  const str = String(value ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const raw = String(value ?? '');
+  const trimmed = raw.trimStart();
+  const safe =
+    /^[=+@\t\r]/.test(trimmed) || (/^-/.test(trimmed) && !/^-\d+(?:\.\d+)?$/.test(trimmed))
+      ? `'${raw}`
+      : raw;
+  if (/[",\n\r]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safe;
 }
 
 export function exportRequestsCsv(requests: OperationalRequest[]): void {

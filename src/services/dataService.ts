@@ -3312,21 +3312,32 @@ export const dataService = {
 
     async saveCloud(config: CompanyBrandingConfig, updatedBy?: string): Promise<void> {
       const normalized = writeBrandingConfig(config);
-      await dataService.systemState.upsertKey(SYSTEM_STATE_KEYS.BRANDING, normalized, updatedBy);
+      await retrySupabaseWrite('Branding Config Sync', () =>
+        dataService.systemState.upsertKey(SYSTEM_STATE_KEYS.BRANDING, normalized, updatedBy),
+      );
     },
 
     async saveTeamChatEnabledCloud(enabled: boolean, updatedBy?: string): Promise<void> {
       const current = readBrandingConfig();
-      writeBrandingConfig({ ...current, teamChatEnabled: enabled });
-      await dataService.systemState.upsertKey(
-        SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
-        {
-          enabled,
-          updatedBy: updatedBy ?? null,
-          updatedAt: new Date().toISOString(),
-        },
-        updatedBy,
-      );
+      const updatedBranding = writeBrandingConfig({ ...current, teamChatEnabled: enabled });
+      await retrySupabaseWrite('Team Chat Availability Sync', async () => {
+        await Promise.all([
+          dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
+            {
+              enabled,
+              updatedBy: updatedBy ?? null,
+              updatedAt: new Date().toISOString(),
+            },
+            updatedBy,
+          ),
+          dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.BRANDING,
+            updatedBranding,
+            updatedBy,
+          ),
+        ]);
+      });
     },
   },
 

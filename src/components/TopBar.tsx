@@ -19,6 +19,7 @@ import {
   FolderLock,
   HardDrive,
   Info,
+  Keyboard,
   LayoutGrid,
   Link2,
   LogOut,
@@ -149,6 +150,7 @@ interface TopBarProps {
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
   onShareLink?: (url: string, copied: boolean, customMessage?: string) => void;
+  onOpenShortcuts?: () => void;
   teamChatEnabled?: boolean;
   viewport?: ViewportInfo;
 }
@@ -333,6 +335,7 @@ export function TopBar({
   onToggleFocusMode,
   onClearFocusCatchUp,
   onShareLink,
+  onOpenShortcuts,
   teamChatEnabled = true,
   viewport,
 }: TopBarProps) {
@@ -484,25 +487,28 @@ export function TopBar({
 
   // Global Ctrl+K / Cmd+K keyboard shortcut
   useEffect(() => {
+    const focusSearchPalette = () => {
+      setNotifOpen(false);
+      setProfileOpen(false);
+      setWorkspaceMenuOpen(false);
+      setCommandOpen(true);
+      if (window.innerWidth < 768) {
+        setMobileSearchOpen(true);
+        window.setTimeout(() => {
+          mobileInputRef.current?.focus();
+          mobileInputRef.current?.select();
+        }, 20);
+      } else {
+        window.setTimeout(() => {
+          desktopInputRef.current?.focus();
+          desktopInputRef.current?.select();
+        }, 20);
+      }
+    };
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setNotifOpen(false);
-        setProfileOpen(false);
-        setWorkspaceMenuOpen(false);
-        setCommandOpen(true);
-        if (window.innerWidth < 768) {
-          setMobileSearchOpen(true);
-          window.setTimeout(() => {
-            mobileInputRef.current?.focus();
-            mobileInputRef.current?.select();
-          }, 20);
-        } else {
-          window.setTimeout(() => {
-            desktopInputRef.current?.focus();
-            desktopInputRef.current?.select();
-          }, 20);
-        }
+        focusSearchPalette();
       } else if (e.key === 'Escape') {
         setCommandOpen(false);
         setMobileSearchOpen(false);
@@ -512,8 +518,15 @@ export function TopBar({
         setWorkspaceMenuOpen(false);
       }
     };
+    const handleOpenSearchEvent = () => {
+      focusSearchPalette();
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('nexops:open-search', handleOpenSearchEvent);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('nexops:open-search', handleOpenSearchEvent);
+    };
   }, []);
 
   const visibleNotifications = useMemo(() => {
@@ -2568,6 +2581,24 @@ export function TopBar({
               >
                 <Settings className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
                 <span>Settings</span>
+              </button>
+            )}
+            {onOpenShortcuts && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  onOpenShortcuts();
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+              >
+                <span className="flex items-center gap-2">
+                  <Keyboard className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                  <span>Keyboard Shortcuts</span>
+                </span>
+                <span className="font-mono text-[10px] font-medium text-slate-400 dark:text-slate-500">
+                  Shift + /
+                </span>
               </button>
             )}
             <button

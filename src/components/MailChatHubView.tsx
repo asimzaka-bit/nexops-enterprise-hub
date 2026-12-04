@@ -314,6 +314,12 @@ export function MailChatHubView({
   const [viewMode, setViewMode] = useState<HubViewMode>('mail');
   const effectiveViewMode: HubViewMode = teamChatEnabled ? viewMode : 'mail';
 
+  useEffect(() => {
+    if (!teamChatEnabled && viewMode !== 'mail') {
+      setViewMode('mail');
+    }
+  }, [teamChatEnabled, viewMode]);
+
   // =========================================================================
   // ENTERPRISE MAIL STATE
   // =========================================================================

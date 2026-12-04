@@ -9,6 +9,10 @@ import { DashboardView } from './components/DashboardView';
 import { ImportedRequestRow, ImportRequestsModal } from './components/ImportRequestsModal';
 import { CreateLeavePayload, LeavesView } from './components/LeavesView';
 import { DepartmentVerificationScreen } from './components/DepartmentVerificationScreen';
+import {
+  KeyboardShortcutsModal,
+  WORKSPACE_NAV_SHORTCUTS,
+} from './components/KeyboardShortcutsModal';
 import { LoginScreen, InitialAdminPayload, RegisterUserPayload, SignUpOutcome } from './components/LoginScreen';
 import {
   MailChatHubView,
@@ -368,6 +372,10 @@ export default function App() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [shortcutsOverlayOpen, setShortcutsOverlayOpen] = useState(false);
+  const [pendingShortcutPrefix, setPendingShortcutPrefix] = useState<'g' | null>(null);
+  const pendingShortcutPrefixRef = useRef<'g' | null>(null);
+  const pendingShortcutTimerRef = useRef<number | null>(null);
   const [templateSource, setTemplateSource] = useState<OperationalRequest | null>(null);
   const [editingRequest, setEditingRequest] = useState<OperationalRequest | null>(null);
   const [reportModalState, setReportModalState] = useState<{
@@ -452,10 +460,41 @@ export default function App() {
   const idleWarningActiveRef = useRef<boolean>(false);
   const hasMountedStateRef = useRef<boolean>(false);
   const isOnlineRef = useRef<boolean>(isOnline);
+  const pendingSyncCountRef = useRef<number>(pendingSyncCount);
+  const isFlushingPendingRef = useRef<boolean>(false);
+  const realtimeSubscribedOnceRef = useRef<boolean>(false);
+  const lastSecurityAlertRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
+  const denyContextRef = useRef<{
+    isAuthenticated: boolean;
+    name: string;
+    email: string;
+    role: Role;
+    signOffTitle: string;
+    title: string;
+  }>({
+    isAuthenticated: false,
+    name: 'Unauthenticated',
+    email: '',
+    role: 'Viewer',
+    signOffTitle: 'Viewer',
+    title: 'Viewer',
+  });
+  const syncSnapshotRef = useRef<{ state: NexOpsState; branding: CompanyBrandingConfig }>({
+    state,
+    branding,
+  });
 
   useEffect(() => {
     isOnlineRef.current = isOnline;
   }, [isOnline]);
+
+  useEffect(() => {
+    pendingSyncCountRef.current = pendingSyncCount;
+  }, [pendingSyncCount]);
+
+  useEffect(() => {
+    syncSnapshotRef.current = { state, branding };
+  }, [state, branding]);
 
   useEffect(() => {
     try {
@@ -541,6 +580,33 @@ export default function App() {
         `${actionLabel} requires ${requiredRole} privileges.`,
         'warning',
       );
+      const actor = denyContextRef.current;
+      if (!actor.isAuthenticated) return;
+      const nowMs = Date.now();
+      if (
+        lastSecurityAlertRef.current.key === actionLabel &&
+        nowMs - lastSecurityAlertRef.current.ts < 5000
+      ) {
+        return;
+      }
+      lastSecurityAlertRef.current = { key: actionLabel, ts: nowMs };
+      const maskedEmail = actor.email ? maskEmailForLog(actor.email) : 'unknown';
+      const securityAudit: AuditEvent = {
+        id: `aud-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+        requestId: 'SEC-ACCESS',
+        timestamp: new Date(nowMs).toISOString(),
+        actorName: actor.name,
+        actorEmail: actor.email || undefined,
+        actorRole: actor.role,
+        actorSignOffTitle: actor.signOffTitle || actor.title,
+        actionType: 'Security Alert',
+        details: `Blocked unauthorized attempt by ${actor.name} (${maskedEmail}, ${actor.role}) to "${actionLabel}" — requires ${requiredRole}.`,
+      };
+      setState((prev) => ({
+        ...prev,
+        globalAuditLogs: [securityAudit, ...prev.globalAuditLogs],
+      }));
+      void dataService.auditLogs.append(securityAudit).catch(() => {});
     },
     [pushToast],
   );
@@ -706,6 +772,17 @@ export default function App() {
         clearLogoTransition();
         setWelcomeStepPending(false);
         dataService.comms.purgeLocalCache();
+        setPendingSyncCount(0);
+        pendingSyncCountRef.current = 0;
+        try {
+          localStorage.removeItem('nexops_pending_sync_count_v1');
+        } catch {
+          // Ignore storage restrictions
+        }
+        deletedMailIdsRef.current.clear();
+        deletedCalendarIdsRef.current.clear();
+        appliedDeepLinkRef.current = null;
+        setShortcutsOverlayOpen(false);
         setLastSyncError(null);
         setAvatarSyncError(null);
         setState((prev) => ({
@@ -769,43 +846,71 @@ export default function App() {
       setIsSyncing(true);
 
       try {
-        const activeEmail = sanitizePostgrestEmailFilter(
-          dataService.auth.loadSessionSync()?.userEmail,
+        const currentSess = dataService.auth.loadSessionSync();
+        const activeEmail = sanitizePostgrestEmailFilter(currentSess?.userEmail);
+        const canFlushQueued = Boolean(
+          currentSess?.isAuthenticated &&
+            (isSuperAdminEmail(currentSess.userEmail) ||
+              currentSess.approvalStatus === 'approved'),
         );
+        if (
+          pendingSyncCountRef.current > 0 &&
+          canFlushQueued &&
+          !isFlushingPendingRef.current &&
+          (typeof navigator === 'undefined' || navigator.onLine)
+        ) {
+          isFlushingPendingRef.current = true;
+          try {
+            await dataService.restoreWorkspaceBackup(
+              syncSnapshotRef.current.state,
+              syncSnapshotRef.current.branding,
+            );
+            pendingSyncCountRef.current = 0;
+            setPendingSyncCount(0);
+            setLastSyncError(null);
+          } catch (flushErr) {
+            setLastSyncError(extractSupabaseErrorMessage(flushErr));
+          } finally {
+            isFlushingPendingRef.current = false;
+          }
+        }
+
         const remote = await dataService.fetchFullWorkspaceState(activeEmail);
-        setState((prev) => ({
-          ...remote.state,
-          globalAuditLogs: remote.state.globalAuditLogs.filter(
-            (a) => !isPrivateCommsAuditEvent(a),
-          ),
-          workspaceEmails: activeEmail
-            ? remote.state.workspaceEmails.filter((e) =>
-                isStrictWorkspaceEmailParticipant(e, activeEmail),
-              )
-            : [],
-          corporateMails: activeEmail
-            ? mergeCorporateMails(
-                remote.state.corporateMails,
-                prev.corporateMails,
-                deletedMailIdsRef.current,
-              ).filter((m) => isStrictMailParticipant(m, activeEmail))
-            : [],
-          chatMessages: activeEmail
-            ? mergeChatMessages(remote.state.chatMessages, prev.chatMessages).filter((m) =>
-                isStrictChatParticipant(m, activeEmail),
-              )
-            : [],
-          meetings: mergeMeetings(remote.state.meetings, prev.meetings),
-          calendarEvents: mergeCalendarEvents(
-            remote.state.calendarEvents,
-            prev.calendarEvents,
-            deletedCalendarIdsRef.current,
-          ),
-        }));
+        if (pendingSyncCountRef.current === 0) {
+          setState((prev) => ({
+            ...remote.state,
+            globalAuditLogs: remote.state.globalAuditLogs.filter(
+              (a) => !isPrivateCommsAuditEvent(a),
+            ),
+            workspaceEmails: activeEmail
+              ? remote.state.workspaceEmails.filter((e) =>
+                  isStrictWorkspaceEmailParticipant(e, activeEmail),
+                )
+              : [],
+            corporateMails: activeEmail
+              ? mergeCorporateMails(
+                  remote.state.corporateMails,
+                  prev.corporateMails,
+                  deletedMailIdsRef.current,
+                ).filter((m) => isStrictMailParticipant(m, activeEmail))
+              : [],
+            chatMessages: activeEmail
+              ? mergeChatMessages(remote.state.chatMessages, prev.chatMessages).filter((m) =>
+                  isStrictChatParticipant(m, activeEmail),
+                )
+              : [],
+            meetings: mergeMeetings(remote.state.meetings, prev.meetings),
+            calendarEvents: mergeCalendarEvents(
+              remote.state.calendarEvents,
+              prev.calendarEvents,
+              deletedCalendarIdsRef.current,
+            ),
+          }));
+        }
         setBranding(remote.branding);
         setTableDiagnostics(remote.diagnostics);
         setDbConnected(remote.cloudHealthy);
-        if (remote.cloudHealthy) {
+        if (remote.cloudHealthy && pendingSyncCountRef.current === 0) {
           setLastSyncError(null);
         }
 
@@ -822,8 +927,14 @@ export default function App() {
           );
           if (matchedCloudUser) {
             const hasPendingAvatar = Boolean(dataService.profile.getPendingAvatarSync());
+            const effectiveApproval = isSuperAdminEmail(matchedCloudUser.email)
+              ? ('approved' as const)
+              : !matchedCloudUser.active
+                ? ('deactivated' as const)
+                : matchedCloudUser.approvalStatus ?? 'approved';
+            const wasApproved = (activeSess.approvalStatus ?? 'pending') === 'approved';
             if (
-              matchedCloudUser.approvalStatus !== activeSess.approvalStatus ||
+              effectiveApproval !== activeSess.approvalStatus ||
               matchedCloudUser.role !== activeSess.userRole ||
               matchedCloudUser.department !== activeSess.userDepartment ||
               matchedCloudUser.employeeId !== activeSess.employeeId ||
@@ -840,7 +951,7 @@ export default function App() {
                 userName: matchedCloudUser.name,
                 userDepartment: matchedCloudUser.department,
                 userRole: matchedCloudUser.role,
-                approvalStatus: matchedCloudUser.approvalStatus,
+                approvalStatus: effectiveApproval,
                 isSuperAdmin: isSuperAdminEmail(matchedCloudUser.email),
                 userTitle: matchedCloudUser.title,
                 avatarUrl: hasPendingAvatar
@@ -849,9 +960,28 @@ export default function App() {
               };
               dataService.auth.saveSessionSync(syncedSession);
               setAuthSession(syncedSession);
+              if (wasApproved && effectiveApproval !== 'approved') {
+                dataService.comms.purgeLocalCache();
+                setState((prev) => ({
+                  ...prev,
+                  corporateMails: [],
+                  chatMessages: [],
+                  workspaceEmails: [],
+                  vaultDocuments: [],
+                  pendingEditorChanges: [],
+                  recycleBin: [],
+                  globalAuditLogs: [],
+                }));
+                pushToast(
+                  'Access Suspended',
+                  'Your workspace access was updated by an Administrator.',
+                  'warning',
+                );
+              }
             }
           } else if (cleanSessEmail && !isSuperAdminEmail(cleanSessEmail)) {
             // User was permanently deleted from `user_access` on another device
+            dataService.comms.purgeLocalCache();
             void dataService.auth.signOut().finally(() => {
               setAuthSession(null);
               pushToast(
@@ -1020,9 +1150,37 @@ export default function App() {
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (!dataService.isSupabaseConfigured()) return;
+      const sess = dataService.auth.loadSessionSync();
+      if (!sess?.isAuthenticated) return;
+      const approved =
+        isSuperAdminEmail(sess.userEmail) || (sess.approvalStatus ?? 'pending') === 'approved';
+      if (!approved) return;
+      void latestSyncRef.current.syncFromSupabase(false, false);
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const autoFlushTimer = window.setInterval(() => {
+      if (pendingSyncCountRef.current <= 0 || isFlushingPendingRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      if (!dataService.isSupabaseConfigured()) return;
+      const sess = dataService.auth.loadSessionSync();
+      if (!sess?.isAuthenticated) return;
+      const approved =
+        isSuperAdminEmail(sess.userEmail) || (sess.approvalStatus ?? 'pending') === 'approved';
+      if (!approved) return;
+      void latestSyncRef.current.syncFromSupabase(false, false);
+    }, 30_000);
+
     return () => {
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(autoFlushTimer);
     };
   }, []);
 
@@ -1121,6 +1279,24 @@ export default function App() {
       (isSuperAdminEmail(currentUser.email) ||
         ((currentUser.approvalStatus ?? 'pending') === 'approved' && currentUser.active)),
   );
+
+  useEffect(() => {
+    denyContextRef.current = {
+      isAuthenticated: Boolean(authSession?.isAuthenticated),
+      name: currentUser.name,
+      email: currentUser.email,
+      role: currentUser.role,
+      signOffTitle: currentUser.signOffTitle,
+      title: currentUser.title,
+    };
+  }, [
+    authSession?.isAuthenticated,
+    currentUser.name,
+    currentUser.email,
+    currentUser.role,
+    currentUser.signOffTitle,
+    currentUser.title,
+  ]);
 
   const showWelcomeScreen = Boolean(
     !showLoginScreenGate &&
@@ -1308,7 +1484,11 @@ export default function App() {
       setDepartmentFilter(deptParam as Department | 'All');
     }
     if (reportParam === 'official') {
-      setReportModalState({ open: true, requestId: null });
+      if (isSuperAdminOperator || currentUser.role === 'Editor') {
+        setReportModalState({ open: true, requestId: null });
+      } else {
+        denyPermission('Open org-wide executive report', 'Editor or Super Admin');
+      }
     }
     appliedDeepLinkRef.current = search;
   }, [
@@ -1328,6 +1508,15 @@ export default function App() {
     },
     [clearLogoTransition],
   );
+
+  const clearPendingShortcutPrefix = useCallback(() => {
+    if (pendingShortcutTimerRef.current !== null) {
+      window.clearTimeout(pendingShortcutTimerRef.current);
+      pendingShortcutTimerRef.current = null;
+    }
+    pendingShortcutPrefixRef.current = null;
+    setPendingShortcutPrefix(null);
+  }, []);
 
   const handleSelectSection = useCallback(
     (section: NavSection) => {
@@ -1770,9 +1959,42 @@ export default function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'nexops_system_state' },
         (payload) => {
-          const record = (payload.new ?? payload.old) as { state_key?: string } | undefined;
+          const record = (payload.new ?? payload.old) as
+            | { state_key?: string; payload?: unknown }
+            | undefined;
           const key = record?.state_key ?? '';
           const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
+          if (
+            key === SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED &&
+            payload.new &&
+            typeof record?.payload === 'object' &&
+            record.payload !== null
+          ) {
+            const flag = (record.payload as { enabled?: unknown }).enabled;
+            if (typeof flag === 'boolean') {
+              setBranding((prev) =>
+                dataService.branding.saveSync({
+                  ...prev,
+                  teamChatEnabled: flag,
+                }),
+              );
+            }
+          } else if (
+            key === SYSTEM_STATE_KEYS.BRANDING &&
+            payload.new &&
+            typeof record?.payload === 'object' &&
+            record.payload !== null
+          ) {
+            const flag = (record.payload as { teamChatEnabled?: unknown }).teamChatEnabled;
+            if (typeof flag === 'boolean') {
+              setBranding((prev) =>
+                dataService.branding.saveSync({
+                  ...prev,
+                  teamChatEnabled: flag,
+                }),
+              );
+            }
+          }
           if (
             key === 'nexops_mails' ||
             key === 'nexops_chats' ||
@@ -1893,6 +2115,13 @@ export default function App() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setDbConnected(true);
+          if (realtimeSubscribedOnceRef.current) {
+            void syncFromSupabase(false, false);
+          } else {
+            realtimeSubscribedOnceRef.current = true;
+          }
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setDbConnected(false);
         }
       });
 
@@ -2856,6 +3085,17 @@ export default function App() {
       });
     }
     dataService.comms.purgeLocalCache();
+    setPendingSyncCount(0);
+    pendingSyncCountRef.current = 0;
+    try {
+      localStorage.removeItem('nexops_pending_sync_count_v1');
+    } catch {
+      // Ignore storage restrictions
+    }
+    deletedMailIdsRef.current.clear();
+    deletedCalendarIdsRef.current.clear();
+    appliedDeepLinkRef.current = null;
+    setShortcutsOverlayOpen(false);
     setLastSyncError(null);
     setAvatarSyncError(null);
     setState((prev) => ({
@@ -2906,6 +3146,17 @@ export default function App() {
     }));
     await dataService.auditLogs.append(auditEntry).catch(() => {});
     dataService.comms.purgeLocalCache();
+    setPendingSyncCount(0);
+    pendingSyncCountRef.current = 0;
+    try {
+      localStorage.removeItem('nexops_pending_sync_count_v1');
+    } catch {
+      // Ignore storage restrictions
+    }
+    deletedMailIdsRef.current.clear();
+    deletedCalendarIdsRef.current.clear();
+    appliedDeepLinkRef.current = null;
+    setShortcutsOverlayOpen(false);
     try {
       await dataService.auth.signOutAllDevices();
     } catch (err) {
@@ -3180,7 +3431,7 @@ export default function App() {
   };
 
   // Open Create / Edit Modal fresh, from template, or in Edit mode
-  const handleOpenBlankCreateModal = () => {
+  const handleOpenBlankCreateModal = useCallback(() => {
     if (!hasWorkspacePermission(currentUser.role, currentUser.email, state.permissionMatrix, 'create_requests')) {
       denyPermission('Create operational requests', 'Editor or Super Admin');
       return;
@@ -3188,7 +3439,154 @@ export default function App() {
     setEditingRequest(null);
     setTemplateSource(null);
     setCreateModalOpen(true);
-  };
+  }, [currentUser.role, currentUser.email, state.permissionMatrix, denyPermission]);
+
+  // Global Keyboard Shortcuts ('Shift + /' overlay & 'G + <key>' module navigation)
+  const isPortalActiveForShortcuts = Boolean(
+    authSession?.isAuthenticated &&
+      authSession.identityVerified !== false &&
+      isApprovedUser &&
+      !passwordRecoveryState.active &&
+      !showWelcomeScreen,
+  );
+
+  useEffect(() => {
+    if (!isPortalActiveForShortcuts) {
+      setShortcutsOverlayOpen(false);
+      clearPendingShortcutPrefix();
+    }
+  }, [isPortalActiveForShortcuts, clearPendingShortcutPrefix]);
+
+  useEffect(() => {
+    if (!isPortalActiveForShortcuts) return;
+
+    const isEditableElement = (node: EventTarget | null): boolean => {
+      if (!(node instanceof HTMLElement)) return false;
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'OPTION') {
+        return true;
+      }
+      if (node.isContentEditable) return true;
+      return Boolean(
+        node.closest(
+          '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="combobox"], [role="searchbox"]',
+        ),
+      );
+    };
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+
+      if (e.key === 'Escape') {
+        if (shortcutsOverlayOpen) {
+          e.preventDefault();
+          setShortcutsOverlayOpen(false);
+          clearPendingShortcutPrefix();
+          return;
+        }
+        if (pendingShortcutPrefixRef.current) {
+          clearPendingShortcutPrefix();
+        }
+        return;
+      }
+
+      if (e.defaultPrevented) {
+        clearPendingShortcutPrefix();
+        return;
+      }
+
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+        clearPendingShortcutPrefix();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        clearPendingShortcutPrefix();
+        return;
+      }
+
+      const isQuestionToggle =
+        e.key === '?' || (e.shiftKey && (e.key === '/' || e.code === 'Slash'));
+      if (isQuestionToggle) {
+        e.preventDefault();
+        clearPendingShortcutPrefix();
+        setShortcutsOverlayOpen((prev) => !prev);
+        return;
+      }
+
+      const hasBlockingModal = Boolean(
+        createModalOpen ||
+          importModalOpen ||
+          profileModalOpen ||
+          reportModalState.open ||
+          attendancePrintModal?.open,
+      );
+      if (hasBlockingModal) {
+        clearPendingShortcutPrefix();
+        return;
+      }
+
+      const keyLower = e.key.toLowerCase();
+
+      if (pendingShortcutPrefixRef.current === 'g') {
+        clearPendingShortcutPrefix();
+        if (!e.shiftKey && keyLower.length === 1) {
+          const match = WORKSPACE_NAV_SHORTCUTS.find(
+            (item) =>
+              item.chordKey === keyLower &&
+              (!item.superAdminOnly || isSuperAdminOperator),
+          );
+          if (match) {
+            e.preventDefault();
+            setShortcutsOverlayOpen(false);
+            setSelectedRequestId(null);
+            setMobileMenuOpen(false);
+            handleSelectSection(match.section);
+            return;
+          }
+        }
+      }
+
+      if (!e.shiftKey && keyLower === 'g' && !e.repeat) {
+        e.preventDefault();
+        clearPendingShortcutPrefix();
+        pendingShortcutPrefixRef.current = 'g';
+        setPendingShortcutPrefix('g');
+        pendingShortcutTimerRef.current = window.setTimeout(() => {
+          clearPendingShortcutPrefix();
+        }, 1200);
+        return;
+      }
+
+      if (!e.shiftKey && keyLower === 'n' && !e.repeat && !shortcutsOverlayOpen) {
+        e.preventDefault();
+        handleOpenBlankCreateModal();
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
+  }, [
+    isPortalActiveForShortcuts,
+    shortcutsOverlayOpen,
+    createModalOpen,
+    importModalOpen,
+    profileModalOpen,
+    reportModalState.open,
+    attendancePrintModal,
+    isSuperAdminOperator,
+    clearPendingShortcutPrefix,
+    handleSelectSection,
+    handleOpenBlankCreateModal,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      clearPendingShortcutPrefix();
+    };
+  }, [clearPendingShortcutPrefix]);
 
   const handleDuplicateRequest = (req: OperationalRequest) => {
     if (!hasWorkspacePermission(currentUser.role, currentUser.email, state.permissionMatrix, 'create_requests')) {
@@ -4825,6 +5223,7 @@ export default function App() {
   };
 
   const handleAcknowledgeSop = (sopId: string) => {
+    if (!isApprovedUser) return;
     if (currentUser.role !== 'Admin' && currentUser.role !== 'Editor') {
       denyPermission('Sign SOP compliance acknowledgment', 'Editor or Super Admin');
       return;
@@ -5031,7 +5430,7 @@ export default function App() {
 
   const handleStampSop = (sopId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can digitally stamp SOPs.', 'error');
+      denyPermission('Digitally stamp SOP documents', 'Super Admin');
       return;
     }
     const target = state.sops.find((s) => s.id === sopId);
@@ -5390,7 +5789,7 @@ export default function App() {
   // Admin-Only Team, Approval & Master Key Management Handlers (Zero-Lag Optimistic UI + Rollback)
   const handleUpdateMemberRole = (memberId: string, role: Role) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can modify user roles.', 'error');
+      denyPermission('Modify user RBAC roles', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5433,12 +5832,8 @@ export default function App() {
   };
 
   const handleUpdateMemberDepartment = (memberId: string, department: Department) => {
-    if (currentUser.role !== 'Admin' || !isSuperAdminEmail(currentUser.email)) {
-      pushToast(
-        'Super Admin Access Required',
-        'Only the Super Admin can reassign user departments.',
-        'error',
-      );
+    if (!isSuperAdminOperator) {
+      denyPermission('Reassign employee department', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5489,7 +5884,7 @@ export default function App() {
 
   const handleToggleMemberActive = (memberId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can change account status.', 'error');
+      denyPermission('Activate or deactivate user accounts', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5700,7 +6095,7 @@ export default function App() {
 
   const handleApproveUser = (memberId: string, assignedRole: Role) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can approve pending accounts.', 'error');
+      denyPermission('Approve pending user accounts', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5774,7 +6169,7 @@ export default function App() {
 
   const handleRejectUser = (memberId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can decline pending accounts.', 'error');
+      denyPermission('Reject pending user accounts', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5840,7 +6235,7 @@ export default function App() {
 
   const handleDeleteMember = (memberId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can delete user records.', 'error');
+      denyPermission('Delete user directory records', 'Super Admin');
       return;
     }
     const target = state.teamMembers.find((m) => m.id === memberId);
@@ -5929,6 +6324,7 @@ export default function App() {
 
   // Profile Digital Approval Sign-Off Title & Password Handlers
   const handleSaveSignOffTitle = (userId: string, signOffTitle: string) => {
+    if (!isApprovedUser) return;
     if (userId !== currentUser.id && !isSuperAdminOperator) {
       denyPermission('Update another employee sign-off title', 'Account Owner or Super Admin');
       return;
@@ -5972,6 +6368,7 @@ export default function App() {
       oooNote?: string;
     },
   ) => {
+    if (!isApprovedUser) return;
     if (userId !== currentUser.id && !isSuperAdminOperator) {
       denyPermission('Update another employee out-of-office status', 'Account Owner or Super Admin');
       return;
@@ -6178,7 +6575,7 @@ export default function App() {
     expiresAt?: string;
   }) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the Super Admin can publish official announcements.', 'error');
+      denyPermission('Publish official announcements', 'Super Admin');
       return;
     }
     const now = new Date().toISOString();
@@ -6810,7 +7207,7 @@ export default function App() {
 
   const handleStampMeeting = (meetingId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can digitally stamp MoMs.', 'error');
+      denyPermission('Digitally stamp meeting minutes', 'Super Admin');
       return;
     }
     const target = state.meetings.find((m) => m.id === meetingId);
@@ -7051,6 +7448,9 @@ export default function App() {
   }, [state.notifications, userPreferences.focusMode, currentUser.email, currentUser.role]);
 
   const handleUpdatePassword = async (newPassword: string, currentPassword?: string) => {
+    if (!isApprovedUser) {
+      throw new Error('Approved active account required before updating credentials.');
+    }
     await dataService.auth.updatePassword(newPassword, currentUser.email, currentPassword);
     const auditEntry = createAuditEvent(
       'AUTH-CREDENTIAL',
@@ -7068,6 +7468,9 @@ export default function App() {
 
   // Profile Picture Upload, Removal & Cloud Sync Recovery
   const handleUploadAvatar = async (file: File) => {
+    if (!isApprovedUser) {
+      throw new Error('Approved active account required to update profile picture.');
+    }
     const result = await dataService.profile.uploadAvatar(
       currentUser,
       file,
@@ -7139,6 +7542,7 @@ export default function App() {
   };
 
   const handleRemoveAvatar = async () => {
+    if (!isApprovedUser) return;
     const nextMembers = state.teamMembers.map((m) =>
       m.id === currentUser.id ||
       (currentUser.email &&
@@ -7432,7 +7836,7 @@ export default function App() {
     const target = state.corporateMails.find((m) => m.id === draftId);
     const selfLower = currentUser.email.trim().toLowerCase();
     if (!target || target.status !== 'draft' || target.fromEmail.trim().toLowerCase() !== selfLower) {
-      pushToast('Access Restricted', 'You can only delete your own personal mail drafts.', 'warning');
+      denyPermission('Delete another user mail draft', 'Draft Owner');
       return;
     }
     deletedMailIdsRef.current.add(draftId);
@@ -8471,7 +8875,7 @@ export default function App() {
 
   const handleStampVaultDocument = (docId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can digitally stamp Vault files.', 'error');
+      denyPermission('Digitally stamp Document Vault files', 'Super Admin');
       return;
     }
     const target = state.vaultDocuments.find((d) => d.id === docId);
@@ -8586,7 +8990,7 @@ export default function App() {
 
   const handleRestoreRecycleItem = (binId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can restore Recycle Bin items.', 'error');
+      denyPermission('Restore Recycle Bin items', 'Super Admin');
       return;
     }
     const binEntry = (state.recycleBin ?? []).find((b) => b.id === binId);
@@ -8673,7 +9077,7 @@ export default function App() {
 
   const handlePurgeRecycleItem = (binId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can permanently purge Recycle Bin items.', 'error');
+      denyPermission('Permanently purge Recycle Bin items', 'Super Admin');
       return;
     }
     const binEntry = (state.recycleBin ?? []).find((b) => b.id === binId);
@@ -8982,7 +9386,7 @@ export default function App() {
   // Super Admin Maker-Checker Approval & Rejection Handlers
   const handleApproveEditorChange = (changeId: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the Super Admin can approve Editor changes.', 'error');
+      denyPermission('Approve Editor Maker-Checker changes', 'Super Admin');
       return;
     }
     const chg = state.pendingEditorChanges.find((c) => c.id === changeId);
@@ -9527,7 +9931,7 @@ export default function App() {
 
   const handleRejectEditorChange = (changeId: string, reason?: string) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the Super Admin can reject Editor changes.', 'error');
+      denyPermission('Reject Editor Maker-Checker changes', 'Super Admin');
       return;
     }
     const chg = state.pendingEditorChanges.find((c) => c.id === changeId);
@@ -9735,8 +10139,24 @@ export default function App() {
       return;
     }
     const defaults = dataService.branding.resetSync();
-    setBranding(defaults);
-    void dataService.branding.saveCloud(defaults, currentUser.name).catch(handleCloudWriteError);
+    const preserved = dataService.branding.saveSync({
+      ...defaults,
+      teamChatEnabled: branding.teamChatEnabled ?? true,
+    });
+    setBranding(preserved);
+    const auditEntry = createAuditEvent(
+      'SYS-BRANDING',
+      'Team Updated',
+      `Restored default NexOps white-label branding, departments, and categories by ${currentUser.name}.`,
+    );
+    setState((prev) => ({
+      ...prev,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+    void Promise.all([
+      dataService.auditLogs.append(auditEntry),
+      dataService.branding.saveCloud(preserved, currentUser.name),
+    ]).catch(handleCloudWriteError);
     pushToast(
       'Branding Restored to Defaults',
       'Restored default NexOps Enterprise Hub branding, departments, and categories.',
@@ -9746,7 +10166,7 @@ export default function App() {
 
   const handleSaveShiftRosters = (nextRosters: Record<string, DepartmentShiftConfig>) => {
     if (!isSuperAdminOperator) {
-      pushToast('Super Admin Required', 'Only the verified Super Admin can edit department shift rosters.', 'error');
+      denyPermission('Edit department shift rosters', 'Super Admin');
       return;
     }
     const normalizedRosters = normalizeShiftRosters(nextRosters, branding.departments);
@@ -9873,8 +10293,9 @@ export default function App() {
 
   // Enterprise Calendar Event Handlers
   const handleSaveCalendarEvent = (event: CalendarEvent) => {
+    if (!isApprovedUser) return;
     if (currentUser.role !== 'Admin' && currentUser.role !== 'Editor') {
-      pushToast('Permission Required', 'Viewers have read-only access to the Calendar.', 'warning');
+      denyPermission('Create or edit Calendar events', 'Editor or Super Admin');
       return;
     }
     const isEdit = state.calendarEvents.some((ev) => ev.id === event.id);
@@ -9952,8 +10373,9 @@ export default function App() {
   };
 
   const handleDeleteCalendarEvent = (eventId: string) => {
+    if (!isApprovedUser) return;
     if (currentUser.role !== 'Admin' && currentUser.role !== 'Editor') {
-      pushToast('Permission Required', 'Viewers cannot delete calendar events.', 'warning');
+      denyPermission('Delete Calendar events', 'Editor or Super Admin');
       return;
     }
     const target = state.calendarEvents.find((ev) => ev.id === eventId);
@@ -10212,6 +10634,7 @@ export default function App() {
             focusMode={userPreferences.focusMode}
             onToggleFocusMode={handleToggleFocusMode}
             onClearFocusCatchUp={handleClearFocusCatchUp}
+            onOpenShortcuts={() => setShortcutsOverlayOpen(true)}
             teamChatEnabled={isTeamChatEnabled}
             onShareLink={(url, copied, customMessage) => {
               if (customMessage) {
@@ -11195,6 +11618,43 @@ export default function App() {
           </div>
         </div>
       )}
+      {pendingShortcutPrefix === 'g' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-5 left-1/2 z-[65] flex -translate-x-1/2 items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/95 px-3.5 py-2 text-xs text-slate-100 shadow-xl backdrop-blur-xs"
+        >
+          <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-slate-600 bg-slate-800 px-1.5 font-mono text-[11px] font-bold text-white">
+            G
+          </kbd>
+          <span className="text-slate-300">
+            then press <strong className="text-white">D</strong> Dashboard,{' '}
+            <strong className="text-white">R</strong> Requests,{' '}
+            <strong className="text-white">P</strong> Projects,{' '}
+            <strong className="text-white">C</strong> Calendar, or{' '}
+            <strong className="text-white">?</strong> for all
+          </span>
+        </div>
+      )}
+      <KeyboardShortcutsModal
+        open={shortcutsOverlayOpen}
+        onClose={() => setShortcutsOverlayOpen(false)}
+        onNavigateSection={(section) => {
+          setSelectedRequestId(null);
+          setMobileMenuOpen(false);
+          handleSelectSection(section);
+        }}
+        onOpenSearch={() => window.dispatchEvent(new CustomEvent('nexops:open-search'))}
+        onOpenCreateRequest={handleOpenBlankCreateModal}
+        canCreateRequests={hasWorkspacePermission(
+          currentUser.role,
+          currentUser.email,
+          state.permissionMatrix,
+          'create_requests',
+        )}
+        isSuperAdmin={isSuperAdminOperator}
+        teamChatEnabled={isTeamChatEnabled}
+      />
       {loadingOverlay}
     </div>
   );
