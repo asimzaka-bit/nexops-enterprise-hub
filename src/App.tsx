@@ -18,6 +18,7 @@ import {
   StartGoogleMeetPayload,
 } from './components/MailChatHubView';
 import { CreateMeetingPayload, MeetingsMomView } from './components/MeetingsMomView';
+import { NexOpsLoadingOverlay } from './components/NexOpsLoadingOverlay';
 import { NexOpsLogo } from './components/NexOpsLogo';
 import { OfficialReportModal } from './components/OfficialReportModal';
 import { OrgChartView } from './components/OrgChartView';
@@ -246,6 +247,69 @@ export default function App() {
     email: string;
   }>({ active: false, email: '' });
   const [welcomeStepPending, setWelcomeStepPending] = useState(false);
+  const [logoTransition, setLogoTransition] = useState<{
+    visible: boolean;
+    fading: boolean;
+    key: number;
+    label: string;
+  }>({
+    visible: false,
+    fading: false,
+    key: 0,
+    label: 'Loading NexOps Enterprise Hub...',
+  });
+  const transitionFadeTimerRef = useRef<number | null>(null);
+  const transitionHideTimerRef = useRef<number | null>(null);
+
+  const clearLogoTransition = useCallback(() => {
+    if (transitionFadeTimerRef.current !== null) {
+      window.clearTimeout(transitionFadeTimerRef.current);
+      transitionFadeTimerRef.current = null;
+    }
+    if (transitionHideTimerRef.current !== null) {
+      window.clearTimeout(transitionHideTimerRef.current);
+      transitionHideTimerRef.current = null;
+    }
+    setLogoTransition((prev) =>
+      prev.visible || prev.fading ? { ...prev, visible: false, fading: false } : prev,
+    );
+  }, []);
+
+  const triggerLogoTransition = useCallback(
+    (label = 'Loading NexOps Enterprise Hub...', durationMs = 2000) => {
+      if (transitionFadeTimerRef.current !== null) {
+        window.clearTimeout(transitionFadeTimerRef.current);
+        transitionFadeTimerRef.current = null;
+      }
+      if (transitionHideTimerRef.current !== null) {
+        window.clearTimeout(transitionHideTimerRef.current);
+        transitionHideTimerRef.current = null;
+      }
+      const fadeDelay = Math.max(0, durationMs - 200);
+      setLogoTransition((prev) => ({
+        visible: true,
+        fading: false,
+        key: prev.key + 1,
+        label,
+      }));
+      transitionFadeTimerRef.current = window.setTimeout(() => {
+        transitionFadeTimerRef.current = null;
+        setLogoTransition((prev) => (prev.visible ? { ...prev, fading: true } : prev));
+      }, fadeDelay);
+      transitionHideTimerRef.current = window.setTimeout(() => {
+        transitionHideTimerRef.current = null;
+        setLogoTransition((prev) => ({ ...prev, visible: false, fading: false }));
+      }, durationMs);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    triggerLogoTransition('Loading NexOps Enterprise Hub...', 2000);
+    return () => {
+      clearLogoTransition();
+    };
+  }, [triggerLogoTransition, clearLogoTransition]);
 
   const isDarkMode = themePreference === 'system' ? systemPrefersDark : themePreference === 'dark';
   const showLoginScreenGate = !authSession || !authSession.isAuthenticated || passwordRecoveryState.active;
@@ -484,12 +548,12 @@ export default function App() {
   const handleCloudWriteError = useCallback(
     (err: unknown) => {
       const message = extractSupabaseErrorMessage(err);
-      console.error('[NexOps Cloud Sync Error]', message);
+      console.warn('[NexOps Cloud Sync Fallback]', message);
       setLastSyncError(message);
+      setPendingSyncCount((prev) => prev + 1);
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setIsOnline(false);
         setDbConnected(false);
-        setPendingSyncCount((prev) => prev + 1);
         return;
       }
       pushToast('Cloud Sync Warning', message, 'warning');
@@ -639,6 +703,7 @@ export default function App() {
         if (isSigningInRef.current) return;
         applySupabaseUser(session.user, false);
       } else if (event === 'SIGNED_OUT') {
+        clearLogoTransition();
         setWelcomeStepPending(false);
         dataService.comms.purgeLocalCache();
         setLastSyncError(null);
@@ -808,12 +873,12 @@ export default function App() {
         }
       } catch (err) {
         const message = extractSupabaseErrorMessage(err);
-        console.error('[NexOps Cloud Sync Error] Full workspace sync failed:', message);
+        console.warn('[NexOps Cloud Sync Fallback] Full workspace sync deferred:', message);
         setDbConnected(false);
         setLastSyncError(message);
         setTableDiagnostics(dataService.getOfflineDiagnostics());
         if (showFeedbackToast) {
-          pushToast('Supabase Sync Failed', message, 'warning');
+          pushToast('Cloud Sync Deferred', message, 'warning');
         }
       } finally {
         setIsSyncing(false);
@@ -1070,6 +1135,18 @@ export default function App() {
     !showWelcomeScreen &&
     isDarkMode;
 
+  const loadingOverlay = (
+    <NexOpsLoadingOverlay
+      visible={logoTransition.visible}
+      fading={logoTransition.fading}
+      transitionKey={logoTransition.key}
+      label={logoTransition.label}
+      companyName={branding.companyName}
+      tagline={branding.tagline}
+      isDark={applyPostLoginDarkTheme}
+    />
+  );
+
   useEffect(() => {
     try {
       document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
@@ -1248,6 +1325,14 @@ export default function App() {
     branding.departments,
   ]);
 
+  const navigateWithLogoTransition = useCallback(
+    (section: NavSection) => {
+      clearLogoTransition();
+      setActiveSection(section);
+    },
+    [clearLogoTransition],
+  );
+
   const handleSelectSection = useCallback(
     (section: NavSection) => {
       if (
@@ -1266,9 +1351,9 @@ export default function App() {
         );
         return;
       }
-      setActiveSection(section);
+      navigateWithLogoTransition(section);
     },
-    [denyPermission, isSuperAdminOperator],
+    [denyPermission, isSuperAdminOperator, navigateWithLogoTransition],
   );
 
   useEffect(() => {
@@ -2321,6 +2406,7 @@ export default function App() {
         identityVerified: false,
       };
       dataService.auth.saveSessionSync(step1Session);
+      triggerLogoTransition('Preparing Workspace Verification...', 2000);
       setAuthSession(step1Session);
       if (user.role === 'Admin') {
         setIsAdminInitialized(true);
@@ -2405,6 +2491,7 @@ export default function App() {
         identityVerified: false,
       };
       dataService.auth.saveSessionSync(step1Session);
+      triggerLogoTransition('Preparing Workspace Verification...', 2000);
       setAuthSession(step1Session);
       if (user.role === 'Admin') {
         setIsAdminInitialized(true);
@@ -2806,6 +2893,7 @@ export default function App() {
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
     setGoogleAuthError(null);
+    clearLogoTransition();
     setWelcomeStepPending(false);
     setAuthSession(null);
     setSelectedRequestId(null);
@@ -2860,6 +2948,7 @@ export default function App() {
     setGoogleDisplayName(null);
     setGooglePhotoUrl(null);
     setGoogleAuthError(null);
+    clearLogoTransition();
     setWelcomeStepPending(false);
     setAuthSession(null);
     setSelectedRequestId(null);
@@ -3029,7 +3118,7 @@ export default function App() {
   const handleNavigateToQueue = (status: RequestStatus | 'All' = 'All') => {
     setStatusFilter(status);
     setOverdueOnly(false);
-    setActiveSection('requests');
+    navigateWithLogoTransition('requests');
   };
 
   // Maker-Checker Governance Helper for Editor Role
@@ -8699,7 +8788,7 @@ export default function App() {
       ),
     }));
     if (notification.requestId) {
-      setActiveSection('requests');
+      navigateWithLogoTransition('requests');
       setSelectedRequestId(notification.requestId);
     } else if (notification.targetSection) {
       if (
@@ -8718,14 +8807,14 @@ export default function App() {
         );
         return;
       }
-      setActiveSection(notification.targetSection);
+      navigateWithLogoTransition(notification.targetSection);
     }
   };
 
   const handleInspectRequestById = (requestId: string) => {
     const found = state.requests.find((r) => r.id === requestId);
     if (found) {
-      setActiveSection('requests');
+      navigateWithLogoTransition('requests');
       setSelectedRequestId(found.id);
     } else {
       pushToast('Request Not Found', `${requestId} is not present in the active queue.`, 'warning');
@@ -9748,7 +9837,7 @@ export default function App() {
     void Promise.all([
       dataService.auditLogs.append(auditEntry),
       dataService.branding.saveTeamChatEnabledCloud(enabled, currentUser.name),
-      dataService.branding.saveCloud(saved, currentUser.name),
+      dataService.branding.saveCloud(saved, currentUser.name).catch(() => {}),
     ])
       .then(() => {
         if (dataService.isSupabaseConfigured()) setDbConnected(true);
@@ -9965,6 +10054,7 @@ export default function App() {
           onBruteForceLockout={handleLogBruteForceLockout}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        {loadingOverlay}
       </>
     );
   }
@@ -9983,6 +10073,7 @@ export default function App() {
           onBackToLogin={handleSignOut}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        {loadingOverlay}
       </>
     );
   }
@@ -9998,6 +10089,7 @@ export default function App() {
           onSignOut={handleSignOut}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        {loadingOverlay}
       </>
     );
   }
@@ -10009,9 +10101,13 @@ export default function App() {
         <WelcomeScreen
           branding={branding}
           user={currentUser}
-          onContinue={() => setWelcomeStepPending(false)}
+          onContinue={() => {
+            setWelcomeStepPending(false);
+            triggerLogoTransition('Entering NexOps Enterprise Hub...', 2000);
+          }}
         />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        {loadingOverlay}
       </>
     );
   }
@@ -10291,9 +10387,9 @@ export default function App() {
                     onNavigateToOverdueQueue={() => {
                       setStatusFilter('All');
                       setOverdueOnly(true);
-                      setActiveSection('requests');
+                      navigateWithLogoTransition('requests');
                     }}
-                    onNavigateToProjects={() => setActiveSection('projects')}
+                    onNavigateToProjects={() => navigateWithLogoTransition('projects')}
                     onNavigateToSection={handleSelectSection}
                     onOpenExecutiveReport={() =>
                       setReportModalState({ open: true, requestId: null })
@@ -10439,7 +10535,7 @@ export default function App() {
                       setDepartmentFilter('All');
                       setPriorityFilter('All');
                       setOverdueOnly(false);
-                      setActiveSection('requests');
+                      navigateWithLogoTransition('requests');
                     }}
                   />
                 )}
@@ -10655,7 +10751,7 @@ export default function App() {
                     preferences={userPreferences}
                     onUpdatePreferences={handleUpdateUserPreferences}
                     onResetPreferences={handleResetUserPreferences}
-                    onOpenVault={() => setActiveSection('vault')}
+                    onOpenVault={() => navigateWithLogoTransition('vault')}
                     onUploadAvatar={handleUploadAvatar}
                     onRemoveAvatar={handleRemoveAvatar}
                     avatarSyncError={avatarSyncError}
@@ -10834,7 +10930,7 @@ export default function App() {
             onSendChatMessage={handleSendChatMessage}
             onMarkChatRoomRead={handleMarkChatRoomRead}
             onStartGoogleMeetSession={handleStartGoogleMeetSession}
-            onOpenFullHub={() => setActiveSection('mailchat')}
+            onOpenFullHub={() => navigateWithLogoTransition('mailchat')}
             teamChatEnabled={isTeamChatEnabled}
             viewport={viewport}
           />
@@ -11115,6 +11211,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {loadingOverlay}
     </div>
   );
 }

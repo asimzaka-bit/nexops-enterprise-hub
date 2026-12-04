@@ -245,6 +245,20 @@ html[data-density='comfortable'] main table td {
   will-change: transform;
 }
 
+@keyframes nexops-loading-sweep {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.nexops-loading-bar-sweep {
+  animation: nexops-loading-sweep 1.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -255,6 +269,11 @@ html[data-density='comfortable'] main table td {
   .nexops-3d-float-layer {
     animation: none !important;
     transform: none !important;
+  }
+
+  .nexops-loading-bar-sweep {
+    animation: none !important;
+    transform: scaleX(1) !important;
   }
 }
 

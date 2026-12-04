@@ -21,7 +21,6 @@ import {
   KeyRound,
   Landmark,
   Laptop,
-  LayoutGrid,
   Loader2,
   Lock,
   LogOut,
@@ -30,6 +29,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  MoreVertical,
   PenTool,
   RefreshCw,
   RotateCcw,
@@ -43,6 +43,7 @@ import {
   Trash2,
   Type,
   Upload,
+  X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { ViewportInfo } from '../hooks/useViewport';
@@ -141,20 +142,6 @@ interface UserSettingsViewProps {
   onToggleTeamChat?: (enabled: boolean) => void;
   viewport: ViewportInfo;
 }
-
-const SETTINGS_TABS: {
-  id: SettingsTabId;
-  label: string;
-  icon: typeof Settings;
-}[] = [
-  { id: 'all', label: 'All Sections', icon: LayoutGrid },
-  { id: 'appearance', label: 'Appearance', icon: Sun },
-  { id: 'typography', label: 'Typography', icon: Type },
-  { id: 'storage', label: 'Cloud Storage', icon: HardDrive },
-  { id: 'profile', label: 'Profile & Security', icon: ShieldCheck },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'regional', label: 'Regional & Device', icon: Globe },
-];
 
 const FONT_STYLE_OPTIONS: {
   id: FontStyleOption;
@@ -281,10 +268,9 @@ export function UserSettingsView({
   onToggleTeamChat,
   viewport,
 }: UserSettingsViewProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>('all');
-  const [activeMenuItem, setActiveMenuItem] = useState<SettingsMenuItemId | null>(null);
-  const [highlightedSectionId, setHighlightedSectionId] = useState<string | null>(null);
-  const highlightTimerRef = useRef<number | null>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsMenuItemId | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
   const [typographyExpanded, setTypographyExpanded] = useState(false);
   const isSuperAdmin = activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
@@ -364,16 +350,25 @@ export function UserSettingsView({
     });
   }, [vaultDocuments]);
 
-  const showSection = (tab: Exclude<SettingsTabId, 'all'>) =>
-    activeTab === 'all' || activeTab === tab;
-
   useEffect(() => {
-    return () => {
-      if (highlightTimerRef.current !== null) {
-        window.clearTimeout(highlightTimerRef.current);
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
       }
     };
-  }, []);
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const settingsMenuItems = useMemo(() => {
     const activeFontLabel =
@@ -503,28 +498,21 @@ export function UserSettingsView({
   ]);
 
   const handleSelectMenuItem = (item: (typeof settingsMenuItems)[number]) => {
-    setActiveMenuItem(item.id);
-    if (activeTab !== 'all' && activeTab !== item.tab) {
-      setActiveTab('all');
-    }
+    setSelectedSection(item.id);
+    setMenuOpen(false);
     if (item.id === 'appearance') {
       setAppearanceExpanded(true);
     } else if (item.id === 'typography') {
       setTypographyExpanded(true);
     }
-    if (highlightTimerRef.current !== null) {
-      window.clearTimeout(highlightTimerRef.current);
-    }
-    setHighlightedSectionId(item.targetId);
-    highlightTimerRef.current = window.setTimeout(() => {
-      setHighlightedSectionId(null);
-    }, 1600);
-
-    window.setTimeout(() => {
-      const targetEl = document.getElementById(item.targetId);
-      targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
   };
+
+  const effectiveSelectedSection: SettingsMenuItemId | null =
+    selectedSection === 'team_chat' && (!isSuperAdmin || !onToggleTeamChat)
+      ? null
+      : selectedSection === 'ooo' && !onSaveDelegation
+        ? null
+        : selectedSection;
 
   const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -648,9 +636,9 @@ export function UserSettingsView({
         : Laptop;
 
   return (
-    <div className="min-w-0 w-full max-w-full space-y-5 overflow-x-clip sm:space-y-6">
+    <div className="min-w-0 w-full max-w-full space-y-5 sm:space-y-6">
       {/* Page Hero Banner (Deep Navy #0F172A Branding) */}
-      <section className="rounded-xl border border-slate-800 bg-[#0F172A] p-4 text-white shadow-sm sm:p-6">
+      <section className="relative rounded-xl border border-slate-800 bg-[#0F172A] p-4 text-white shadow-sm sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 items-start gap-3.5">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-indigo-400/30 bg-indigo-500/20 text-indigo-300">
@@ -672,150 +660,163 @@ export function UserSettingsView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              onResetPreferences();
-              setWeatherCityInput('Lahore, Pakistan');
-            }}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Preferences</span>
-          </button>
-        </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onResetPreferences();
+                setWeatherCityInput('Lahore, Pakistan');
+              }}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 text-xs font-semibold whitespace-nowrap text-slate-200 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reset Preferences</span>
+            </button>
 
-        {/* Clean Responsive Tab Strip */}
-        <div
-          className="mt-5 flex flex-wrap gap-1.5 border-t border-slate-800 pt-4"
-          role="tablist"
-          aria-label="Settings Categories"
-        >
-          {SETTINGS_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
+            {/* Three-Dots (⋮) Trigger & Exclusive Blue Settings Menu Card */}
+            <div ref={menuContainerRef} className="relative">
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                  active
-                    ? 'bg-indigo-600 text-white shadow-xs'
-                    : 'border border-slate-700/80 bg-slate-900/60 text-slate-300 hover:bg-slate-800 hover:text-white'
+                id="settings-menu-button"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-controls="settings-blue-menu-card"
+                aria-label="Open Settings Menu"
+                title="Settings Menu"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors focus-visible:outline-2 focus-visible:outline-blue-400 ${
+                  menuOpen
+                    ? 'border-blue-300 bg-blue-600 text-white shadow-sm'
+                    : 'border-blue-400/50 bg-blue-600/90 text-white hover:bg-blue-500'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="whitespace-nowrap">{tab.label}</span>
+                <MoreVertical className="h-4 w-4" aria-hidden="true" />
               </button>
-            );
-          })}
+
+              {menuOpen && (
+                <div
+                  id="settings-blue-menu-card"
+                  role="menu"
+                  aria-label="Settings Menu"
+                  className="absolute top-full right-0 z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-blue-500 bg-blue-700 p-3 text-white shadow-2xl dark:border-blue-600 dark:bg-blue-900"
+                >
+                  <div className="flex items-center justify-between gap-2 border-b border-blue-500/60 pb-2.5 dark:border-blue-700/80">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-blue-400/50 bg-blue-800/80 text-white">
+                        <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="font-display text-xs font-bold tracking-tight text-white">
+                          Settings Menu
+                        </h2>
+                        <p className="truncate text-[11px] text-blue-100">
+                          Choose a section to configure
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMenuOpen(false)}
+                      aria-label="Close Settings Menu"
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-blue-100 transition-colors hover:bg-blue-600 hover:text-white focus-visible:outline-2 focus-visible:outline-white dark:hover:bg-blue-800"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <nav
+                    aria-label="Settings Menu Options"
+                    className="mt-2.5 max-h-[68vh] space-y-1 overflow-y-auto pr-0.5"
+                  >
+                    {settingsMenuItems.map((item) => {
+                      const Icon = item.icon;
+                      const isSelected = selectedSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleSelectMenuItem(item)}
+                          aria-current={isSelected ? 'true' : undefined}
+                          className={`group flex w-full items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-white ${
+                            isSelected
+                              ? 'border-white bg-white text-blue-950 shadow-xs'
+                              : 'border-transparent text-white hover:bg-blue-600/90 dark:hover:bg-blue-800/90'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Icon
+                              aria-hidden="true"
+                              className={`h-4 w-4 shrink-0 ${
+                                isSelected ? 'text-blue-700' : 'text-blue-100 group-hover:text-white'
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <span className="block truncate text-xs font-semibold">
+                                {item.label}
+                              </span>
+                              <span
+                                className={`block truncate text-[10px] ${
+                                  isSelected ? 'text-blue-700' : 'text-blue-100/90'
+                                }`}
+                              >
+                                {item.sublabel}
+                              </span>
+                            </div>
+                          </div>
+                          {item.statusPill && (
+                            <span
+                              className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                isSelected
+                                  ? teamChatEnabled
+                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                    : 'border-slate-300 bg-slate-100 text-slate-700'
+                                  : teamChatEnabled
+                                    ? 'border-emerald-300/60 bg-emerald-500/25 text-white'
+                                    : 'border-blue-400/50 bg-blue-800/80 text-blue-100'
+                              }`}
+                            >
+                              {item.statusPill}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Settings Body: Left-Side Menu Card + Right-Side Sections */}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        {/* Left-Side Settings Navigation Menu Card (Settings View Only) */}
-        <aside
-          aria-label="Settings Menu"
-          className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-20 lg:col-span-3"
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
-                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="font-display text-xs font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                  Settings Menu
-                </h2>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  Jump to section or control
-                </p>
-              </div>
+      {/* Main Settings Content Canvas (Clean by default until a section is chosen from the ⋮ Menu Card) */}
+      <div className="min-w-0 space-y-6">
+        {effectiveSelectedSection === null && (
+          <div
+            id="settings-empty-state"
+            className="flex min-h-[240px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white/70 px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/50"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+              <MoreVertical className="h-5 w-5" aria-hidden="true" />
             </div>
-            {activeTab !== 'all' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('all')}
-                className="shrink-0 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                All
-              </button>
-            )}
+            <h2 className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+              Select a Settings Section
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              Settings cards stay hidden by default to keep your workspace clean. Click the
+              three-dots (<span className="font-semibold text-slate-700 dark:text-slate-200">⋮</span>)
+              button above to open the blue Settings Menu Card and pick a section.
+            </p>
           </div>
+        )}
 
-          <nav aria-label="Settings Sections" className="mt-3 space-y-1">
-            {settingsMenuItems.map((item) => {
-              const Icon = item.icon;
-              const isSelected = activeMenuItem === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectMenuItem(item)}
-                  aria-current={isSelected ? 'location' : undefined}
-                  className={`group flex w-full items-center justify-between gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
-                    isSelected
-                      ? 'border-indigo-200 bg-indigo-50/90 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200'
-                      : 'border-transparent text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/60 dark:hover:text-white'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon
-                      aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 ${
-                        isSelected
-                          ? 'text-indigo-600 dark:text-indigo-400'
-                          : 'text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <span className="block truncate text-xs font-semibold">
-                        {item.label}
-                      </span>
-                      <span
-                        className={`block truncate text-[10px] ${
-                          isSelected
-                            ? 'text-indigo-600/80 dark:text-indigo-300/80'
-                            : 'text-slate-500 dark:text-slate-400'
-                        }`}
-                      >
-                        {item.sublabel}
-                      </span>
-                    </div>
-                  </div>
-                  {item.statusPill && (
-                    <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                        teamChatEnabled
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
-                          : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {item.statusPill}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </aside>
-
-        {/* Main Settings Content Column */}
-        <div className="min-w-0 space-y-6 lg:col-span-9">
         {/* 1. Appearance & Theme */}
-        {showSection('appearance') && (
+        {selectedSection === 'appearance' && (
           <section
             id="settings-section-appearance"
             aria-label="Appearance and Theme"
-            className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-              highlightedSectionId === 'settings-section-appearance'
-                ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                : 'border-slate-200 dark:border-slate-800'
-            }`}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div
               className={`flex flex-wrap items-center justify-between gap-2 ${
@@ -856,6 +857,15 @@ export function UserSettingsView({
                       appearanceExpanded ? 'rotate-180' : ''
                     }`}
                   />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Appearance & Theme"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
                 </button>
               </div>
             </div>
@@ -978,15 +988,11 @@ export function UserSettingsView({
         )}
 
         {/* 2. Typography & Font Style */}
-        {showSection('typography') && (
+        {selectedSection === 'typography' && (
           <section
             id="settings-section-typography"
             aria-label="Typography and Font Style"
-            className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-              highlightedSectionId === 'settings-section-typography'
-                ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                : 'border-slate-200 dark:border-slate-800'
-            }`}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div
               className={`flex flex-wrap items-center justify-between gap-2 ${
@@ -1037,6 +1043,15 @@ export function UserSettingsView({
                       typographyExpanded ? 'rotate-180' : ''
                     }`}
                   />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Typography & Font Style"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
                 </button>
               </div>
             </div>
@@ -1165,15 +1180,11 @@ export function UserSettingsView({
         )}
 
         {/* 3. Cloud Storage & Vault Quota */}
-        {showSection('storage') && (
+        {selectedSection === 'storage' && (
           <section
             id="settings-section-storage"
             aria-label="Cloud Storage and Vault Quota"
-            className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-              highlightedSectionId === 'settings-section-storage'
-                ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                : 'border-slate-200 dark:border-slate-800'
-            }`}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
@@ -1190,14 +1201,25 @@ export function UserSettingsView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
-              >
-                <FolderLock className="h-3.5 w-3.5" />
-                <span>Open Document Vault</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+                >
+                  <FolderLock className="h-3.5 w-3.5" />
+                  <span>Open Document Vault</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Cloud Storage & Vault Quota"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
+                </button>
+              </div>
             </div>
 
             {/* 10.0 GB Live Progress Bar */}
@@ -1282,15 +1304,11 @@ export function UserSettingsView({
         )}
 
         {/* 4. Profile & Account Security */}
-        {showSection('profile') && (
+        {selectedSection === 'profile' && (
           <section
             id="settings-section-profile"
             aria-label="Profile and Account Security"
-            className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-              highlightedSectionId === 'settings-section-profile'
-                ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                : 'border-slate-200 dark:border-slate-800'
-            }`}
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
@@ -1302,11 +1320,22 @@ export function UserSettingsView({
                     Profile &amp; Account Security
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Verified identity, profile photo, digital sign-off &amp; password controls
+                    Verified identity, profile photo &amp; digital sign-off credentials
                   </p>
                 </div>
               </div>
-              <RoleBadge role={activeRole} isSuperAdmin={isSuperAdmin} />
+              <div className="flex items-center gap-2">
+                <RoleBadge role={activeRole} isSuperAdmin={isSuperAdmin} />
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Profile & Account Security"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
+                </button>
+              </div>
             </div>
 
             {/* Profile Photo Upload */}
@@ -1444,70 +1473,6 @@ export function UserSettingsView({
               </div>
             </div>
 
-            {/* Primary Super Admin Only: Team Chat Workspace On/Off Control */}
-            {isSuperAdmin && onToggleTeamChat && (
-              <div
-                id="settings-section-team-chat"
-                className={`mt-4 scroll-mt-24 rounded-xl border bg-slate-50/70 p-4 transition-shadow dark:bg-slate-950/60 ${
-                  highlightedSectionId === 'settings-section-team-chat'
-                    ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                    : 'border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
-                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                          Team Chat
-                        </h3>
-                        <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300">
-                          Super Admin Only
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        Control availability of the floating Team Chat launcher and live chat panel across the workspace.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2.5">
-                    <span
-                      className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                        teamChatEnabled
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
-                          : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                      }`}
-                    >
-                      {teamChatEnabled ? 'On' : 'Off'}
-                    </span>
-                    <button
-                      type="button"
-                      id="superadmin-team-chat-toggle"
-                      role="switch"
-                      aria-checked={teamChatEnabled}
-                      aria-label="Team Chat"
-                      onClick={() => onToggleTeamChat(!teamChatEnabled)}
-                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
-                        teamChatEnabled
-                          ? 'border-indigo-600 bg-indigo-600'
-                          : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                          teamChatEnabled ? 'translate-x-5.5' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Digital Signature / Sign-Off Title */}
             <form
               onSubmit={handleSaveSignature}
@@ -1552,44 +1517,138 @@ export function UserSettingsView({
                 </p>
               )}
             </form>
+          </section>
+        )}
 
-            {/* Out-of-Office Coverage Mode */}
-            {onSaveDelegation && (
-              <div
-                id="settings-section-ooo"
-                className={`scroll-mt-24 rounded-xl transition-shadow ${
-                  highlightedSectionId === 'settings-section-ooo'
-                    ? 'ring-2 ring-indigo-500/40'
-                    : ''
-                }`}
+        {/* Primary Super Admin Only: Team Chat Workspace On/Off Control */}
+        {selectedSection === 'team_chat' && isSuperAdmin && onToggleTeamChat && (
+          <section
+            id="settings-section-team-chat"
+            aria-label="Team Chat Workspace Control"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                      Team Chat
+                    </h2>
+                    <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300">
+                      Super Admin Only
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Global availability for Team Chat launcher, top bar, and workspace navigation
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSection(null)}
+                aria-label="Close Team Chat Settings"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
               >
-                <SettingsOooCoverageCard
-                  currentUser={currentUser}
-                  teamMembers={teamMembers}
-                  onSaveDelegation={onSaveDelegation}
-                />
-              </div>
-            )}
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Close</span>
+              </button>
+            </div>
 
-            {/* Inline Change Password Form */}
-            <form
-              id="settings-section-password"
-              onSubmit={(e) => void handlePasswordSubmit(e)}
-              className={`mt-4 scroll-mt-24 rounded-xl border bg-white p-4 transition-shadow dark:bg-slate-950/50 ${
-                highlightedSectionId === 'settings-section-password'
-                  ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex items-center gap-1.5">
-                <KeyRound className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Change Password
-                </h3>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Workspace-Wide Team Chat Access
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  When turned off, the floating Team Chat button, chat drawer, and Team Chat controls in navigation and top bar are hidden for all users.
+                </p>
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                Requires at least 8 characters including 1 letter and 1 number
-              </p>
+
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                    teamChatEnabled
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {teamChatEnabled ? 'On' : 'Off'}
+                </span>
+                <button
+                  type="button"
+                  id="superadmin-team-chat-toggle"
+                  role="switch"
+                  aria-checked={teamChatEnabled}
+                  aria-label="Team Chat"
+                  onClick={() => onToggleTeamChat(!teamChatEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                    teamChatEnabled
+                      ? 'border-indigo-600 bg-indigo-600'
+                      : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      teamChatEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Out-of-Office Coverage Mode */}
+        {selectedSection === 'ooo' && onSaveDelegation && (
+          <section
+            id="settings-section-ooo"
+            aria-label="Out-of-Office Coverage"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <SettingsOooCoverageCard
+              currentUser={currentUser}
+              teamMembers={teamMembers}
+              onSaveDelegation={onSaveDelegation}
+              onClose={() => setSelectedSection(null)}
+            />
+          </section>
+        )}
+
+        {/* Change Password */}
+        {selectedSection === 'password' && (
+          <section
+            id="settings-section-password"
+            aria-label="Change Password"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <form onSubmit={(e) => void handlePasswordSubmit(e)}>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                      Change Password
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Requires at least 8 characters including 1 letter and 1 number
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Change Password"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
+                </button>
+              </div>
 
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
@@ -1743,30 +1802,48 @@ export function UserSettingsView({
                 </button>
               </div>
             </form>
+          </section>
+        )}
 
-            {/* Security & Session Status + Sign Out All Devices */}
-            <div
-              id="settings-section-security"
-              className={`mt-4 scroll-mt-24 rounded-xl border bg-slate-50/70 p-4 transition-shadow dark:bg-slate-950/60 ${
-                highlightedSectionId === 'settings-section-security'
-                  ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    Security &amp; Session Status
-                  </h3>
+        {/* Security & Session Status + Sign Out All Devices */}
+        {selectedSection === 'security' && (
+          <section
+            id="settings-section-security"
+            aria-label="Security and Session Status"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-400">
+                  <ShieldCheck className="h-4 w-4" />
                 </div>
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                    Security &amp; Session Status
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Active session details, idle lock policy &amp; device sign-out
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
                 <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300">
                   30m Idle Lock Active
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSection(null)}
+                  aria-label="Close Security & Session Status"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Close</span>
+                </button>
               </div>
+            </div>
 
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
                   <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
                     Verified Account
                   </p>
@@ -1774,7 +1851,7 @@ export function UserSettingsView({
                     {currentUser.email}
                   </p>
                 </div>
-                <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
                   <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
                     Active Role Tier
                   </p>
@@ -1782,7 +1859,7 @@ export function UserSettingsView({
                     {isSuperAdmin ? 'Super Admin (Employee 1)' : activeRole}
                   </p>
                 </div>
-                <div className="min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+                <div className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/60">
                   <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
                     Last Sign-In
                   </p>
@@ -1834,24 +1911,18 @@ export function UserSettingsView({
                   )}
                 </div>
               )}
-            </div>
           </section>
         )}
 
-        {/* 5 & 6 Additional Settings Sections */}
-        <div className="min-w-0 space-y-6">
-          {/* 5. Notifications & Workspace Alerts */}
-          {showSection('notifications') && (
-            <section
-              id="settings-section-notifications"
-              aria-label="Notifications and Workspace Alerts"
-              className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-                highlightedSectionId === 'settings-section-notifications'
-                  ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4 dark:border-slate-800">
+        {/* Notifications & Workspace Alerts */}
+        {selectedSection === 'notifications' && (
+          <section
+            id="settings-section-notifications"
+            aria-label="Notifications and Workspace Alerts"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-400">
                   <Bell className="h-4 w-4" />
                 </div>
@@ -1864,6 +1935,16 @@ export function UserSettingsView({
                   </p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSection(null)}
+                aria-label="Close Notifications & Workspace Alerts"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Close</span>
+              </button>
+            </div>
 
               {/* Focus / Do-Not-Disturb Mode & Smart Snooze */}
               {onToggleFocusMode && (
@@ -1954,18 +2035,15 @@ export function UserSettingsView({
             </section>
           )}
 
-          {/* 6. Regional, Weather & Device Info */}
-          {showSection('regional') && (
-            <section
-              id="settings-section-regional"
-              aria-label="Regional, Weather and Device Info"
-              className={`min-w-0 scroll-mt-24 rounded-xl border bg-white p-5 transition-shadow dark:bg-slate-900 sm:p-6 ${
-                highlightedSectionId === 'settings-section-regional'
-                  ? 'border-indigo-500 ring-2 ring-indigo-500/30 dark:border-indigo-400'
-                  : 'border-slate-200 dark:border-slate-800'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4 dark:border-slate-800">
+        {/* Regional, Weather & Device Info */}
+        {selectedSection === 'regional' && (
+          <section
+            id="settings-section-regional"
+            aria-label="Regional, Weather and Device Info"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-600 dark:border-sky-900/60 dark:bg-sky-950/60 dark:text-sky-400">
                   <Globe className="h-4 w-4" />
                 </div>
@@ -1978,6 +2056,16 @@ export function UserSettingsView({
                   </p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSection(null)}
+                aria-label="Close Regional & Device"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Close</span>
+              </button>
+            </div>
 
               {/* Default Weather City */}
               <form onSubmit={handleApplyWeatherCity} className="mt-4">
@@ -2172,9 +2260,7 @@ export function UserSettingsView({
                 </div>
               </div>
             </section>
-          )}
-        </div>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -2184,10 +2270,12 @@ function SettingsOooCoverageCard({
   currentUser,
   teamMembers,
   onSaveDelegation,
+  onClose,
 }: {
   currentUser: TeamMember;
   teamMembers: TeamMember[];
   onSaveDelegation: NonNullable<UserSettingsViewProps['onSaveDelegation']>;
+  onClose?: () => void;
 }) {
   const [outOfOffice, setOutOfOffice] = useState(Boolean(currentUser.outOfOffice));
   const [delegateId, setDelegateId] = useState(currentUser.delegateApproverId || '');
@@ -2248,27 +2336,40 @@ function SettingsOooCoverageCard({
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/50"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <CalendarOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-          <h3 className="text-xs font-bold text-slate-900 dark:text-slate-100">
-            Out-of-Office (OOO) Coverage Mode
-          </h3>
+    <form onSubmit={handleSubmit}>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-400">
+            <CalendarOff className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+              Out-of-Office (OOO) Coverage Mode
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Display your away window, handoff note, and optional backup colleague across the workspace.
+            </p>
+          </div>
         </div>
-        {activeOoo && (
-          <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
-            Active · {formatOooWindow(currentUser)}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {activeOoo && (
+            <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
+              Active · {formatOooWindow(currentUser)}
+            </span>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close Out-of-Office Coverage"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Close</span>
+            </button>
+          )}
+        </div>
       </div>
-      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-        Display your away window, handoff note, and optional backup colleague across Org Chart, Mail,
-        and Team Chat.
-      </p>
 
       <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/70">
         <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">

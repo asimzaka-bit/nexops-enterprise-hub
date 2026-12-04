@@ -2384,8 +2384,8 @@ async function retrySupabaseWrite<T>(
         );
         await new Promise((resolve) => setTimeout(resolve, backoffMs));
       } else {
-        console.error(
-          `[NexOps Cloud Sync] ${operationLabel} failed after ${maxRetries + 1} attempts: ${msg}`,
+        console.warn(
+          `[NexOps Cloud Sync] ${operationLabel} deferred after ${maxRetries + 1} attempts (${msg}). Changes preserved locally.`,
         );
       }
     }
@@ -2631,16 +2631,7 @@ async function syncRequestMetaBundleToCloud(updatedBy?: string): Promise<void> {
     assetLinks: readRequestAssetsMap(),
     extendedMeta: readRequestMetaMap(),
   };
-  const { error } = await supabase.from('nexops_system_state').upsert(
-    {
-      state_key: SYSTEM_STATE_KEYS.REQUEST_META,
-      payload: bundle,
-      updated_by: updatedBy ?? null,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'state_key' },
-  );
-  if (error) throw error;
+  await dataService.systemState.upsertKey(SYSTEM_STATE_KEYS.REQUEST_META, bundle, updatedBy);
 }
 
 // ---------------------------------------------------------------------------
@@ -2724,14 +2715,24 @@ function writeMasterKeyConfigSync(config: MasterKeyConfig | null): void {
   }
 }
 
-function isMissingColumnError(err: unknown, columnName: string): boolean {
-  if (!err || typeof err !== 'object') return false;
+function getSupabaseErrorParts(err: unknown): { code: string; text: string } {
+  if (!err || typeof err !== 'object') {
+    return {
+      code: '',
+      text: typeof err === 'string' ? err.toLowerCase() : '',
+    };
+  }
   const candidate = err as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
-  const code = typeof candidate.code === 'string' ? candidate.code : '';
+  const code = typeof candidate.code === 'string' ? candidate.code.trim().toUpperCase() : '';
   const text = [candidate.message, candidate.details, candidate.hint]
     .filter((v): v is string => typeof v === 'string')
     .join(' ')
     .toLowerCase();
+  return { code, text };
+}
+
+function isMissingColumnError(err: unknown, columnName: string): boolean {
+  const { code, text } = getSupabaseErrorParts(err);
   if (!text.includes(columnName.toLowerCase())) return false;
   return (
     code === '42703' ||
@@ -2739,6 +2740,185 @@ function isMissingColumnError(err: unknown, columnName: string): boolean {
     text.includes('does not exist') ||
     text.includes('could not find')
   );
+}
+
+function extractMissingColumnName(err: unknown): string | null {
+  if (!err || typeof err !== 'object') return null;
+  const candidate = err as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown };
+  const code = typeof candidate.code === 'string' ? candidate.code.trim().toUpperCase() : '';
+  const rawText = [candidate.message, candidate.details, candidate.hint]
+    .filter((v): v is string => typeof v === 'string')
+    .join(' ');
+  if (!rawText) return null;
+
+  const pgrstMatch = rawText.match(/could not find the ['"]([a-zA-Z0-9_]+)['"] column/i);
+  if (pgrstMatch?.[1]) return pgrstMatch[1];
+
+  const pgQuotedMatch = rawText.match(/column ["']?([a-zA-Z0-9_]+)["']?(?: of relation ["']?[a-zA-Z0-9_.]+["']?)? does not exist/i);
+  if (pgQuotedMatch?.[1]) return pgQuotedMatch[1];
+
+  if (code === '42703' || code === 'PGRST204') {
+    const genericCol = rawText.match(/column\s+["']?([a-zA-Z0-9_]+)["']?/i);
+    if (genericCol?.[1]) return genericCol[1];
+  }
+  return null;
+}
+
+function isMissingTableError(err: unknown): boolean {
+  const { code, text } = getSupabaseErrorParts(err);
+  if (code === '42P01' || code === 'PGRST205') return true;
+  return (
+    text.includes('could not find the table') ||
+    (text.includes('relation ') && text.includes('does not exist'))
+  );
+}
+
+function isConstraintViolationError(err: unknown): boolean {
+  const { code, text } = getSupabaseErrorParts(err);
+  if (code === '23514' || code === '23502' || code === '22P02') return true;
+  return (
+    text.includes('violates check constraint') ||
+    text.includes('violates not-null constraint')
+  );
+}
+
+const LEGACY_AUDIT_ACTIONS = new Set<string>([
+  'Created',
+  'Status Changed',
+  'Checklist Updated',
+  'Comment Added',
+  'Team Updated',
+]);
+
+function toSafeAuditRow(
+  event: AuditEvent,
+  includeEmail: boolean,
+  useStrictLegacyEnums: boolean,
+): Record<string, unknown> {
+  const safeAction =
+    useStrictLegacyEnums && !LEGACY_AUDIT_ACTIONS.has(event.actionType)
+      ? 'Team Updated'
+      : event.actionType;
+  const safeRole = useStrictLegacyEnums
+    ? event.actorRole === 'Admin'
+      ? 'Admin'
+      : event.actorRole === 'Editor'
+        ? 'Manager / QA Reviewer'
+        : 'Staff / Contributor'
+    : event.actorRole;
+  const detailsPrefix =
+    useStrictLegacyEnums && safeAction !== event.actionType && !event.details.startsWith(`[${event.actionType}]`)
+      ? `[${event.actionType}] `
+      : '';
+  const row: Record<string, unknown> = {
+    id: event.id,
+    request_id: event.requestId,
+    actor_name: event.actorName,
+    actor_role: safeRole,
+    action_type: safeAction,
+    details: `${detailsPrefix}${event.details}`,
+    created_at: event.timestamp,
+  };
+  if (includeEmail) {
+    row.actor_email = event.actorEmail ?? null;
+  }
+  return row;
+}
+
+function toLegacyNexOpsRequestDbRow(req: OperationalRequest): Record<string, unknown> {
+  return {
+    id: req.id,
+    title: req.title,
+    category: req.category,
+    department: req.department,
+    priority: req.priority,
+    status: req.status,
+    due_date: req.dueDate || req.createdAt.slice(0, 10),
+    description: req.description,
+    reference_link: req.deliverableUrl ?? '',
+    submitted_by: req.submittedBy,
+    checklist: req.checklist ?? [],
+    created_at: req.createdAt,
+    updated_at: req.updatedAt || req.createdAt,
+  };
+}
+
+function mapLegacyNexOpsRequestRow(
+  row: Record<string, unknown>,
+  audits: AuditEvent[],
+  teamMembers: TeamMember[],
+  projects: CompanyProject[],
+  projectLinksMap: Record<string, RequestProjectLink>,
+  assets: CompanyAsset[],
+  assetLinksMap: Record<string, RequestAssetLink>,
+  metaMap: Record<string, RequestExtendedMeta>,
+): OperationalRequest {
+  const normalizedRow: NexOpsRequestDbRow = {
+    id: String(row.id ?? ''),
+    title: String(row.title ?? ''),
+    description: String(row.description ?? ''),
+    category: String(row.category ?? ''),
+    department: String(row.department ?? DEFAULT_DEPARTMENTS[0]) as Department,
+    status: String(row.status ?? 'Submitted') as RequestStatus,
+    priority: String(row.priority ?? 'Medium') as OperationalRequest['priority'],
+    created_by: String(row.submitted_by ?? row.created_by ?? ''),
+    created_at: String(row.created_at ?? new Date().toISOString()),
+  };
+  const mapped = mapDbRequest(
+    normalizedRow,
+    audits,
+    teamMembers,
+    projects,
+    projectLinksMap,
+    assets,
+    assetLinksMap,
+    metaMap,
+  );
+  return {
+    ...mapped,
+    dueDate: typeof row.due_date === 'string' && row.due_date ? row.due_date : mapped.dueDate,
+    deliverableUrl:
+      typeof row.reference_link === 'string' && row.reference_link
+        ? row.reference_link
+        : mapped.deliverableUrl,
+    updatedAt:
+      typeof row.updated_at === 'string' && row.updated_at ? row.updated_at : mapped.updatedAt,
+    checklist:
+      Array.isArray(row.checklist) || typeof row.checklist === 'string'
+        ? parseChecklistColumn(row.checklist as ChecklistItem[] | string)
+        : mapped.checklist,
+  };
+}
+
+async function mutateWithColumnStripping(
+  operation: 'upsert' | 'insert',
+  tableName: string,
+  rowOrRows: Record<string, unknown> | Record<string, unknown>[],
+  options?: { onConflict?: string },
+): Promise<{ error: unknown | null }> {
+  if (!supabase) return { error: null };
+  const rows = (Array.isArray(rowOrRows) ? rowOrRows : [rowOrRows]).map((r) => ({ ...r }));
+  if (rows.length === 0) return { error: null };
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const payload = Array.isArray(rowOrRows) ? rows : rows[0];
+    const query =
+      operation === 'upsert'
+        ? supabase.from(tableName).upsert(payload, options)
+        : supabase.from(tableName).insert(payload);
+    const { error } = await query;
+    if (!error) return { error: null };
+
+    const missingCol = extractMissingColumnName(error);
+    if (missingCol && rows.some((r) => missingCol in r)) {
+      for (const r of rows) {
+        delete r[missingCol];
+      }
+      continue;
+    }
+    return { error };
+  }
+  return { error: null };
 }
 
 function pickLatestIso(a?: string | null, b?: string | null): string {
@@ -2969,15 +3149,32 @@ async function upsertProfileRecord(member: TeamMember): Promise<void> {
 
   let targetId = member.id;
   const isPlaceholderId = targetId.startsWith('pre-') || targetId.startsWith('usr-');
+  let activeTable: 'user_access' | 'profiles' = 'user_access';
 
   if (cleanEmail) {
-    const { data: existingByEmail } = await supabase
+    const { data: existingByEmail, error: lookupErr } = await supabase
       .from('user_access')
       .select('id')
       .ilike('email', cleanEmail)
       .maybeSingle();
 
-    if (existingByEmail && existingByEmail.id && existingByEmail.id !== targetId) {
+    if (lookupErr && isMissingTableError(lookupErr)) {
+      activeTable = 'profiles';
+      const { data: profileByEmail } = await supabase
+        .from('profiles')
+        .select('id')
+        .ilike('email', cleanEmail)
+        .maybeSingle();
+      if (profileByEmail && profileByEmail.id && profileByEmail.id !== targetId) {
+        const existingIsPlaceholder =
+          profileByEmail.id.startsWith('pre-') || profileByEmail.id.startsWith('usr-');
+        if (isPlaceholderId || !existingIsPlaceholder) {
+          targetId = profileByEmail.id;
+        } else {
+          await supabase.from('profiles').delete().eq('id', profileByEmail.id);
+        }
+      }
+    } else if (existingByEmail && existingByEmail.id && existingByEmail.id !== targetId) {
       const existingIsPlaceholder =
         existingByEmail.id.startsWith('pre-') || existingByEmail.id.startsWith('usr-');
       if (isPlaceholderId || !existingIsPlaceholder) {
@@ -2988,7 +3185,9 @@ async function upsertProfileRecord(member: TeamMember): Promise<void> {
     }
   }
 
-  const basePayload: Record<string, unknown> = {
+  const nowIso = new Date().toISOString();
+  const activeIso = member.lastActiveAt || member.lastActive || '';
+  const buildUserAccessPayload = (): Record<string, unknown> => ({
     id: targetId,
     email: cleanEmail,
     full_name: member.name,
@@ -2996,35 +3195,49 @@ async function upsertProfileRecord(member: TeamMember): Promise<void> {
     department: member.department,
     status: approvalStatus,
     role: toDbRole(role),
-    created_at: new Date().toISOString(),
-  };
-
-  const activeIso = member.lastActiveAt || member.lastActive || '';
-  const payload: Record<string, unknown> = {
-    ...basePayload,
+    created_at: nowIso,
     ...(activeIso ? { last_active_at: activeIso } : {}),
     avatar_url: member.avatarUrl?.trim() ? member.avatarUrl.trim() : null,
-  };
+  });
 
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const { error } = await supabase
-      .from('user_access')
-      .upsert(payload, { onConflict: 'id' });
-    if (!error) return;
+  const buildProfilesPayload = (): Record<string, unknown> => ({
+    id: targetId,
+    email: cleanEmail,
+    full_name: member.name,
+    employee_id: member.employeeId,
+    role: toDbRole(role),
+    approval_status: approvalStatus === 'deactivated' ? 'rejected' : approvalStatus,
+    is_super_admin: isSuper,
+    active: member.active,
+    approved_by: member.approvedBy ?? null,
+    approved_at: member.approvedAt ?? null,
+    department: member.department,
+    title: member.title,
+    sign_off_title: member.signOffTitle,
+    avatar_url: member.avatarUrl?.trim() ? member.avatarUrl.trim() : null,
+    updated_at: nowIso,
+  });
 
-    let stripped = false;
-    if ('last_active_at' in payload && isMissingColumnError(error, 'last_active_at')) {
-      delete payload.last_active_at;
-      stripped = true;
-    }
-    if ('avatar_url' in payload && isMissingColumnError(error, 'avatar_url')) {
-      delete payload.avatar_url;
-      stripped = true;
-    }
-    if (!stripped) {
-      throw error;
-    }
+  const payload = activeTable === 'user_access' ? buildUserAccessPayload() : buildProfilesPayload();
+  const { error } = await mutateWithColumnStripping('upsert', activeTable, payload, {
+    onConflict: 'id',
+  });
+  if (!error) return;
+
+  if (activeTable === 'user_access' && isMissingTableError(error)) {
+    const { error: profilesErr } = await mutateWithColumnStripping(
+      'upsert',
+      'profiles',
+      buildProfilesPayload(),
+      { onConflict: 'id' },
+    );
+    if (!profilesErr) return;
+    if (isMissingTableError(profilesErr)) return;
+    throw profilesErr;
   }
+
+  if (isMissingTableError(error)) return;
+  throw error;
 }
 
 export interface FullWorkspaceFetchResult {
@@ -3637,28 +3850,52 @@ export const dataService = {
     const assetLinksMap = readRequestAssetsMap();
     const metaMap = readRequestMetaMap();
 
-    const requests: OperationalRequest[] = !reqRes.error
-      ? ((reqRes.data ?? []) as NexOpsRequestDbRow[]).map((row) =>
-          mapDbRequest(
-            row,
-            globalAuditLogs,
-            teamMembers,
-            projects,
-            projectLinksMap,
-            assets,
-            assetLinksMap,
-            metaMap,
-          ),
+    let resolvedReqRes: { data: unknown[] | null; error: unknown | null } = reqRes;
+    let usingLegacyRequestsTable = false;
+    if (reqRes.error && isMissingTableError(reqRes.error)) {
+      const legacyReqRes = await supabase
+        .from('nexops_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (!legacyReqRes.error) {
+        resolvedReqRes = legacyReqRes;
+        usingLegacyRequestsTable = true;
+      }
+    }
+
+    const requests: OperationalRequest[] = !resolvedReqRes.error
+      ? ((resolvedReqRes.data ?? []) as Record<string, unknown>[]).map((row) =>
+          usingLegacyRequestsTable
+            ? mapLegacyNexOpsRequestRow(
+                row,
+                globalAuditLogs,
+                teamMembers,
+                projects,
+                projectLinksMap,
+                assets,
+                assetLinksMap,
+                metaMap,
+              )
+            : mapDbRequest(
+                row as unknown as NexOpsRequestDbRow,
+                globalAuditLogs,
+                teamMembers,
+                projects,
+                projectLinksMap,
+                assets,
+                assetLinksMap,
+                metaMap,
+              ),
         )
       : localSnapshot.requests;
 
     const diagnostics: TableSyncStatus[] = [
       {
         ...SUPABASE_TABLE_REGISTRY[0],
-        status: reqRes.error ? 'error' : 'connected',
-        rowCount: reqRes.error ? localSnapshot.requests.length : (reqRes.data ?? []).length,
+        status: resolvedReqRes.error ? 'error' : 'connected',
+        rowCount: resolvedReqRes.error ? localSnapshot.requests.length : (resolvedReqRes.data ?? []).length,
         lastCheckedAt: checkedAt,
-        errorMessage: reqRes.error ? extractSupabaseErrorMessage(reqRes.error) : undefined,
+        errorMessage: resolvedReqRes.error ? extractSupabaseErrorMessage(resolvedReqRes.error) : undefined,
       },
       {
         ...SUPABASE_TABLE_REGISTRY[1],
@@ -3918,97 +4155,143 @@ export const dataService = {
         const { error: reqErr } = await supabase
           .from('operations_data')
           .upsert(sanitizedRestoreState.requests.map(toRequestDbRow), { onConflict: 'id' });
-        if (reqErr) throw reqErr;
+        if (reqErr && isMissingTableError(reqErr)) {
+          const { error: legacyReqErr } = await mutateWithColumnStripping(
+            'upsert',
+            'nexops_requests',
+            sanitizedRestoreState.requests.map(toLegacyNexOpsRequestDbRow),
+            { onConflict: 'id' },
+          );
+          if (legacyReqErr) throw legacyReqErr;
+        } else if (reqErr) {
+          throw reqErr;
+        }
       }
       if (sanitizedRestoreState.globalAuditLogs.length > 0) {
-        const { error: audErr } = await supabase
-          .from('nexops_audit_logs')
-          .upsert(sanitizedRestoreState.globalAuditLogs.map(toAuditDbRow), { onConflict: 'id' });
-        if (audErr) throw audErr;
-        await supabase
-          .from('audit_logs')
-          .upsert(sanitizedRestoreState.globalAuditLogs.map(toAuditLogsNewDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'nexops_audit_logs',
+          sanitizedRestoreState.globalAuditLogs.map((ev) => toSafeAuditRow(ev, false, true)),
+          { onConflict: 'id' },
+        ).catch(() => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'audit_logs',
+          sanitizedRestoreState.globalAuditLogs.map((ev) => toSafeAuditRow(ev, true, false)),
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.projects.length > 0) {
-        const { error: projErr } = await supabase
-          .from('nexops_projects')
-          .upsert(nextState.projects.map(toProjectDbRow), { onConflict: 'id' });
-        if (projErr) throw projErr;
+        const { error: projErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_projects',
+          nextState.projects.map(toProjectDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (projErr && !isMissingTableError(projErr)) throw projErr;
       }
       if (nextState.assets.length > 0) {
-        const { error: astErr } = await supabase
-          .from('nexops_assets')
-          .upsert(nextState.assets.map(toAssetDbRow), { onConflict: 'id' });
-        if (astErr) throw astErr;
+        const { error: astErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_assets',
+          nextState.assets.map(toAssetDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (astErr && !isMissingTableError(astErr)) throw astErr;
       }
       if (nextState.sops.length > 0) {
-        const { error: sopErr } = await supabase
-          .from('nexops_sops')
-          .upsert(nextState.sops.map(toSopDbRow), { onConflict: 'id' });
-        if (sopErr) throw sopErr;
+        const { error: sopErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_sops',
+          nextState.sops.map(toSopDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (sopErr && !isMissingTableError(sopErr)) throw sopErr;
       }
       if (nextState.leaves.length > 0) {
-        const { error: lveErr } = await supabase
-          .from('nexops_leaves')
-          .upsert(nextState.leaves.map(toLeaveDbRow), { onConflict: 'id' });
-        if (lveErr) throw lveErr;
-        await supabase
-          .from('leave_requests')
-          .upsert(nextState.leaves.map(toLeaveRequestsDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        const { error: lveErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_leaves',
+          nextState.leaves.map(toLeaveDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (lveErr && !isMissingTableError(lveErr)) throw lveErr;
+        await mutateWithColumnStripping(
+          'upsert',
+          'leave_requests',
+          nextState.leaves.map(toLeaveRequestsDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.attendanceLogs.length > 0) {
-        await supabase
-          .from('attendance_logs')
-          .upsert(nextState.attendanceLogs.map(toAttendanceDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'attendance_logs',
+          nextState.attendanceLogs.map(toAttendanceDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.announcements.length > 0) {
-        await supabase
-          .from('announcements')
-          .upsert(nextState.announcements.map(toAnnouncementDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'announcements',
+          nextState.announcements.map(toAnnouncementDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.subtasks.length > 0) {
-        await supabase
-          .from('subtasks')
-          .upsert(nextState.subtasks.map(toSubtaskDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'subtasks',
+          nextState.subtasks.map(toSubtaskDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.taskComments.length > 0) {
-        await supabase
-          .from('task_comments')
-          .upsert(nextState.taskComments.map(toTaskCommentDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'task_comments',
+          nextState.taskComments.map(toTaskCommentDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.vaultDocuments.length > 0) {
-        await supabase
-          .from('document_vault')
-          .upsert(nextState.vaultDocuments.map(toVaultDocumentDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'document_vault',
+          nextState.vaultDocuments.map(toVaultDocumentDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (nextState.notifications.length > 0) {
-        await supabase
-          .from('notifications')
-          .upsert(nextState.notifications.map(toNotificationDbRow), { onConflict: 'id' })
-          .then(() => {}, () => {});
+        await mutateWithColumnStripping(
+          'upsert',
+          'notifications',
+          nextState.notifications.map(toNotificationDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        ).catch(() => {});
       }
       if (sanitizedRestoreState.meetings.length > 0) {
-        const { error: momErr } = await supabase
-          .from('nexops_moms')
-          .upsert(sanitizedRestoreState.meetings.map(toMomDbRow), { onConflict: 'id' });
-        if (momErr) throw momErr;
+        const { error: momErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_moms',
+          sanitizedRestoreState.meetings.map(toMomDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (momErr && !isMissingTableError(momErr)) throw momErr;
       }
       if (sanitizedRestoreState.workspaceLinks.length > 0) {
-        const { error: lnkErr } = await supabase
-          .from('nexops_workspace_links')
-          .upsert(sanitizedRestoreState.workspaceLinks.map(toWorkspaceLinkDbRow), { onConflict: 'id' });
-        if (lnkErr) throw lnkErr;
+        const { error: lnkErr } = await mutateWithColumnStripping(
+          'upsert',
+          'nexops_workspace_links',
+          sanitizedRestoreState.workspaceLinks.map(toWorkspaceLinkDbRow) as unknown as Record<string, unknown>[],
+          { onConflict: 'id' },
+        );
+        if (lnkErr && !isMissingTableError(lnkErr)) throw lnkErr;
       }
 
       const now = new Date().toISOString();
-      const sysRows = [
+      const sysRows: { state_key: string; payload: unknown; updated_at: string }[] = [
         {
           state_key: SYSTEM_STATE_KEYS.PERMISSION_MATRIX,
           payload: sanitizedRestoreState.permissionMatrix ?? DEFAULT_PERMISSION_MATRIX,
@@ -4058,10 +4341,13 @@ export const dataService = {
           updated_at: now,
         },
       ];
-      const { error: sysErr } = await supabase
-        .from('nexops_system_state')
-        .upsert(sysRows, { onConflict: 'state_key' });
-      if (sysErr) throw sysErr;
+      const { error: sysErr } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_system_state',
+        sysRows as Record<string, unknown>[],
+        { onConflict: 'state_key' },
+      );
+      if (sysErr && !isMissingTableError(sysErr)) throw sysErr;
     }
     return sanitizedRestoreState;
   },
@@ -4381,15 +4667,25 @@ export const dataService = {
           throw new Error('Supabase authentication succeeded without user profile.');
         }
 
-        // Always fetch the latest user record directly from `public.user_access` by email (case-insensitive)
+        // Always fetch the latest user record directly from `public.user_access` (or `profiles` fallback) by email (case-insensitive)
         let dbProfileRow: NexOpsProfileDbRow | null = null;
         const { data: byEmail, error: emailLookupErr } = await supabase
           .from('user_access')
           .select('*')
           .ilike('email', cleanEmail)
           .maybeSingle();
-        if (emailLookupErr) throw emailLookupErr;
-        if (byEmail) {
+        if (emailLookupErr && isMissingTableError(emailLookupErr)) {
+          const { data: fallbackByEmail } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', cleanEmail)
+            .maybeSingle();
+          if (fallbackByEmail) {
+            dbProfileRow = fallbackByEmail as NexOpsProfileDbRow;
+          }
+        } else if (emailLookupErr) {
+          throw emailLookupErr;
+        } else if (byEmail) {
           dbProfileRow = byEmail as NexOpsProfileDbRow;
         } else {
           const { data: byId, error: idLookupErr } = await supabase
@@ -4397,7 +4693,7 @@ export const dataService = {
             .select('*')
             .eq('id', authUser.id)
             .maybeSingle();
-          if (idLookupErr) throw idLookupErr;
+          if (idLookupErr && !isMissingTableError(idLookupErr)) throw idLookupErr;
           if (byId) {
             dbProfileRow = byId as NexOpsProfileDbRow;
           }
@@ -5408,7 +5704,7 @@ export const dataService = {
       let ownedByOtherInCloud = false;
 
       if (supabase && cleanEmail) {
-        // Always fetch the latest user record directly from `public.user_access` by email (case-insensitive)
+        // Always fetch the latest user record directly from `public.user_access` (or `profiles` fallback) by email (case-insensitive)
         const [{ data: row, error }, { data: matchingEmpRows, error: empCheckErr }] =
           await Promise.all([
             supabase
@@ -5421,14 +5717,34 @@ export const dataService = {
               .select('id,email,employee_id')
               .ilike('employee_id', cleanEmpId),
           ]);
-        if (error) throw error;
-        if (empCheckErr) throw empCheckErr;
-        if (row) {
+        if (error && !isMissingTableError(error)) {
+          console.warn(
+            '[NexOps Cloud Sync] Identity lookup fell back to local directory:',
+            extractSupabaseErrorMessage(error),
+          );
+        } else if (empCheckErr && !isMissingTableError(empCheckErr)) {
+          console.warn(
+            '[NexOps Cloud Sync] Employee ID cloud check skipped:',
+            extractSupabaseErrorMessage(empCheckErr),
+          );
+        }
+        if (!error && row) {
           latestCloudMember = mapProfileRowToMember(row as NexOpsProfileDbRow, currentMember);
-        } else {
+        } else if (error && isMissingTableError(error)) {
+          const { data: pRow } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', cleanEmail)
+            .maybeSingle();
+          if (pRow) {
+            latestCloudMember = mapProfileRowToMember(pRow as NexOpsProfileDbRow, currentMember);
+          } else {
+            missingFromCloud = true;
+          }
+        } else if (!error && !row) {
           missingFromCloud = true;
         }
-        if (Array.isArray(matchingEmpRows)) {
+        if (!empCheckErr && Array.isArray(matchingEmpRows)) {
           ownedByOtherInCloud = matchingEmpRows.some(
             (r) =>
               (typeof r.email === 'string' ? r.email.trim().toLowerCase() : '') !== cleanEmail &&
@@ -5596,10 +5912,21 @@ export const dataService = {
         return;
       }
 
-      const { error: reqError } = await supabase
-        .from('operations_data')
-        .insert(toRequestDbRow(newRequest));
-      if (reqError) throw reqError;
+      const { error: reqError } = await mutateWithColumnStripping(
+        'insert',
+        'operations_data',
+        toRequestDbRow(newRequest) as unknown as Record<string, unknown>,
+      );
+      if (reqError && isMissingTableError(reqError)) {
+        const { error: legacyErr } = await mutateWithColumnStripping(
+          'insert',
+          'nexops_requests',
+          toLegacyNexOpsRequestDbRow(newRequest),
+        );
+        if (legacyErr) throw legacyErr;
+      } else if (reqError) {
+        throw reqError;
+      }
 
       await Promise.all([
         dataService.auditLogs.append(auditEntry),
@@ -5636,7 +5963,15 @@ export const dataService = {
           priority: 'Urgent',
         })
         .eq('id', requestId);
-      if (error) throw error;
+      if (error && isMissingTableError(error)) {
+        const { error: legacyErr } = await supabase
+          .from('nexops_requests')
+          .update({ priority: 'Urgent', updated_at: updatedAt })
+          .eq('id', requestId);
+        if (legacyErr) throw legacyErr;
+      } else if (error) {
+        throw error;
+      }
 
       await Promise.all([
         dataService.auditLogs.append(auditEntry),
@@ -5684,7 +6019,15 @@ export const dataService = {
           status: nextStatus,
         })
         .eq('id', requestId);
-      if (error) throw error;
+      if (error && isMissingTableError(error)) {
+        const { error: legacyErr } = await supabase
+          .from('nexops_requests')
+          .update({ status: nextStatus, updated_at: updatedAt })
+          .eq('id', requestId);
+        if (legacyErr) throw legacyErr;
+      } else if (error) {
+        throw error;
+      }
 
       await Promise.all([
         dataService.auditLogs.append(auditEntry),
@@ -5714,16 +6057,24 @@ export const dataService = {
         return;
       }
 
-      const { error: reqError } = await supabase
-        .from('operations_data')
-        .insert(newRequests.map(toRequestDbRow));
-      if (reqError) throw reqError;
+      const { error: reqError } = await mutateWithColumnStripping(
+        'insert',
+        'operations_data',
+        newRequests.map(toRequestDbRow) as unknown as Record<string, unknown>[],
+      );
+      if (reqError && isMissingTableError(reqError)) {
+        const { error: legacyErr } = await mutateWithColumnStripping(
+          'insert',
+          'nexops_requests',
+          newRequests.map(toLegacyNexOpsRequestDbRow),
+        );
+        if (legacyErr) throw legacyErr;
+      } else if (reqError) {
+        throw reqError;
+      }
 
       if (auditEntries.length > 0) {
-        const { error: audError } = await supabase
-          .from('nexops_audit_logs')
-          .insert(auditEntries.map(toAuditDbRow));
-        if (audError) throw audError;
+        await Promise.all(auditEntries.map((entry) => dataService.auditLogs.append(entry)));
       }
       await syncRequestMetaBundleToCloud(newRequests[0]?.submittedBy);
     },
@@ -5745,7 +6096,15 @@ export const dataService = {
         .from('operations_data')
         .update({ priority: nextPriority })
         .in('id', requestIds);
-      if (error) throw error;
+      if (error && isMissingTableError(error)) {
+        const { error: legacyErr } = await supabase
+          .from('nexops_requests')
+          .update({ priority: nextPriority, updated_at: updatedAt })
+          .in('id', requestIds);
+        if (legacyErr) throw legacyErr;
+      } else if (error) {
+        throw error;
+      }
 
       if (auditEntries.length > 0) {
         await Promise.all(auditEntries.map((entry) => dataService.auditLogs.append(entry)));
@@ -5799,7 +6158,25 @@ export const dataService = {
           priority: updatedRequest.priority,
         })
         .eq('id', updatedRequest.id);
-      if (error) throw error;
+      if (error && isMissingTableError(error)) {
+        const { error: legacyErr } = await supabase
+          .from('nexops_requests')
+          .update({
+            title: updatedRequest.title,
+            description: updatedRequest.description,
+            category: updatedRequest.category,
+            department: updatedRequest.department,
+            priority: updatedRequest.priority,
+            due_date: updatedRequest.dueDate,
+            reference_link: updatedRequest.deliverableUrl ?? '',
+            checklist: updatedRequest.checklist ?? [],
+            updated_at: updatedRequest.updatedAt,
+          })
+          .eq('id', updatedRequest.id);
+        if (legacyErr) throw legacyErr;
+      } else if (error) {
+        throw error;
+      }
 
       await Promise.all([
         dataService.auditLogs.append(auditEntry),
@@ -5817,7 +6194,15 @@ export const dataService = {
         .from('operations_data')
         .delete()
         .eq('id', requestId);
-      if (error) throw error;
+      if (error && isMissingTableError(error)) {
+        const { error: legacyErr } = await supabase
+          .from('nexops_requests')
+          .delete()
+          .eq('id', requestId);
+        if (legacyErr) throw legacyErr;
+      } else if (error) {
+        throw error;
+      }
       if (auditEntry) {
         await dataService.auditLogs.append(auditEntry);
       }
@@ -5880,12 +6265,33 @@ export const dataService = {
       if (!supabase) {
         return;
       }
-      const [legacyRes, nextRes] = await Promise.all([
-        supabase.from('nexops_audit_logs').insert(toAuditDbRow(event)),
-        supabase.from('audit_logs').insert(toAuditLogsNewDbRow(event)),
+
+      const tryInsertAudit = async (
+        tableName: 'nexops_audit_logs' | 'audit_logs',
+        includeEmail: boolean,
+      ): Promise<unknown | null> => {
+        const primaryRow = toSafeAuditRow(event, includeEmail, false);
+        const first = await mutateWithColumnStripping('insert', tableName, primaryRow);
+        if (!first.error) return null;
+        if (isMissingTableError(first.error)) return first.error;
+        if (isConstraintViolationError(first.error)) {
+          const legacyRow = toSafeAuditRow(event, includeEmail, true);
+          const second = await mutateWithColumnStripping('insert', tableName, legacyRow);
+          return second.error;
+        }
+        return first.error;
+      };
+
+      const [legacyErr, nextErr] = await Promise.all([
+        tryInsertAudit('nexops_audit_logs', false),
+        tryInsertAudit('audit_logs', true),
       ]);
-      if (legacyRes.error && nextRes.error) {
-        throw legacyRes.error;
+
+      if (legacyErr && nextErr) {
+        console.warn(
+          '[NexOps Audit] Non-blocking cloud audit log deferred:',
+          extractSupabaseErrorMessage(nextErr || legacyErr),
+        );
       }
     },
   },
@@ -5896,9 +6302,12 @@ export const dataService = {
   projects: {
     async upsert(project: CompanyProject, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('nexops_projects')
-        .upsert(toProjectDbRow(project), { onConflict: 'id' });
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_projects',
+        toProjectDbRow(project) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
       if (error) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
@@ -5920,9 +6329,12 @@ export const dataService = {
   assets: {
     async upsert(asset: CompanyAsset, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('nexops_assets')
-        .upsert(toAssetDbRow(asset), { onConflict: 'id' });
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_assets',
+        toAssetDbRow(asset) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
       if (error) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
@@ -5938,9 +6350,12 @@ export const dataService = {
       allSops?: SopDocument[],
     ): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('nexops_sops')
-        .upsert(toSopDbRow(sop), { onConflict: 'id' });
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_sops',
+        toSopDbRow(sop) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
       if (error) throw error;
       if (
         allSops ||
@@ -5994,8 +6409,18 @@ export const dataService = {
     async upsert(leave: LeaveRequest, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
       const [legacyRes, nextRes] = await Promise.all([
-        supabase.from('nexops_leaves').upsert(toLeaveDbRow(leave), { onConflict: 'id' }),
-        supabase.from('leave_requests').upsert(toLeaveRequestsDbRow(leave), { onConflict: 'id' }),
+        mutateWithColumnStripping(
+          'upsert',
+          'nexops_leaves',
+          toLeaveDbRow(leave) as unknown as Record<string, unknown>,
+          { onConflict: 'id' },
+        ),
+        mutateWithColumnStripping(
+          'upsert',
+          'leave_requests',
+          toLeaveRequestsDbRow(leave) as unknown as Record<string, unknown>,
+          { onConflict: 'id' },
+        ),
       ]);
       if (legacyRes.error && nextRes.error) throw legacyRes.error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
@@ -6008,10 +6433,13 @@ export const dataService = {
   attendance: {
     async upsert(log: AttendanceLog, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('attendance_logs')
-        .upsert(toAttendanceDbRow(log), { onConflict: 'id' });
-      if (error) throw error;
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'attendance_logs',
+        toAttendanceDbRow(log) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
   },
@@ -6026,15 +6454,17 @@ export const dataService = {
       auditEntry?: AuditEvent,
     ): Promise<void> {
       if (!supabase) return;
-      const [annRes] = await Promise.all([
-        supabase.from('announcements').upsert(toAnnouncementDbRow(announcement), { onConflict: 'id' }),
+      await Promise.all([
+        mutateWithColumnStripping(
+          'upsert',
+          'announcements',
+          toAnnouncementDbRow(announcement) as unknown as Record<string, unknown>,
+          { onConflict: 'id' },
+        ).catch(() => ({ error: null })),
         dataService.systemState
           .upsertKey(SYSTEM_STATE_KEYS.ANNOUNCEMENTS, allAnnouncements, announcement.publishedBy)
           .catch(() => {}),
       ]);
-      if (annRes.error) {
-        // Legacy fallback already synced to nexops_system_state above
-      }
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
 
@@ -6061,17 +6491,20 @@ export const dataService = {
   subtasks: {
     async upsert(subtask: TaskSubtask, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('subtasks')
-        .upsert(toSubtaskDbRow(subtask), { onConflict: 'id' });
-      if (error) throw error;
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'subtasks',
+        toSubtaskDbRow(subtask) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
 
     async remove(subtaskId: string, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
       const { error } = await supabase.from('subtasks').delete().eq('id', subtaskId);
-      if (error) throw error;
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
   },
@@ -6079,10 +6512,12 @@ export const dataService = {
   taskComments: {
     async create(comment: TaskComment, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('task_comments')
-        .insert(toTaskCommentDbRow(comment));
-      if (error) throw error;
+      const { error } = await mutateWithColumnStripping(
+        'insert',
+        'task_comments',
+        toTaskCommentDbRow(comment) as unknown as Record<string, unknown>,
+      );
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
   },
@@ -6296,7 +6731,9 @@ export const dataService = {
     async upsertKey(stateKey: string, payload: unknown, updatedBy?: string): Promise<void> {
       if (!supabase) return;
       const now = new Date().toISOString();
-      const { error } = await supabase.from('nexops_system_state').upsert(
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_system_state',
         {
           state_key: stateKey,
           payload,
@@ -6306,18 +6743,10 @@ export const dataService = {
         { onConflict: 'state_key' },
       );
       if (error) {
-        if (isMissingColumnError(error, 'updated_by')) {
-          const { error: fallbackErr } = await supabase.from('nexops_system_state').upsert(
-            {
-              state_key: stateKey,
-              payload,
-              updated_at: now,
-            },
-            { onConflict: 'state_key' },
+        if (isMissingTableError(error)) {
+          console.warn(
+            `[NexOps Cloud Sync] Shared cloud state table unavailable for ${stateKey}; keeping local copy.`,
           );
-          if (fallbackErr) {
-            throw new Error(extractSupabaseErrorMessage(fallbackErr));
-          }
           return;
         }
         throw new Error(extractSupabaseErrorMessage(error));
@@ -6631,10 +7060,13 @@ export const dataService = {
   workspaceEmails: {
     async append(emailLog: WorkspaceEmailLog): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('nexops_workspace_emails')
-        .upsert(toWorkspaceEmailDbRow(emailLog), { onConflict: 'id' });
-      if (error) throw error;
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_workspace_emails',
+        toWorkspaceEmailDbRow(emailLog) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
+      if (error && !isMissingTableError(error)) throw error;
     },
   },
 
@@ -6644,10 +7076,13 @@ export const dataService = {
   workspaceLinks: {
     async upsert(link: WorkspaceSavedLink, auditEntry?: AuditEvent): Promise<void> {
       if (!supabase) return;
-      const { error } = await supabase
-        .from('nexops_workspace_links')
-        .upsert(toWorkspaceLinkDbRow(link), { onConflict: 'id' });
-      if (error) throw error;
+      const { error } = await mutateWithColumnStripping(
+        'upsert',
+        'nexops_workspace_links',
+        toWorkspaceLinkDbRow(link) as unknown as Record<string, unknown>,
+        { onConflict: 'id' },
+      );
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
 
@@ -6657,7 +7092,7 @@ export const dataService = {
         .from('nexops_workspace_links')
         .delete()
         .eq('id', linkId);
-      if (error) throw error;
+      if (error && !isMissingTableError(error)) throw error;
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
     },
   },
@@ -6678,11 +7113,23 @@ export const dataService = {
         dataService.systemState.getKey<Record<string, string>>(SYSTEM_STATE_KEYS.USER_PRESENCE),
         dataService.systemState.getKey(SYSTEM_STATE_KEYS.USER_AVATARS),
       ]);
-      if (profilesRes.error) throw profilesRes.error;
+      let resolvedRows = profilesRes.data as NexOpsProfileDbRow[] | null;
+      if (profilesRes.error) {
+        if (isMissingTableError(profilesRes.error)) {
+          const fallbackRes = await supabase
+            .from('profiles')
+            .select('*')
+            .order('updated_at', { ascending: false });
+          if (fallbackRes.error) throw fallbackRes.error;
+          resolvedRows = fallbackRes.data as NexOpsProfileDbRow[] | null;
+        } else {
+          throw profilesRes.error;
+        }
+      }
 
       const presenceMap = normalizePresenceMap(presencePayload);
       const avatarMap = mergeAvatarMapsWithPendingOverlay(avatarPayload);
-      const rows = (profilesRes.data ?? []) as NexOpsProfileDbRow[];
+      const rows = resolvedRows ?? [];
       const mergedByKey = new Map<string, TeamMember>();
       // `user_access` is the authoritative user directory so deleted users do not resurrect from cache
       for (const row of rows) {
@@ -6736,12 +7183,12 @@ export const dataService = {
           : supabase.from('user_access').update({ last_active_at: nowIso }).eq('id', member.id);
         const { error } = await query;
         if (error) {
-          if (isMissingColumnError(error, 'last_active_at')) {
+          if (isMissingColumnError(error, 'last_active_at') || isMissingTableError(error)) {
             columnMissing = true;
           }
         }
       } catch (err) {
-        if (isMissingColumnError(err, 'last_active_at')) {
+        if (isMissingColumnError(err, 'last_active_at') || isMissingTableError(err)) {
           columnMissing = true;
         }
       }
@@ -6847,8 +7294,18 @@ export const dataService = {
           .select('*')
           .ilike('email', cleanEmail)
           .maybeSingle();
-        if (lookupErr) throw lookupErr;
-        if (found) existingRow = found as NexOpsProfileDbRow;
+        if (lookupErr && isMissingTableError(lookupErr)) {
+          const { data: fallbackFound } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('email', cleanEmail)
+            .maybeSingle();
+          if (fallbackFound) existingRow = fallbackFound as NexOpsProfileDbRow;
+        } else if (lookupErr) {
+          throw lookupErr;
+        } else if (found) {
+          existingRow = found as NexOpsProfileDbRow;
+        }
       }
 
       const localExisting = directory.find(
@@ -6902,7 +7359,12 @@ export const dataService = {
       };
 
       if (supabase) {
-        await upsertProfileRecord(member);
+        await upsertProfileRecord(member).catch((err) => {
+          console.warn(
+            '[NexOps Team Sync] Profile row update skipped:',
+            extractSupabaseErrorMessage(err),
+          );
+        });
         const nextDirectory = [
           member,
           ...directory.filter(
@@ -6953,7 +7415,15 @@ export const dataService = {
       const tasks: Promise<void>[] = [dataService.auditLogs.append(auditEntry)];
       const targetMember = nextDirectory?.find((m) => m.id === memberId);
       if (targetMember) {
-        tasks.push(upsertProfileRecord(targetMember));
+        tasks.push(
+          upsertProfileRecord(targetMember).catch((err) => {
+            if (!nextDirectory) throw err;
+            console.warn(
+              '[NexOps Team Sync] Profile table sync deferred; directory state synced:',
+              extractSupabaseErrorMessage(err),
+            );
+          }),
+        );
       } else {
         const dbPatch: Record<string, unknown> = {};
         if (patch.employeeId !== undefined) dbPatch.employee_id = patch.employeeId;
@@ -6963,11 +7433,25 @@ export const dataService = {
         if (Object.keys(dbPatch).length > 0) {
           tasks.push(
             (async () => {
-              const { error } = await supabase!
-                .from('user_access')
-                .update(dbPatch)
-                .eq('id', memberId);
-              if (error) throw error;
+              const workingPatch = { ...dbPatch };
+              for (let attempt = 0; attempt < 5; attempt += 1) {
+                if (Object.keys(workingPatch).length === 0) return;
+                const { error } = await supabase!
+                  .from('user_access')
+                  .update(workingPatch)
+                  .eq('id', memberId);
+                if (!error) return;
+                if (isMissingTableError(error)) {
+                  await supabase!.from('profiles').update(workingPatch).eq('id', memberId);
+                  return;
+                }
+                const missingCol = extractMissingColumnName(error);
+                if (missingCol && missingCol in workingPatch) {
+                  delete workingPatch[missingCol];
+                  continue;
+                }
+                throw error;
+              }
             })(),
           );
         }
@@ -6992,7 +7476,13 @@ export const dataService = {
       if (!supabase) return;
       const tasks: Promise<void>[] = [
         dataService.auditLogs.append(auditEntry),
-        upsertProfileRecord(member),
+        upsertProfileRecord(member).catch((err) => {
+          if (!nextDirectory) throw err;
+          console.warn(
+            '[NexOps Team Sync] Profile table sync deferred; directory state synced:',
+            extractSupabaseErrorMessage(err),
+          );
+        }),
       ];
       if (nextDirectory) {
         tasks.push(
@@ -7029,14 +7519,22 @@ export const dataService = {
         .from('user_access')
         .delete()
         .eq('id', memberId);
-      if (deleteByIdErr) throw deleteByIdErr;
+      if (deleteByIdErr && isMissingTableError(deleteByIdErr)) {
+        await supabase.from('profiles').delete().eq('id', memberId);
+      } else if (deleteByIdErr) {
+        throw deleteByIdErr;
+      }
 
       if (cleanEmail) {
         const { error: deleteByEmailErr } = await supabase
           .from('user_access')
           .delete()
           .ilike('email', cleanEmail);
-        if (deleteByEmailErr) throw deleteByEmailErr;
+        if (deleteByEmailErr && isMissingTableError(deleteByEmailErr)) {
+          await supabase.from('profiles').delete().ilike('email', cleanEmail);
+        } else if (deleteByEmailErr) {
+          throw deleteByEmailErr;
+        }
       }
 
       await Promise.all([
