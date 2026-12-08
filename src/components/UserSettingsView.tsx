@@ -507,13 +507,6 @@ export function UserSettingsView({
     }
   };
 
-  const effectiveSelectedSection: SettingsMenuItemId | null =
-    selectedSection === 'team_chat' && (!isSuperAdmin || !onToggleTeamChat)
-      ? null
-      : selectedSection === 'ooo' && !onSaveDelegation
-        ? null
-        : selectedSection;
-
   const handleAvatarFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -790,27 +783,9 @@ export function UserSettingsView({
         </div>
       </section>
 
-      {/* Main Settings Content Canvas (Clean by default until a section is chosen from the ⋮ Menu Card) */}
-      <div className="min-w-0 space-y-6">
-        {effectiveSelectedSection === null && (
-          <div
-            id="settings-empty-state"
-            className="flex min-h-[240px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white/70 px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900/50"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-              <MoreVertical className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <h2 className="mt-3 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-              Select a Settings Section
-            </h2>
-            <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              Settings cards stay hidden by default to keep your workspace clean. Click the
-              three-dots (<span className="font-semibold text-slate-700 dark:text-slate-200">⋮</span>)
-              button above to open the blue Settings Menu Card and pick a section.
-            </p>
-          </div>
-        )}
-
+      {/* Main Settings Content Canvas */}
+      {selectedSection !== null && (
+        <div className="min-w-0 space-y-6">
         {/* 1. Appearance & Theme */}
         {selectedSection === 'appearance' && (
           <section
@@ -2261,7 +2236,8 @@ export function UserSettingsView({
               </div>
             </section>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
