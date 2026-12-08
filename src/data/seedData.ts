@@ -11,6 +11,7 @@ import {
   PermissionMatrix,
   SopDocument,
   TeamMember,
+  TeamPoll,
 } from '../types/nexops';
 
 export const INITIAL_TEAM_MEMBERS: TeamMember[] = [];
@@ -30,6 +31,24 @@ export const INITIAL_ANNOUNCEMENTS: CompanyAnnouncement[] = [];
 export const INITIAL_MEETINGS: MeetingMinute[] = [];
 
 export const INITIAL_LEAVES: LeaveRequest[] = [];
+
+export const DEFAULT_TEAM_POLLS: TeamPoll[] = [
+  {
+    id: 'poll-q2-ops-initiative',
+    question: 'Which operational initiative should NexOps prioritize next?',
+    subtitle: 'Voice your opinion on current initiatives',
+    options: [
+      { id: 'opt-sla', label: 'Automated SLA escalation & workflow alerts' },
+      { id: 'opt-docs', label: 'Cross-department SOP & document streamlining' },
+      { id: 'opt-hybrid', label: 'Hybrid attendance & flexible shift scheduling' },
+      { id: 'opt-cost', label: 'Vendor cost-center & budget variance insights' },
+    ],
+    votesByUser: {},
+    createdAt: '2026-01-01T09:00:00.000Z',
+    createdBy: 'NexOps Executive Office',
+    active: true,
+  },
+];
 
 export const DEFAULT_PERMISSION_MATRIX: PermissionMatrix = {
   Admin: {
@@ -82,6 +101,7 @@ export function createSeedState(): NexOpsState {
     leaves: [],
     attendanceLogs: [],
     announcements: [],
+    teamPolls: structuredClone(DEFAULT_TEAM_POLLS),
     meetings: [],
     workspaceEmails: [],
     workspaceLinks: [],

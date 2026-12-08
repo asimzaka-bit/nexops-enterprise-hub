@@ -44,6 +44,7 @@ import {
   SlaPolicyConfig,
   SopDocument,
   TeamMember,
+  TeamPoll,
 } from '../types/nexops';
 import {
   buildBottleneckRadarSummary,
@@ -79,6 +80,7 @@ import {
 import { UserAvatar } from './UserAvatar';
 import { WeatherAndMapSection } from './WeatherLocationWidgets';
 import { ExecutiveAnalyticsCharts } from './ExecutiveAnalyticsCharts';
+import { TeamFeedbackPollsCard } from './TeamFeedbackPollsCard';
 
 interface DashboardViewProps {
   companyName: string;
@@ -90,6 +92,7 @@ interface DashboardViewProps {
   projects: CompanyProject[];
   attendanceLogs: AttendanceLog[];
   announcements: CompanyAnnouncement[];
+  teamPolls?: TeamPoll[];
   pendingEditorChanges?: PendingEditorChange[];
   leaves?: LeaveRequest[];
   meetings?: MeetingMinute[];
@@ -116,6 +119,9 @@ interface DashboardViewProps {
   onEditAnnouncement: (announcement: CompanyAnnouncement) => void;
   onDeleteAnnouncement: (announcementId: string) => void;
   onTogglePinAnnouncement: (announcementId: string) => void;
+  onVoteTeamPoll?: (pollId: string, optionId: string) => Promise<void> | void;
+  onCreateTeamPoll?: (payload: { question: string; subtitle?: string; options: string[] }) => void;
+  onDeleteTeamPoll?: (pollId: string) => void;
   weatherCity?: string;
   weatherUnit?: 'C' | 'F';
   timeFormat?: '12h' | '24h';
@@ -141,6 +147,7 @@ export function DashboardView({
   projects,
   attendanceLogs,
   announcements,
+  teamPolls = [],
   pendingEditorChanges = [],
   leaves = [],
   meetings = [],
@@ -160,6 +167,9 @@ export function DashboardView({
   onEditAnnouncement,
   onDeleteAnnouncement,
   onTogglePinAnnouncement,
+  onVoteTeamPoll,
+  onCreateTeamPoll,
+  onDeleteTeamPoll,
   weatherCity,
   weatherUnit = 'C',
   timeFormat = '12h',
@@ -1092,6 +1102,18 @@ export function DashboardView({
           </div>
         )}
       </section>
+
+      {/* Collapsible Team Feedback & Polls Widget */}
+      <TeamFeedbackPollsCard
+        polls={teamPolls}
+        voterKey={currentUser.email || currentUser.id}
+        canManagePolls={isNoticeAdmin}
+        onSubmitVote={(pollId, optionId) =>
+          onVoteTeamPoll ? onVoteTeamPoll(pollId, optionId) : undefined
+        }
+        onCreatePoll={onCreateTeamPoll}
+        onDeletePoll={onDeleteTeamPoll}
+      />
 
       {/* 4 Top KPI Cards */}
       <section aria-label="Key Performance Indicators" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

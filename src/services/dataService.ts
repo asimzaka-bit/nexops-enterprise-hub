@@ -261,7 +261,7 @@
  */
 
 import { createClient, Session, SupabaseClient, User } from '@supabase/supabase-js';
-import { createSeedState, DEFAULT_PERMISSION_MATRIX } from '../data/seedData';
+import { createSeedState, DEFAULT_PERMISSION_MATRIX, DEFAULT_TEAM_POLLS } from '../data/seedData';
 import {
   AnnouncementPriorityTag,
   AnnouncementSeverity,
@@ -321,6 +321,7 @@ import {
   TaskSubtask,
   TeamChatMessage,
   TeamMember,
+  TeamPoll,
   WorkflowApprovalStatus,
   WorkspaceDocToolType,
   WorkspaceEmailLog,
@@ -341,6 +342,7 @@ import {
   normalizePrivateChatMessage,
   normalizeRole,
   normalizeShiftRosters,
+  normalizeTeamPolls,
   pruneExpiredRecycleBin,
   sanitizePostgrestEmailFilter,
   sanitizeUserFacingErrorText,
@@ -838,6 +840,7 @@ function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
       leaves: normalizedLeaves,
       attendanceLogs: normalizedAttendance,
       announcements: normalizedAnnouncements,
+      teamPolls: normalizeTeamPolls(parsed.teamPolls),
       meetings: normalizedMeetings,
       workspaceEmails: scopedWorkspaceEmails,
       workspaceLinks: Array.isArray(parsed.workspaceLinks) ? parsed.workspaceLinks : [],
@@ -2326,6 +2329,7 @@ export const SYSTEM_STATE_KEYS = {
   SOP_METADATA: 'nexops_sop_metadata_v1',
   OWNERSHIP_TRANSFER_V1: 'ownership_transfer_hassanzaka018_v1',
   USER_AVATARS: 'nexops_user_avatars_v1',
+  TEAM_POLLS: 'nexops_team_polls_v1',
 } as const;
 
 const SHARED_SYSTEM_STATE_KEYS = [
@@ -2346,6 +2350,7 @@ const SHARED_SYSTEM_STATE_KEYS = [
   SYSTEM_STATE_KEYS.RECYCLE_BIN,
   SYSTEM_STATE_KEYS.SOP_METADATA,
   SYSTEM_STATE_KEYS.OWNERSHIP_TRANSFER_V1,
+  SYSTEM_STATE_KEYS.TEAM_POLLS,
 ] as const;
 
 export function extractSupabaseErrorMessage(err: unknown): string {
@@ -3529,6 +3534,12 @@ export const dataService = {
         })
       : sysAnnouncements;
 
+    const pollsRow = sysMap.get(SYSTEM_STATE_KEYS.TEAM_POLLS);
+    const teamPolls: TeamPoll[] =
+      pollsRow && Array.isArray(pollsRow.payload)
+        ? normalizeTeamPolls(pollsRow.payload)
+        : normalizeTeamPolls(localSnapshot.teamPolls);
+
     const presenceMap = normalizePresenceMap(sysMap.get(SYSTEM_STATE_KEYS.USER_PRESENCE)?.payload);
     const avatarMap = mergeAvatarMapsWithPendingOverlay(
       sysMap.get(SYSTEM_STATE_KEYS.USER_AVATARS)?.payload,
@@ -4067,6 +4078,7 @@ export const dataService = {
       leaves,
       attendanceLogs,
       announcements,
+      teamPolls,
       meetings,
       workspaceEmails,
       workspaceLinks,
@@ -4369,6 +4381,11 @@ export const dataService = {
         {
           state_key: SYSTEM_STATE_KEYS.RECYCLE_BIN,
           payload: pruneExpiredRecycleBin(sanitizedRestoreState.recycleBin ?? []),
+          updated_at: now,
+        },
+        {
+          state_key: SYSTEM_STATE_KEYS.TEAM_POLLS,
+          payload: sanitizedRestoreState.teamPolls ?? DEFAULT_TEAM_POLLS,
           updated_at: now,
         },
       ];
@@ -6513,6 +6530,69 @@ export const dataService = {
           .catch(() => {}),
       ]);
       if (auditEntry) await dataService.auditLogs.append(auditEntry);
+    },
+  },
+
+  // -------------------------------------------------------------------------
+  // 8c-2. Team Feedback & Polls (`nexops_system_state` TEAM_POLLS)
+  // -------------------------------------------------------------------------
+  polls: {
+    async saveAll(
+      polls: TeamPoll[],
+      actorName?: string,
+      auditEntry?: AuditEvent,
+    ): Promise<void> {
+      if (!supabase) return;
+      await dataService.systemState.upsertKey(
+        SYSTEM_STATE_KEYS.TEAM_POLLS,
+        normalizeTeamPolls(polls),
+        actorName,
+      );
+      if (auditEntry) await dataService.auditLogs.append(auditEntry);
+    },
+
+    async castVote(
+      pollId: string,
+      voterKey: string,
+      optionId: string,
+      localPolls: TeamPoll[],
+      actorName?: string,
+    ): Promise<TeamPoll[]> {
+      const cleanVoter = voterKey.trim().toLowerCase();
+      const applyLocal = (list: TeamPoll[]) =>
+        list.map((p) => {
+          if (p.id !== pollId) return p;
+          if (!p.options.some((o) => o.id === optionId)) return p;
+          return {
+            ...p,
+            votesByUser: {
+              ...p.votesByUser,
+              [cleanVoter]: optionId,
+            },
+          };
+        });
+
+      if (!supabase || !cleanVoter) {
+        return applyLocal(localPolls);
+      }
+
+      let basePolls = localPolls;
+      try {
+        const remote = await dataService.systemState.getKey<TeamPoll[]>(SYSTEM_STATE_KEYS.TEAM_POLLS);
+        if (Array.isArray(remote) && remote.length > 0) {
+          basePolls = normalizeTeamPolls(remote);
+        }
+      } catch {
+        // Use local snapshot when cloud read fails
+      }
+
+      const mergedPolls = applyLocal(basePolls);
+      await dataService.systemState.upsertKey(
+        SYSTEM_STATE_KEYS.TEAM_POLLS,
+        mergedPolls,
+        actorName,
+      );
+      return mergedPolls;
     },
   },
 

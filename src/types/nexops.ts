@@ -252,6 +252,23 @@ export interface CompanyAnnouncement {
   archived: boolean;
 }
 
+export interface TeamPollOption {
+  id: string;
+  label: string;
+}
+
+export interface TeamPoll {
+  id: string;
+  question: string;
+  subtitle?: string;
+  options: TeamPollOption[];
+  votesByUser: Record<string, string>;
+  createdAt: string;
+  createdBy: string;
+  createdByEmail?: string;
+  active: boolean;
+}
+
 export type MeetingActionStatus =
   | 'Open'
   | 'Todo'
@@ -1075,6 +1092,7 @@ export interface NexOpsState {
   leaves: LeaveRequest[];
   attendanceLogs: AttendanceLog[];
   announcements: CompanyAnnouncement[];
+  teamPolls: TeamPoll[];
   meetings: MeetingMinute[];
   workspaceEmails: WorkspaceEmailLog[];
   workspaceLinks: WorkspaceSavedLink[];

@@ -101,6 +101,7 @@ import {
   TaskSubtask,
   TeamChatMessage,
   TeamMember,
+  TeamPoll,
   ThemePreference,
   ToastMessage,
   UserPreferences,
@@ -6923,6 +6924,126 @@ export default function App() {
     pushToast('Circular Republished', `"${target.title}" restored to top notice banner.`, 'success');
   };
 
+  // Team Feedback & Polls Handlers
+  const handleVoteTeamPoll = async (pollId: string, optionId: string) => {
+    if (!isApprovedUser) {
+      denyPermission('Vote on team polls', 'Approved Workspace Member');
+      return;
+    }
+    const voterKey = (currentUser.email || currentUser.id || '').trim().toLowerCase();
+    if (!voterKey || voterKey === 'unauthenticated') return;
+
+    const targetPoll = state.teamPolls.find((p) => p.id === pollId);
+    if (!targetPoll || !targetPoll.options.some((o) => o.id === optionId)) return;
+
+    const alreadySame = targetPoll.votesByUser[voterKey] === optionId;
+    if (alreadySame) return;
+
+    const nextPolls = state.teamPolls.map((p) =>
+      p.id === pollId
+        ? {
+            ...p,
+            votesByUser: {
+              ...p.votesByUser,
+              [voterKey]: optionId,
+            },
+          }
+        : p,
+    );
+
+    setState((prev) => ({
+      ...prev,
+      teamPolls: nextPolls,
+    }));
+
+    try {
+      const syncedPolls = await dataService.polls.castVote(
+        pollId,
+        voterKey,
+        optionId,
+        nextPolls,
+        currentUser.name,
+      );
+      setState((prev) => ({
+        ...prev,
+        teamPolls: syncedPolls,
+      }));
+      if (dataService.isSupabaseConfigured()) setDbConnected(true);
+    } catch {
+      // Preserve vote cleanly in local browser storage when offline or restricted
+    }
+
+    pushToast('Vote Recorded', 'Thank you for sharing your feedback on this initiative.', 'success');
+  };
+
+  const handleCreateTeamPoll = (payload: {
+    question: string;
+    subtitle?: string;
+    options: string[];
+  }) => {
+    if (!isSuperAdminOperator) {
+      denyPermission('Create team poll', 'Super Admin');
+      return;
+    }
+    const now = new Date().toISOString();
+    const newPoll: TeamPoll = {
+      id: `poll-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      question: payload.question.trim(),
+      subtitle: payload.subtitle?.trim() || 'Voice your opinion on current initiatives',
+      options: payload.options.map((label, idx) => ({
+        id: `opt-${Date.now()}-${idx + 1}`,
+        label: label.trim(),
+      })),
+      votesByUser: {},
+      createdAt: now,
+      createdBy: currentUser.name,
+      createdByEmail: currentUser.email,
+      active: true,
+    };
+    const nextPolls = [newPoll, ...state.teamPolls];
+    const auditEntry = createAuditEvent(
+      'EXEC-POLL',
+      'Notice Posted',
+      `Published team feedback poll: "${newPoll.question}".`,
+    );
+    setState((prev) => ({
+      ...prev,
+      teamPolls: nextPolls,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+    void dataService.polls
+      .saveAll(nextPolls, currentUser.name, auditEntry)
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      })
+      .catch(handleCloudWriteError);
+    pushToast('Team Poll Published', newPoll.question, 'success');
+  };
+
+  const handleDeleteTeamPoll = (pollId: string) => {
+    if (!isSuperAdminOperator) {
+      denyPermission('Remove team poll', 'Super Admin');
+      return;
+    }
+    const target = state.teamPolls.find((p) => p.id === pollId);
+    if (!target) return;
+    const nextPolls = state.teamPolls.filter((p) => p.id !== pollId);
+    const auditEntry = createAuditEvent(
+      'EXEC-POLL',
+      'Notice Deleted',
+      `Removed team feedback poll: "${target.question}".`,
+    );
+    setState((prev) => ({
+      ...prev,
+      teamPolls: nextPolls,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+    void dataService.polls
+      .saveAll(nextPolls, currentUser.name, auditEntry)
+      .catch(handleCloudWriteError);
+    pushToast('Poll Removed', target.question, 'info');
+  };
+
   // Meetings & Action Items (MoM) Tracker Handlers
   const handleCreateMeeting = (payload: CreateMeetingPayload) => {
     if (!hasWorkspacePermission(currentUser.role, currentUser.email, state.permissionMatrix, 'manage_meetings')) {
@@ -10904,6 +11025,7 @@ export default function App() {
                     projects={state.projects}
                     attendanceLogs={state.attendanceLogs}
                     announcements={state.announcements}
+                    teamPolls={state.teamPolls}
                     pendingEditorChanges={state.pendingEditorChanges}
                     leaves={state.leaves}
                     meetings={state.meetings}
@@ -10935,6 +11057,9 @@ export default function App() {
                     onEditAnnouncement={handleEditAnnouncement}
                     onDeleteAnnouncement={handleDeleteAnnouncement}
                     onTogglePinAnnouncement={handleTogglePinAnnouncement}
+                    onVoteTeamPoll={handleVoteTeamPoll}
+                    onCreateTeamPoll={handleCreateTeamPoll}
+                    onDeleteTeamPoll={handleDeleteTeamPoll}
                     weatherCity={userPreferences.weatherCity}
                     weatherUnit={userPreferences.weatherUnit}
                     timeFormat={userPreferences.timeFormat}

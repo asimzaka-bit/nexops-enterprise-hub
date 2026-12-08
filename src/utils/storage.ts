@@ -1,4 +1,4 @@
-import { DEFAULT_PERMISSION_MATRIX } from '../data/seedData';
+import { DEFAULT_PERMISSION_MATRIX, DEFAULT_TEAM_POLLS } from '../data/seedData';
 import {
   ApprovalStatus,
   AttendanceLog,
@@ -38,6 +38,7 @@ import {
   SopDocument,
   TeamChatMessage,
   TeamMember,
+  TeamPoll,
   TemperatureUnit,
   TextScaleOption,
   UserPreferences,
@@ -1263,6 +1264,7 @@ export function parseSystemBackupJson(rawText: string): NexOpsState {
           publishedByRole: normalizeRole(a.publishedByRole),
         }))
       : [],
+    teamPolls: normalizeTeamPolls(rawState.teamPolls),
     meetings: Array.isArray(rawState.meetings) ? rawState.meetings : [],
     workspaceEmails: [],
     workspaceLinks: Array.isArray(rawState.workspaceLinks) ? rawState.workspaceLinks : [],
@@ -3321,4 +3323,61 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function normalizeTeamPolls(raw: unknown): TeamPoll[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return structuredClone(DEFAULT_TEAM_POLLS);
+  }
+  const normalized: TeamPoll[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<TeamPoll>;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
+    const question = typeof obj.question === 'string' && obj.question.trim() ? obj.question.trim() : '';
+    const rawOpts = Array.isArray(obj.options) ? obj.options : [];
+    const options = rawOpts
+      .filter(
+        (o): o is { id: string; label: string } =>
+          Boolean(o) &&
+          typeof o === 'object' &&
+          typeof (o as { id?: unknown }).id === 'string' &&
+          Boolean((o as { id: string }).id.trim()) &&
+          typeof (o as { label?: unknown }).label === 'string' &&
+          Boolean((o as { label: string }).label.trim()),
+      )
+      .map((o) => ({ id: o.id.trim(), label: o.label.trim() }));
+    if (!id || !question || options.length < 2) continue;
+    const validOptionIds = new Set(options.map((o) => o.id));
+    const votesByUser: Record<string, string> = {};
+    if (obj.votesByUser && typeof obj.votesByUser === 'object' && !Array.isArray(obj.votesByUser)) {
+      for (const [rawVoter, rawChoice] of Object.entries(obj.votesByUser)) {
+        const cleanVoter = rawVoter.trim().toLowerCase();
+        if (cleanVoter && typeof rawChoice === 'string' && validOptionIds.has(rawChoice)) {
+          votesByUser[cleanVoter] = rawChoice;
+        }
+      }
+    }
+    normalized.push({
+      id,
+      question,
+      subtitle: typeof obj.subtitle === 'string' && obj.subtitle.trim() ? obj.subtitle.trim() : undefined,
+      options,
+      votesByUser,
+      createdAt:
+        typeof obj.createdAt === 'string' && obj.createdAt.trim()
+          ? obj.createdAt
+          : new Date().toISOString(),
+      createdBy:
+        typeof obj.createdBy === 'string' && obj.createdBy.trim()
+          ? obj.createdBy.trim()
+          : 'NexOps Executive Office',
+      createdByEmail:
+        typeof obj.createdByEmail === 'string' && obj.createdByEmail.trim()
+          ? obj.createdByEmail.trim()
+          : undefined,
+      active: obj.active !== false,
+    });
+  }
+  return normalized.length > 0 ? normalized : structuredClone(DEFAULT_TEAM_POLLS);
 }
