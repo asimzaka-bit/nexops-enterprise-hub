@@ -3,10 +3,12 @@ import {
   BellOff,
   BookOpenCheck,
   Briefcase,
+  Calendar,
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
   CalendarOff,
+  Car,
   ClipboardCheck,
   FileSpreadsheet,
   FolderKanban,
@@ -60,6 +62,7 @@ interface SidebarProps {
   pendingSopsCount?: number;
   vaultCount?: number;
   pendingLeavesCount?: number;
+  pendingTripsCount?: number;
   openActionItemsCount?: number;
   upcomingCalendarCount?: number;
   unreadCommsCount?: number;
@@ -123,6 +126,7 @@ export function Sidebar({
   pendingSopsCount,
   vaultCount,
   pendingLeavesCount,
+  pendingTripsCount,
   openActionItemsCount,
   upcomingCalendarCount,
   unreadCommsCount,
@@ -198,6 +202,22 @@ export function Sidebar({
       label: 'Calendar',
       icon: CalendarDays,
       badge: upcomingCalendarCount,
+    },
+    {
+      id: 'holiday_calendar',
+      label: 'Holiday Calendar',
+      icon: Calendar,
+    },
+    {
+      id: 'our_people',
+      label: 'Our People',
+      icon: Users,
+    },
+    {
+      id: 'trips',
+      label: 'Trip Request',
+      icon: Car,
+      badge: pendingTripsCount,
     },
     {
       id: 'mailchat',

@@ -66,6 +66,24 @@ export const WORKSPACE_NAV_SHORTCUTS: ShortcutNavDefinition[] = [
     description: 'Schedules, milestones, and team availability',
   },
   {
+    chordKey: 'k',
+    section: 'holiday_calendar',
+    label: 'Holiday Calendar',
+    description: 'NexOps 2026 official holiday schedule and observance notes',
+  },
+  {
+    chordKey: 'e',
+    section: 'our_people',
+    label: 'Our People',
+    description: 'Employee directory and reporting hierarchy',
+  },
+  {
+    chordKey: 'j',
+    section: 'trips',
+    label: 'Trip Request',
+    description: 'Submit and track official transport requests',
+  },
+  {
     chordKey: 'i',
     section: 'mailchat',
     label: 'Mail & Chat',

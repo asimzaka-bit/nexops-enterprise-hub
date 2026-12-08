@@ -224,6 +224,18 @@ const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = 
     title: 'Enterprise Calendar',
     subtitle: 'Monthly & weekly schedule, milestones, MoM sessions & leave visibility',
   },
+  holiday_calendar: {
+    title: 'Holiday Calendar',
+    subtitle: 'NexOps 2026 official corporate holidays, day counts & observance notes',
+  },
+  our_people: {
+    title: 'Our People',
+    subtitle: 'Employee directory, reporting hierarchy & team profiles',
+  },
+  trips: {
+    title: 'Trip Request',
+    subtitle: 'Official transport scheduling, route details & line manager approvals',
+  },
   org_chart: {
     title: 'Visual Org Chart & Reporting Line',
     subtitle: 'Visual hierarchy, department leads, live presence & OOO coverage',

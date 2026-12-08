@@ -322,6 +322,7 @@ import {
   TeamChatMessage,
   TeamMember,
   TeamPoll,
+  TripRequest,
   WorkflowApprovalStatus,
   WorkspaceDocToolType,
   WorkspaceEmailLog,
@@ -343,12 +344,15 @@ import {
   normalizeRole,
   normalizeShiftRosters,
   normalizeTeamPolls,
+  normalizeTripRequests,
   pruneExpiredRecycleBin,
   sanitizePostgrestEmailFilter,
   sanitizeUserFacingErrorText,
+  sortTeamMembersStable,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_EMPLOYEE_ID,
   toDbRole,
+  upsertTeamMemberStable,
   validateStrongPassword,
 } from '../utils/storage';
 import { prepareAvatarUploadAsset } from '../utils/avatarImage';
@@ -572,7 +576,7 @@ function enforceMemberInvariants(member: TeamMember, idx = 0): TeamMember {
     ? SUPER_ADMIN_EMPLOYEE_ID
     : isSuperAdminEmployeeId(member.employeeId)
       ? deriveEmployeeCode(member.email || member.id || String(idx))
-      : member.employeeId || `NX-EMP-${String(1001 + idx * 4)}`;
+      : member.employeeId || deriveEmployeeCode(member.email || member.id || String(idx));
 
   return {
     ...member,
@@ -841,6 +845,7 @@ function readWorkspaceState(activeEmailOverride?: string | null): NexOpsState {
       attendanceLogs: normalizedAttendance,
       announcements: normalizedAnnouncements,
       teamPolls: normalizeTeamPolls(parsed.teamPolls),
+      tripRequests: normalizeTripRequests(parsed.tripRequests),
       meetings: normalizedMeetings,
       workspaceEmails: scopedWorkspaceEmails,
       workspaceLinks: Array.isArray(parsed.workspaceLinks) ? parsed.workspaceLinks : [],
@@ -2330,6 +2335,7 @@ export const SYSTEM_STATE_KEYS = {
   OWNERSHIP_TRANSFER_V1: 'ownership_transfer_hassanzaka018_v1',
   USER_AVATARS: 'nexops_user_avatars_v1',
   TEAM_POLLS: 'nexops_team_polls_v1',
+  TRIP_REQUESTS: 'nexops_trip_requests_v1',
 } as const;
 
 const SHARED_SYSTEM_STATE_KEYS = [
@@ -2351,6 +2357,7 @@ const SHARED_SYSTEM_STATE_KEYS = [
   SYSTEM_STATE_KEYS.SOP_METADATA,
   SYSTEM_STATE_KEYS.OWNERSHIP_TRANSFER_V1,
   SYSTEM_STATE_KEYS.TEAM_POLLS,
+  SYSTEM_STATE_KEYS.TRIP_REQUESTS,
 ] as const;
 
 export function extractSupabaseErrorMessage(err: unknown): string {
@@ -3085,18 +3092,43 @@ function writePendingAvatarSync(record: PendingAvatarSyncRecord | null): void {
   }
 }
 
+function resolveLatestAvatarEntry(
+  a?: UserAvatarStateEntry | null,
+  b?: UserAvatarStateEntry | null,
+): UserAvatarStateEntry | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  const aMs = new Date(a.updatedAt).getTime();
+  const bMs = new Date(b.updatedAt).getTime();
+  if (!Number.isNaN(aMs) && !Number.isNaN(bMs)) {
+    return bMs >= aMs ? b : a;
+  }
+  return b;
+}
+
 function mergeAvatarMapsWithPendingOverlay(
   cloudRaw: unknown,
 ): Record<string, UserAvatarStateEntry> {
   const cloudMap = normalizeUserAvatarsMap(cloudRaw);
+  const localMap = readLocalUserAvatarsMap();
+  const merged: Record<string, UserAvatarStateEntry> = { ...cloudMap };
+
+  for (const [key, localEntry] of Object.entries(localMap)) {
+    merged[key] = resolveLatestAvatarEntry(merged[key], localEntry) ?? localEntry;
+  }
+
   const pending = readPendingAvatarSync();
   if (pending && pending.email) {
-    cloudMap[pending.email] = {
+    const pendingEntry: UserAvatarStateEntry = {
       avatarUrl: pending.action === 'remove' ? null : pending.avatarUrl ?? null,
       updatedAt: pending.updatedAt,
     };
+    merged[pending.email] = pendingEntry;
+    if (pending.userId?.trim()) {
+      merged[pending.userId.trim().toLowerCase()] = pendingEntry;
+    }
   }
-  return cloudMap;
+  return merged;
 }
 
 function mapProfileRowToMember(
@@ -3540,11 +3572,17 @@ export const dataService = {
         ? normalizeTeamPolls(pollsRow.payload)
         : normalizeTeamPolls(localSnapshot.teamPolls);
 
+    const tripsRow = sysMap.get(SYSTEM_STATE_KEYS.TRIP_REQUESTS);
+    const tripRequests: TripRequest[] =
+      tripsRow && Array.isArray(tripsRow.payload)
+        ? normalizeTripRequests(tripsRow.payload)
+        : normalizeTripRequests(localSnapshot.tripRequests);
+
     const presenceMap = normalizePresenceMap(sysMap.get(SYSTEM_STATE_KEYS.USER_PRESENCE)?.payload);
     const avatarMap = mergeAvatarMapsWithPendingOverlay(
       sysMap.get(SYSTEM_STATE_KEYS.USER_AVATARS)?.payload,
     );
-    writeLocalUserAvatarsMap({ ...readLocalUserAvatarsMap(), ...avatarMap });
+    writeLocalUserAvatarsMap(avatarMap);
 
     const baseMembers: TeamMember[] =
       sysMap.get(SYSTEM_STATE_KEYS.TEAM_DIRECTORY) &&
@@ -3559,22 +3597,35 @@ export const dataService = {
     if (!profileRes.error) {
       const profileRows = (profileRes.data ?? []) as NexOpsProfileDbRow[];
       for (const pRow of profileRows) {
-        const key = (pRow.email ?? '').trim().toLowerCase() || pRow.id;
+        const cleanRowEmail = (pRow.email ?? '').trim().toLowerCase();
+        const key = cleanRowEmail || pRow.id;
         const existing = baseMembers.find(
-          (m) => m.id === pRow.id || m.email.trim().toLowerCase() === key,
+          (m) => m.id === pRow.id || (cleanRowEmail && m.email.trim().toLowerCase() === cleanRowEmail),
         );
         if (existing && isLegacyDemoMember(existing)) continue;
-        const mapped = mapProfileRowToMember(pRow, existing, presenceMap[key], avatarMap[key]);
+        const avatarOverride =
+          (cleanRowEmail ? avatarMap[cleanRowEmail] : undefined) ??
+          avatarMap[pRow.id.trim().toLowerCase()] ??
+          null;
+        const mapped = mapProfileRowToMember(
+          pRow,
+          existing,
+          presenceMap[key] ?? presenceMap[pRow.id.trim().toLowerCase()],
+          avatarOverride,
+        );
         if (!isLegacyDemoMember(mapped)) {
           mergedByKey.set((mapped.email ?? '').trim().toLowerCase() || mapped.id, mapped);
         }
       }
     } else {
       for (const member of baseMembers) {
-        const key = member.email.trim().toLowerCase() || member.id;
-        const pTs = presenceMap[key];
+        const cleanMemberEmail = member.email.trim().toLowerCase();
+        const key = cleanMemberEmail || member.id;
+        const pTs = presenceMap[key] ?? presenceMap[member.id.trim().toLowerCase()];
         const latest = pickLatestIso(pTs, member.lastActiveAt);
-        const avatarOverride = avatarMap[key];
+        const avatarOverride =
+          (cleanMemberEmail ? avatarMap[cleanMemberEmail] : undefined) ??
+          avatarMap[member.id.trim().toLowerCase()];
         mergedByKey.set(key, {
           ...member,
           avatarUrl: avatarOverride ? avatarOverride.avatarUrl || undefined : member.avatarUrl,
@@ -3583,9 +3634,11 @@ export const dataService = {
         });
       }
     }
-    let teamMembers: TeamMember[] = dedupeTeamMembers(
-      Array.from(mergedByKey.values()).map((m, idx) =>
-        enforceMemberInvariants(m, idx),
+    let teamMembers: TeamMember[] = sortTeamMembersStable(
+      dedupeTeamMembers(
+        Array.from(mergedByKey.values()).map((m, idx) =>
+          enforceMemberInvariants(m, idx),
+        ),
       ),
     );
 
@@ -4079,6 +4132,7 @@ export const dataService = {
       attendanceLogs,
       announcements,
       teamPolls,
+      tripRequests,
       meetings,
       workspaceEmails,
       workspaceLinks,
@@ -4388,6 +4442,11 @@ export const dataService = {
           payload: sanitizedRestoreState.teamPolls ?? DEFAULT_TEAM_POLLS,
           updated_at: now,
         },
+        {
+          state_key: SYSTEM_STATE_KEYS.TRIP_REQUESTS,
+          payload: normalizeTripRequests(sanitizedRestoreState.tripRequests),
+          updated_at: now,
+        },
       ];
       const { error: sysErr } = await mutateWithColumnStripping(
         'upsert',
@@ -4621,7 +4680,10 @@ export const dataService = {
           .getKey(SYSTEM_STATE_KEYS.USER_AVATARS)
           .catch(() => null);
         const avatarMap = mergeAvatarMapsWithPendingOverlay(cloudAvatarPayload);
-        const avatarEntry = cleanEmail ? avatarMap[cleanEmail] ?? null : null;
+        const avatarEntry =
+          (cleanEmail ? avatarMap[cleanEmail] : undefined) ??
+          avatarMap[row.id.trim().toLowerCase()] ??
+          null;
 
         let mapped = enforceMemberInvariants(
           mapProfileRowToMember(row, localMatch, null, avatarEntry),
@@ -4632,15 +4694,7 @@ export const dataService = {
           mapped = enforceMemberInvariants({ ...mapped, id: userId });
           await upsertProfileRecord(mapped).catch(() => {});
         }
-        const nextMembers = local.teamMembers.some(
-          (m) => m.id === mapped.id || m.email.toLowerCase() === mapped.email.toLowerCase(),
-        )
-          ? local.teamMembers.map((m) =>
-              m.id === mapped.id || m.email.toLowerCase() === mapped.email.toLowerCase()
-                ? mapped
-                : m,
-            )
-          : [mapped, ...local.teamMembers];
+        const nextMembers = upsertTeamMemberStable(local.teamMembers, mapped);
         writeWorkspaceState({
           ...local,
           activeRole: mapped.role,
@@ -4788,15 +4842,11 @@ export const dataService = {
           await upsertProfileRecord(member);
         }
 
-        const updatedMembers = local.teamMembers.some(
-          (m) => m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase(),
-        )
-          ? local.teamMembers.map((m) =>
-              m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase()
-                ? { ...m, ...member, lastActive: loginNow, lastActiveAt: loginNow }
-                : m,
-            )
-          : [member, ...local.teamMembers];
+        const updatedMembers = upsertTeamMemberStable(local.teamMembers, {
+          ...member,
+          lastActive: loginNow,
+          lastActiveAt: loginNow,
+        });
 
         writeWorkspaceState({
           ...local,
@@ -4860,7 +4910,7 @@ export const dataService = {
         });
         await saveLocalCredential(cleanEmail, password);
         match = superAdminMember;
-        local.teamMembers = [superAdminMember, ...local.teamMembers];
+        local.teamMembers = upsertTeamMemberStable(local.teamMembers, superAdminMember);
       }
 
       if (!match) {
@@ -5040,15 +5090,11 @@ export const dataService = {
         await upsertProfileRecord(member).catch(() => {});
       }
 
-      const updatedMembers = local.teamMembers.some(
-        (m) => m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase(),
-      )
-        ? local.teamMembers.map((m) =>
-            m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase()
-              ? { ...m, ...member, lastActive: loginNow, lastActiveAt: loginNow }
-              : m,
-          )
-        : [member, ...local.teamMembers];
+      const updatedMembers = upsertTeamMemberStable(local.teamMembers, {
+        ...member,
+        lastActive: loginNow,
+        lastActiveAt: loginNow,
+      });
 
       writeWorkspaceState({
         ...local,
@@ -5203,12 +5249,7 @@ export const dataService = {
           }
         }
 
-        const updatedMembers = [
-          newMember,
-          ...local.teamMembers.filter(
-            (m) => m.id !== newMember.id && m.email.toLowerCase() !== cleanEmail,
-          ),
-        ];
+        const updatedMembers = upsertTeamMemberStable(local.teamMembers, newMember);
 
         writeWorkspaceState({
           ...local,
@@ -5282,7 +5323,7 @@ export const dataService = {
       writeWorkspaceState({
         ...local,
         activeRole: newMember.role,
-        teamMembers: [newMember, ...local.teamMembers],
+        teamMembers: upsertTeamMemberStable(local.teamMembers, newMember),
       });
 
       const session: AuthSession = {
@@ -5453,14 +5494,7 @@ export const dataService = {
 
         await upsertProfileRecord(adminMember).catch(() => {});
 
-        const updatedMembers = [
-          adminMember,
-          ...local.teamMembers.filter(
-            (m) =>
-              m.id !== adminMember.id &&
-              m.email.toLowerCase() !== adminMember.email.toLowerCase(),
-          ),
-        ];
+        const updatedMembers = upsertTeamMemberStable(local.teamMembers, adminMember);
 
         writeWorkspaceState({
           ...local,
@@ -5529,7 +5563,7 @@ export const dataService = {
       writeWorkspaceState({
         ...local,
         activeRole: 'Admin',
-        teamMembers: [adminMember, ...local.teamMembers],
+        teamMembers: upsertTeamMemberStable(local.teamMembers, adminMember),
       });
 
       const session: AuthSession = {
@@ -6913,23 +6947,82 @@ export const dataService = {
       return readPendingAvatarSync();
     },
 
+    markLocalAvatarRemoved(user: TeamMember, nextDirectory?: TeamMember[]): void {
+      const cleanEmail = user.email.trim().toLowerCase();
+      const cleanId = user.id.trim().toLowerCase();
+      const now = new Date().toISOString();
+
+      if (cleanEmail) {
+        writeLocalUserAvatarEntry(cleanEmail, null, now);
+      }
+      if (cleanId && cleanId !== cleanEmail) {
+        writeLocalUserAvatarEntry(cleanId, null, now);
+      }
+
+      if (supabase) {
+        writePendingAvatarSync({
+          action: 'remove',
+          userId: user.id,
+          email: cleanEmail || cleanId,
+          userName: user.name,
+          avatarUrl: null,
+          updatedAt: now,
+        });
+      }
+
+      const local = readWorkspaceState();
+      const updatedMembers = sortTeamMembersStable(
+        (nextDirectory ?? local.teamMembers).map((m) =>
+          m.id === user.id || (cleanEmail && m.email.trim().toLowerCase() === cleanEmail)
+            ? { ...m, avatarUrl: undefined }
+            : m,
+        ),
+      );
+      writeWorkspaceState({
+        ...local,
+        teamMembers: updatedMembers,
+      });
+
+      const sess = dataService.auth.loadSessionSync();
+      if (
+        sess &&
+        (sess.userId === user.id ||
+          (cleanEmail && sess.userEmail?.trim().toLowerCase() === cleanEmail))
+      ) {
+        dataService.auth.saveSessionSync({ ...sess, avatarUrl: undefined });
+      }
+    },
+
     async syncAvatarPayloadToCloud(
       user: TeamMember,
       resolvedUrl: string | undefined,
       nextDirectory?: TeamMember[],
     ): Promise<{ cloudSynced: boolean; syncError?: string }> {
       const cleanEmail = user.email.trim().toLowerCase();
-      const avatarKey = cleanEmail || user.id.trim().toLowerCase();
+      const cleanId = user.id.trim().toLowerCase();
+      const avatarKey = cleanEmail || cleanId;
       const now = new Date().toISOString();
 
-      if (avatarKey) {
-        writeLocalUserAvatarEntry(avatarKey, resolvedUrl ?? null, now);
+      if (cleanEmail) {
+        writeLocalUserAvatarEntry(cleanEmail, resolvedUrl ?? null, now);
+      }
+      if (cleanId && cleanId !== cleanEmail) {
+        writeLocalUserAvatarEntry(cleanId, resolvedUrl ?? null, now);
       }
 
       if (!supabase) {
         writePendingAvatarSync(null);
         return { cloudSynced: true };
       }
+
+      writePendingAvatarSync({
+        action: resolvedUrl ? 'upload' : 'remove',
+        userId: user.id,
+        email: cleanEmail || avatarKey,
+        userName: user.name,
+        avatarUrl: resolvedUrl ?? null,
+        updatedAt: now,
+      });
 
       let avatarMapSynced = false;
       let profileRowSynced = false;
@@ -6944,8 +7037,14 @@ export const dataService = {
               SYSTEM_STATE_KEYS.USER_AVATARS,
             );
             const merged = normalizeUserAvatarsMap(existingRaw);
-            if (avatarKey) {
-              merged[avatarKey] = {
+            if (cleanEmail) {
+              merged[cleanEmail] = {
+                avatarUrl: resolvedUrl ?? null,
+                updatedAt: now,
+              };
+            }
+            if (cleanId && cleanId !== cleanEmail) {
+              merged[cleanId] = {
                 avatarUrl: resolvedUrl ?? null,
                 updatedAt: now,
               };
@@ -6996,7 +7095,7 @@ export const dataService = {
         }
       }
 
-      const cloudSynced = avatarMapSynced || profileRowSynced || directorySynced;
+      const cloudSynced = avatarMapSynced && (profileRowSynced || directorySynced || !nextDirectory);
       if (cloudSynced) {
         writePendingAvatarSync(null);
         return { cloudSynced: true };
@@ -7240,25 +7339,38 @@ export const dataService = {
 
       const presenceMap = normalizePresenceMap(presencePayload);
       const avatarMap = mergeAvatarMapsWithPendingOverlay(avatarPayload);
+      writeLocalUserAvatarsMap(avatarMap);
       const rows = resolvedRows ?? [];
       const mergedByKey = new Map<string, TeamMember>();
       // `user_access` is the authoritative user directory so deleted users do not resurrect from cache
       for (const row of rows) {
-        const key = (row.email ?? '').trim().toLowerCase() || row.id;
+        const cleanRowEmail = (row.email ?? '').trim().toLowerCase();
+        const key = cleanRowEmail || row.id;
         const existing = base.find(
-          (m) => m.id === row.id || m.email.trim().toLowerCase() === key,
+          (m) => m.id === row.id || (cleanRowEmail && m.email.trim().toLowerCase() === cleanRowEmail),
         );
+        const avatarOverride =
+          (cleanRowEmail ? avatarMap[cleanRowEmail] : undefined) ??
+          avatarMap[row.id.trim().toLowerCase()] ??
+          null;
         const mapped = enforceMemberInvariants(
-          mapProfileRowToMember(row, existing, presenceMap[key], avatarMap[key]),
+          mapProfileRowToMember(
+            row,
+            existing,
+            presenceMap[key] ?? presenceMap[row.id.trim().toLowerCase()],
+            avatarOverride,
+          ),
         );
         if (!isLegacyDemoMember(mapped)) {
           mergedByKey.set((mapped.email ?? '').trim().toLowerCase() || mapped.id, mapped);
         }
       }
 
-      const result = dedupeTeamMembers(
-        Array.from(mergedByKey.values()).map((m, idx) =>
-          enforceMemberInvariants(m, idx),
+      const result = sortTeamMembersStable(
+        dedupeTeamMembers(
+          Array.from(mergedByKey.values()).map((m, idx) =>
+            enforceMemberInvariants(m, idx),
+          ),
         ),
       );
       writeWorkspaceState({
@@ -8147,6 +8259,48 @@ export const dataService = {
       }
 
       return pruned;
+    },
+  },
+
+  trips: {
+    async saveAll(
+      trips: TripRequest[],
+      updatedBy?: string,
+      auditEntry?: AuditEvent,
+    ): Promise<TripRequest[]> {
+      const normalized = normalizeTripRequests(trips);
+      const local = readWorkspaceState();
+      writeWorkspaceState({
+        ...local,
+        tripRequests: normalized,
+      });
+
+      if (!supabase) return normalized;
+
+      await retrySupabaseWrite(
+        'nexops_system_state[nexops_trip_requests_v1]',
+        async () => {
+          await dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.TRIP_REQUESTS,
+            normalized,
+            updatedBy,
+          );
+          return normalized;
+        },
+        2,
+        1500,
+      );
+
+      if (auditEntry) {
+        void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
+          console.warn(
+            '[NexOps Audit] Non-blocking Trip Request audit log skipped:',
+            extractSupabaseErrorMessage(auditErr),
+          );
+        });
+      }
+
+      return normalized;
     },
   },
 };

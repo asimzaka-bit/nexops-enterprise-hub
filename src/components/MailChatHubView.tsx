@@ -115,6 +115,7 @@ interface MailChatHubViewProps {
   onMarkChatRoomRead: (roomId: string) => void;
   onStartGoogleMeetSession: (payload: StartGoogleMeetPayload) => void;
   teamChatEnabled?: boolean;
+  requestedViewMode?: { mode: 'mail' | 'chat'; nonce: number } | null;
   onNotify: (
     title: string,
     description?: string,
@@ -301,6 +302,7 @@ export function MailChatHubView({
   onMarkChatRoomRead,
   onStartGoogleMeetSession,
   teamChatEnabled = true,
+  requestedViewMode = null,
   onNotify,
 }: MailChatHubViewProps) {
   const selfEmail = currentUser.email.trim().toLowerCase();
@@ -311,8 +313,20 @@ export function MailChatHubView({
     return () => window.clearInterval(id);
   }, []);
 
-  const [viewMode, setViewMode] = useState<HubViewMode>('mail');
+  const [viewMode, setViewMode] = useState<HubViewMode>(() => {
+    if (requestedViewMode?.mode === 'chat' && teamChatEnabled) return 'chat';
+    return 'mail';
+  });
   const effectiveViewMode: HubViewMode = teamChatEnabled ? viewMode : 'mail';
+
+  useEffect(() => {
+    if (!requestedViewMode) return;
+    if (requestedViewMode.mode === 'chat' && teamChatEnabled) {
+      setViewMode('chat');
+    } else {
+      setViewMode('mail');
+    }
+  }, [requestedViewMode, teamChatEnabled]);
 
   useEffect(() => {
     if (!teamChatEnabled && viewMode !== 'mail') {

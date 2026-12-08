@@ -41,6 +41,9 @@ import {
   TeamPoll,
   TemperatureUnit,
   TextScaleOption,
+  TripRequest,
+  TripStatus,
+  TripType,
   UserPreferences,
   WorkspaceEmailLog,
   WorkspaceToolType,
@@ -1265,6 +1268,7 @@ export function parseSystemBackupJson(rawText: string): NexOpsState {
         }))
       : [],
     teamPolls: normalizeTeamPolls(rawState.teamPolls),
+    tripRequests: normalizeTripRequests(rawState.tripRequests),
     meetings: Array.isArray(rawState.meetings) ? rawState.meetings : [],
     workspaceEmails: [],
     workspaceLinks: Array.isArray(rawState.workspaceLinks) ? rawState.workspaceLinks : [],
@@ -2565,6 +2569,9 @@ export function sanitizeQuickBookmarks(
     'leaves',
     'meetings',
     'calendar',
+    'holiday_calendar',
+    'our_people',
+    'trips',
     'mailchat',
     'org_chart',
     'focus_mode',
@@ -3221,6 +3228,9 @@ export const SHAREABLE_NAV_SECTIONS: readonly NavSection[] = [
   'leaves',
   'meetings',
   'calendar',
+  'holiday_calendar',
+  'our_people',
+  'trips',
   'org_chart',
   'focus_mode',
   'sla_tracker',
@@ -3381,3 +3391,142 @@ export function normalizeTeamPolls(raw: unknown): TeamPoll[] {
   }
   return normalized.length > 0 ? normalized : structuredClone(DEFAULT_TEAM_POLLS);
 }
+
+const VALID_TRIP_TYPES: readonly TripType[] = [
+  'Official Client Visit',
+  'Site / Field Inspection',
+  'Inter-Office Transfer',
+  'Airport / Station Transfer',
+  'Executive / Vendor Meeting',
+];
+
+const VALID_TRIP_STATUSES: readonly TripStatus[] = [
+  'Pending Approval',
+  'Approved',
+  'In Progress',
+  'Completed',
+  'Rejected',
+  'Cancelled',
+];
+
+export function normalizeTripRequests(raw: unknown): TripRequest[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const normalized: TripRequest[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<TripRequest>;
+    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : '';
+    const fromLocation =
+      typeof obj.fromLocation === 'string' ? obj.fromLocation.trim() : '';
+    const toLocation = typeof obj.toLocation === 'string' ? obj.toLocation.trim() : '';
+    if (!id || !fromLocation || !toLocation || seen.has(id)) continue;
+    seen.add(id);
+
+    const tripType: TripType = VALID_TRIP_TYPES.includes(obj.tripType as TripType)
+      ? (obj.tripType as TripType)
+      : 'Official Client Visit';
+    const status: TripStatus = VALID_TRIP_STATUSES.includes(obj.status as TripStatus)
+      ? (obj.status as TripStatus)
+      : 'Pending Approval';
+
+    normalized.push({
+      id,
+      code: typeof obj.code === 'string' && obj.code.trim() ? obj.code.trim() : 'TRP-1000',
+      requesterId: typeof obj.requesterId === 'string' ? obj.requesterId : '',
+      requesterName: typeof obj.requesterName === 'string' ? obj.requesterName : 'Workspace Member',
+      requesterEmail: typeof obj.requesterEmail === 'string' ? obj.requesterEmail : '',
+      office: typeof obj.office === 'string' && obj.office.trim() ? obj.office.trim() : 'Islamabad HQ · Main Campus',
+      fromLocation,
+      toLocation,
+      tripType,
+      requiredFrom: typeof obj.requiredFrom === 'string' ? obj.requiredFrom : new Date().toISOString().slice(0, 16),
+      purpose: typeof obj.purpose === 'string' ? obj.purpose : '',
+      projectId: typeof obj.projectId === 'string' && obj.projectId.trim() ? obj.projectId.trim() : undefined,
+      projectName: typeof obj.projectName === 'string' && obj.projectName.trim() ? obj.projectName.trim() : 'General Corporate Operations',
+      department: typeof obj.department === 'string' && obj.department.trim() ? obj.department.trim() : 'Operations',
+      mobileNumber: typeof obj.mobileNumber === 'string' ? obj.mobileNumber : '',
+      lineManagerId: typeof obj.lineManagerId === 'string' ? obj.lineManagerId : '',
+      lineManagerName: typeof obj.lineManagerName === 'string' ? obj.lineManagerName : 'Line Manager',
+      lineManagerEmail: typeof obj.lineManagerEmail === 'string' ? obj.lineManagerEmail : '',
+      lineManagerTitle: typeof obj.lineManagerTitle === 'string' ? obj.lineManagerTitle : undefined,
+      status,
+      createdAt: typeof obj.createdAt === 'string' && obj.createdAt ? obj.createdAt : new Date().toISOString(),
+      updatedAt: typeof obj.updatedAt === 'string' && obj.updatedAt ? obj.updatedAt : new Date().toISOString(),
+      reviewedBy: typeof obj.reviewedBy === 'string' ? obj.reviewedBy : undefined,
+      reviewedAt: typeof obj.reviewedAt === 'string' ? obj.reviewedAt : undefined,
+      reviewerNotes: typeof obj.reviewerNotes === 'string' ? obj.reviewerNotes : undefined,
+    });
+  }
+  return normalized.sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
+}
+
+/**
+ * Deterministic comparator for user directory and RBAC tables.
+ * Intentionally ignores presence/activity fields (lastActive, lastActiveAt, online status)
+ * so rows stay still and predictable during live heartbeats and background syncs.
+ */
+export function compareTeamMembersStable(a: TeamMember, b: TeamMember): number {
+  const aSuper = isSuperAdminEmail(a.email) || isSuperAdminEmployeeId(a.employeeId);
+  const bSuper = isSuperAdminEmail(b.email) || isSuperAdminEmployeeId(b.employeeId);
+  if (aSuper !== bSuper) return aSuper ? -1 : 1;
+
+  const empA = (a.employeeId ?? '').trim();
+  const empB = (b.employeeId ?? '').trim();
+  if (empA && empB && empA !== empB) {
+    const empDiff = empA.localeCompare(empB, undefined, {
+      numeric: true,
+      sensitivity: 'base',
+    });
+    if (empDiff !== 0) return empDiff;
+  } else if (Boolean(empA) !== Boolean(empB)) {
+    return empA ? -1 : 1;
+  }
+
+  const nameDiff = (a.name ?? '').localeCompare(b.name ?? '', undefined, {
+    sensitivity: 'base',
+  });
+  if (nameDiff !== 0) return nameDiff;
+
+  const emailDiff = (a.email ?? '')
+    .trim()
+    .toLowerCase()
+    .localeCompare((b.email ?? '').trim().toLowerCase());
+  if (emailDiff !== 0) return emailDiff;
+
+  return (a.id ?? '').localeCompare(b.id ?? '');
+}
+
+export function sortTeamMembersStable(members: TeamMember[]): TeamMember[] {
+  const seenIds = new Set<string>();
+  const seenEmails = new Set<string>();
+  const unique: TeamMember[] = [];
+  for (const m of members) {
+    const cleanId = (m.id ?? '').trim();
+    const cleanEmail = (m.email ?? '').trim().toLowerCase();
+    if (cleanId && seenIds.has(cleanId)) continue;
+    if (cleanEmail && seenEmails.has(cleanEmail)) continue;
+    if (cleanId) seenIds.add(cleanId);
+    if (cleanEmail) seenEmails.add(cleanEmail);
+    unique.push(m);
+  }
+  return unique.sort(compareTeamMembersStable);
+}
+
+export function upsertTeamMemberStable(
+  members: TeamMember[],
+  member: TeamMember,
+  previousMatchId?: string,
+): TeamMember[] {
+  const cleanEmail = (member.email ?? '').trim().toLowerCase();
+  const filtered = members.filter(
+    (m) =>
+      m.id !== member.id &&
+      (!previousMatchId || m.id !== previousMatchId) &&
+      (!cleanEmail || (m.email ?? '').trim().toLowerCase() !== cleanEmail),
+  );
+  return sortTeamMembersStable([...filtered, member]);
+}
+

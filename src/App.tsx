@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Download, Printer, RefreshCw, ShieldAlert, ShieldCheck, WifiOff, X } from 'lucide-react';
-import { AnnouncementBanner } from './components/AnnouncementBanner';
 import { AssetsInventoryView } from './components/AssetsInventoryView';
 import { AuditLogsView } from './components/AuditLogsView';
 import { CalendarView } from './components/CalendarView';
 import { CreateRequestModal, CreateRequestPayload } from './components/CreateRequestModal';
 import { DashboardView } from './components/DashboardView';
 import { ImportedRequestRow, ImportRequestsModal } from './components/ImportRequestsModal';
+import { HolidayCalendarView } from './components/HolidayCalendarView';
 import { CreateLeavePayload, LeavesView } from './components/LeavesView';
 import { DepartmentVerificationScreen } from './components/DepartmentVerificationScreen';
 import {
@@ -26,10 +26,10 @@ import { NexOpsLoadingOverlay } from './components/NexOpsLoadingOverlay';
 import { NexOpsLogo } from './components/NexOpsLogo';
 import { OfficialReportModal } from './components/OfficialReportModal';
 import { OrgChartView } from './components/OrgChartView';
+import { OurPeopleView } from './components/OurPeopleView';
 import { PendingApprovalScreen } from './components/PendingApprovalScreen';
 import { ProjectsDirectoryView } from './components/ProjectsDirectoryView';
 import { QuickChatDrawer } from './components/QuickChatDrawer';
-import { QuickLaunchBar } from './components/QuickLaunchBar';
 import { RequestDetailDrawer } from './components/RequestDetailDrawer';
 import { RequestsQueueView } from './components/RequestsQueueView';
 import { Sidebar } from './components/Sidebar';
@@ -37,6 +37,7 @@ import { SopRevisionPayload, SopVaultView } from './components/SopVaultView';
 import { TeamSettingsView } from './components/TeamSettingsView';
 import { ToastContainer } from './components/ToastContainer';
 import { TopBar } from './components/TopBar';
+import { CreateTripRequestPayload, TripRequestsView } from './components/TripRequestsView';
 import { UserProfileModal } from './components/UserProfileModal';
 import { UserSettingsView } from './components/UserSettingsView';
 import { DocumentVaultView, VaultNewVersionPayload } from './components/DocumentVaultView';
@@ -104,6 +105,8 @@ import {
   TeamPoll,
   ThemePreference,
   ToastMessage,
+  TripRequest,
+  TripStatus,
   UserPreferences,
   WorkflowApprovalStatus,
   WorkspaceEmailLog,
@@ -178,11 +181,19 @@ import {
   saveQuickBookmarks,
   saveUserPreferences,
   SHAREABLE_NAV_SECTIONS,
+  sortTeamMembersStable,
   SUPER_ADMIN_EMPLOYEE_ID,
+  upsertTeamMemberStable,
 } from './utils/storage';
 
 export default function App() {
-  const [state, setState] = useState<NexOpsState>(() => dataService.loadStateSync());
+  const [state, setState] = useState<NexOpsState>(() => {
+    const loaded = dataService.loadStateSync();
+    return {
+      ...loaded,
+      teamMembers: sortTeamMembersStable(loaded.teamMembers),
+    };
+  });
   const [branding, setBranding] = useState<CompanyBrandingConfig>(() =>
     dataService.branding.loadSync(),
   );
@@ -195,6 +206,10 @@ export default function App() {
     dataService.auth.loadSessionSync(),
   );
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [mailChatRequestedMode, setMailChatRequestedMode] = useState<{
+    mode: 'mail' | 'chat';
+    nonce: number;
+  } | null>(null);
   const [activeWorkspaceTool, setActiveWorkspaceTool] = useState<WorkspaceToolType>('gmail');
   const viewport = useViewport();
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -467,6 +482,7 @@ export default function App() {
   const syncFailureStreakRef = useRef<number>(0);
   const syncCooldownUntilRef = useRef<number>(0);
   const lastVisibilitySyncTsRef = useRef<number>(0);
+  const selfAvatarWriteGuardUntilRef = useRef<number>(0);
   const currentUserNameRef = useRef<string>('');
   const selfEmailRef = useRef<string>('');
   const lastSecurityAlertRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
@@ -669,25 +685,22 @@ export default function App() {
         : null;
 
       setState((prev) => {
-        const exists = prev.teamMembers.some(
+        const nowIso = new Date().toISOString();
+        const existing = prev.teamMembers.find(
           (m) => m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase(),
         );
-        const nextMembers = exists
-          ? prev.teamMembers.map((m) =>
-              m.id === member.id || m.email.toLowerCase() === member.email.toLowerCase()
-                ? {
-                    ...m,
-                    ...member,
-                    lastActive: new Date().toISOString(),
-                    lastActiveAt: new Date().toISOString(),
-                  }
-                : m,
-            )
-          : [member, ...prev.teamMembers];
+        const resolvedMember: TeamMember = existing
+          ? {
+              ...existing,
+              ...member,
+              lastActive: nowIso,
+              lastActiveAt: nowIso,
+            }
+          : member;
         return {
           ...prev,
           activeRole: member.role,
-          teamMembers: nextMembers,
+          teamMembers: upsertTeamMemberStable(prev.teamMembers, resolvedMember),
           notifications: pendingAdminNotif
             ? [pendingAdminNotif, ...prev.notifications]
             : prev.notifications,
@@ -745,7 +758,18 @@ export default function App() {
           : matchingSaved?.userTitle === 'Primary Super Administrator'
             ? member.title
             : matchingSaved?.userTitle || member.title,
-        avatarUrl: matchingSaved?.avatarUrl || member.avatarUrl,
+        avatarUrl: (() => {
+          const pendingAv = dataService.profile.getPendingAvatarSync();
+          const cleanMemberEmail = member.email.trim().toLowerCase();
+          if (
+            pendingAv &&
+            pendingAv.email === cleanMemberEmail &&
+            pendingAv.action === 'remove'
+          ) {
+            return undefined;
+          }
+          return matchingSaved?.avatarUrl || member.avatarUrl;
+        })(),
         identityVerified: preservedIdentityVerified,
         lastLoginAt:
           (sbUser as { last_sign_in_at?: string }).last_sign_in_at ??
@@ -1445,14 +1469,7 @@ export default function App() {
           if (!refreshed) return;
           setState((prev) => ({
             ...prev,
-            teamMembers: [
-              refreshed,
-              ...prev.teamMembers.filter(
-                (m) =>
-                  m.id !== refreshed.id &&
-                  m.email.toLowerCase() !== refreshed.email.toLowerCase(),
-              ),
-            ],
+            teamMembers: upsertTeamMemberStable(prev.teamMembers, refreshed),
           }));
           if (
             refreshed.approvalStatus !== authSession.approvalStatus ||
@@ -1898,14 +1915,7 @@ export default function App() {
             if (!refreshed) return;
             setState((prev) => ({
               ...prev,
-              teamMembers: [
-                refreshed,
-                ...prev.teamMembers.filter(
-                  (m) =>
-                    m.id !== refreshed.id &&
-                    m.email.toLowerCase() !== refreshed.email.toLowerCase(),
-                ),
-              ],
+              teamMembers: upsertTeamMemberStable(prev.teamMembers, refreshed),
             }));
             if (
               refreshed.approvalStatus !== authSession.approvalStatus ||
@@ -2051,6 +2061,12 @@ export default function App() {
           const key = record?.state_key ?? '';
           const selfLower = selfEmailRef.current;
           if (key === SYSTEM_STATE_KEYS.USER_PRESENCE) {
+            return;
+          }
+          if (
+            key === SYSTEM_STATE_KEYS.USER_AVATARS &&
+            Date.now() < selfAvatarWriteGuardUntilRef.current
+          ) {
             return;
           }
           if (
@@ -2533,6 +2549,19 @@ export default function App() {
     [state.leaves],
   );
 
+  const pendingTripsCount = useMemo(() => {
+    const myEmail = (currentUser.email || '').trim().toLowerCase();
+    return (state.tripRequests ?? []).filter((trip) => {
+      if (trip.status !== 'Pending Approval') return false;
+      if (isSuperAdminOperator || currentUser.role === 'Admin') return true;
+      return (
+        trip.requesterId === currentUser.id ||
+        (myEmail && trip.requesterEmail.trim().toLowerCase() === myEmail) ||
+        (myEmail && trip.lineManagerEmail.trim().toLowerCase() === myEmail)
+      );
+    }).length;
+  }, [state.tripRequests, currentUser.email, currentUser.id, currentUser.role, isSuperAdminOperator]);
+
   const openActionItemsCount = useMemo(
     () =>
       state.meetings.reduce(
@@ -2650,9 +2679,11 @@ export default function App() {
     state.notifications,
   ]);
 
-  const unreadCommsCount = useMemo(() => {
+  const { unreadMailCount, unreadChatCount, unreadCommsCount } = useMemo(() => {
     const selfEmailLower = currentUser.email.trim().toLowerCase();
-    if (!selfEmailLower) return 0;
+    if (!selfEmailLower) {
+      return { unreadMailCount: 0, unreadChatCount: 0, unreadCommsCount: 0 };
+    }
     const unreadMail = state.corporateMails.filter((m) => {
       if (!isStrictMailRecipient(m, selfEmailLower)) return false;
       return !m.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower);
@@ -2670,7 +2701,11 @@ export default function App() {
         }).length
       : 0;
 
-    return unreadMail + unreadChat;
+    return {
+      unreadMailCount: unreadMail,
+      unreadChatCount: unreadChat,
+      unreadCommsCount: unreadMail + unreadChat,
+    };
   }, [state.corporateMails, state.chatMessages, currentUser.email, isTeamChatEnabled]);
 
   const pendingAssignedCount = useMemo(
@@ -2763,25 +2798,22 @@ export default function App() {
           }
         : null;
       setState((prev) => {
-        const exists = prev.teamMembers.some(
+        const nowIso = new Date().toISOString();
+        const existing = prev.teamMembers.find(
           (m) => m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase(),
         );
-        const nextMembers = exists
-          ? prev.teamMembers.map((m) =>
-              m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase()
-                ? {
-                    ...m,
-                    ...user,
-                    lastActive: new Date().toISOString(),
-                    lastActiveAt: new Date().toISOString(),
-                  }
-                : m,
-            )
-          : [user, ...prev.teamMembers];
+        const resolvedUser: TeamMember = existing
+          ? {
+              ...existing,
+              ...user,
+              lastActive: nowIso,
+              lastActiveAt: nowIso,
+            }
+          : user;
         return {
           ...prev,
           activeRole: user.role,
-          teamMembers: nextMembers,
+          teamMembers: upsertTeamMemberStable(prev.teamMembers, resolvedUser),
           notifications: pendingNotif
             ? [pendingNotif, ...prev.notifications]
             : prev.notifications,
@@ -2850,25 +2882,22 @@ export default function App() {
         : null;
 
       setState((prev) => {
-        const exists = prev.teamMembers.some(
+        const nowIso = new Date().toISOString();
+        const existing = prev.teamMembers.find(
           (m) => m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase(),
         );
-        const nextMembers = exists
-          ? prev.teamMembers.map((m) =>
-              m.id === user.id || m.email.toLowerCase() === user.email.toLowerCase()
-                ? {
-                    ...m,
-                    ...user,
-                    lastActive: new Date().toISOString(),
-                    lastActiveAt: new Date().toISOString(),
-                  }
-                : m,
-            )
-          : [user, ...prev.teamMembers];
+        const resolvedUser: TeamMember = existing
+          ? {
+              ...existing,
+              ...user,
+              lastActive: nowIso,
+              lastActiveAt: nowIso,
+            }
+          : user;
         return {
           ...prev,
           activeRole: user.role,
-          teamMembers: nextMembers,
+          teamMembers: upsertTeamMemberStable(prev.teamMembers, resolvedUser),
           notifications: pendingNotif
             ? [pendingNotif, ...prev.notifications]
             : prev.notifications,
@@ -2931,14 +2960,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       activeRole: updatedUser.role,
-      teamMembers: [
-        updatedUser,
-        ...prev.teamMembers.filter(
-          (m) =>
-            m.id !== updatedUser.id &&
-            m.email.toLowerCase() !== updatedUser.email.toLowerCase(),
-        ),
-      ],
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, updatedUser),
       notifications: pendingNotif
         ? [pendingNotif, ...prev.notifications]
         : prev.notifications,
@@ -2986,14 +3008,7 @@ export default function App() {
 
     setState((prev) => ({
       ...prev,
-      teamMembers: [
-        registered,
-        ...prev.teamMembers.filter(
-          (m) =>
-            m.id !== registered.id &&
-            m.email.toLowerCase() !== registered.email.toLowerCase(),
-        ),
-      ],
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, registered),
       notifications: pendingAdminNotif
         ? [pendingAdminNotif, ...prev.notifications]
         : prev.notifications,
@@ -3059,14 +3074,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       activeRole: refreshed.role,
-      teamMembers: [
-        refreshed,
-        ...prev.teamMembers.filter(
-          (m) =>
-            m.id !== refreshed.id &&
-            m.email.toLowerCase() !== refreshed.email.toLowerCase(),
-        ),
-      ],
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, refreshed),
     }));
 
     const updatedSession: AuthSession = {
@@ -3150,14 +3158,7 @@ export default function App() {
     if (result.status === 'confirmation_required') {
       setState((prev) => ({
         ...prev,
-        teamMembers: [
-          adminUser,
-          ...prev.teamMembers.filter(
-            (m) =>
-              m.id !== adminUser.id &&
-              m.email.toLowerCase() !== adminUser.email.toLowerCase(),
-          ),
-        ],
+        teamMembers: upsertTeamMemberStable(prev.teamMembers, adminUser),
         globalAuditLogs: [initAudit, ...prev.globalAuditLogs],
       }));
       pushToast(
@@ -3169,19 +3170,12 @@ export default function App() {
     }
 
     setAuthSession(result.session);
-    setState((prev) => {
-      const filtered = prev.teamMembers.filter(
-        (m) =>
-          m.id !== adminUser.id &&
-          m.email.toLowerCase() !== adminUser.email.toLowerCase(),
-      );
-      return {
-        ...prev,
-        activeRole: 'Admin',
-        teamMembers: [adminUser, ...filtered],
-        globalAuditLogs: [initAudit, ...prev.globalAuditLogs],
-      };
-    });
+    setState((prev) => ({
+      ...prev,
+      activeRole: 'Admin',
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, adminUser),
+      globalAuditLogs: [initAudit, ...prev.globalAuditLogs],
+    }));
     void dataService.auditLogs.append(initAudit).catch(handleCloudWriteError);
     pushToast(
       'Primary Administrator Initialized',
@@ -6167,14 +6161,7 @@ export default function App() {
 
     setState((prev) => ({
       ...prev,
-      teamMembers: [
-        optimisticMember,
-        ...prev.teamMembers.filter(
-          (m) =>
-            m.id !== optimisticMember.id &&
-            m.email.trim().toLowerCase() !== cleanEmail,
-        ),
-      ],
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, optimisticMember),
       globalAuditLogs: [optimisticAudit, ...prev.globalAuditLogs],
     }));
 
@@ -6196,15 +6183,11 @@ export default function App() {
         if (dataService.isSupabaseConfigured()) setDbConnected(true);
         setState((prev) => ({
           ...prev,
-          teamMembers: [
+          teamMembers: upsertTeamMemberStable(
+            prev.teamMembers,
             member,
-            ...prev.teamMembers.filter(
-              (m) =>
-                m.id !== optimisticMember.id &&
-                m.id !== member.id &&
-                m.email.trim().toLowerCase() !== cleanEmail,
-            ),
-          ],
+            optimisticMember.id,
+          ),
         }));
       })
       .catch((err) => {
@@ -6426,10 +6409,10 @@ export default function App() {
       currentUser.role,
     );
 
-    const nextMembers = [member, ...state.teamMembers];
+    const nextMembers = upsertTeamMemberStable(state.teamMembers, member);
     setState((prev) => ({
       ...prev,
-      teamMembers: nextMembers,
+      teamMembers: upsertTeamMemberStable(prev.teamMembers, member),
       globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
     }));
 
@@ -7042,6 +7025,130 @@ export default function App() {
       .saveAll(nextPolls, currentUser.name, auditEntry)
       .catch(handleCloudWriteError);
     pushToast('Poll Removed', target.question, 'info');
+  };
+
+  // Trip Request & Fleet Dispatch Handlers
+  const handleCreateTrip = (payload: CreateTripRequestPayload): TripRequest => {
+    const now = new Date().toISOString();
+    const existing = state.tripRequests ?? [];
+    const maxNum = existing.reduce((max, t) => {
+      const m = t.code.match(/^TRP-(\d+)$/);
+      return m ? Math.max(max, parseInt(m[1], 10)) : max;
+    }, 1000);
+    const code = `TRP-${maxNum + 1}`;
+    const newTrip: TripRequest = {
+      id: `trip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      code,
+      requesterId: currentUser.id,
+      requesterName: currentUser.name,
+      requesterEmail: currentUser.email,
+      office: payload.office,
+      fromLocation: payload.fromLocation,
+      toLocation: payload.toLocation,
+      tripType: payload.tripType,
+      requiredFrom: payload.requiredFrom,
+      purpose: payload.purpose,
+      projectId: payload.projectId,
+      projectName: payload.projectName,
+      department: payload.department,
+      mobileNumber: payload.mobileNumber,
+      lineManagerId: payload.lineManagerId,
+      lineManagerName: payload.lineManagerName,
+      lineManagerEmail: payload.lineManagerEmail,
+      lineManagerTitle: payload.lineManagerTitle,
+      status: 'Pending Approval',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const nextTrips = [newTrip, ...existing];
+    const auditEntry = createAuditEvent(
+      newTrip.code,
+      'Created',
+      `Submitted trip request ${newTrip.code} (${newTrip.fromLocation} → ${newTrip.toLocation}) to ${newTrip.lineManagerName}.`,
+    );
+
+    setState((prev) => ({
+      ...prev,
+      tripRequests: nextTrips,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+
+    void dataService.trips
+      .saveAll(nextTrips, currentUser.name, auditEntry)
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      })
+      .catch(handleCloudWriteError);
+
+    pushToast(
+      'Trip Request Submitted',
+      `${newTrip.code} routed to ${newTrip.lineManagerName} for approval.`,
+      'success',
+    );
+    return newTrip;
+  };
+
+  const handleUpdateTripStatus = (
+    tripId: string,
+    nextStatus: TripStatus,
+    note?: string,
+  ) => {
+    const existing = state.tripRequests ?? [];
+    const target = existing.find((t) => t.id === tripId);
+    if (!target) return;
+
+    const myEmail = (currentUser.email || '').trim().toLowerCase();
+    const isRequester =
+      target.requesterId === currentUser.id ||
+      (myEmail && target.requesterEmail.trim().toLowerCase() === myEmail);
+    const isAssignedManager =
+      Boolean(myEmail) && target.lineManagerEmail.trim().toLowerCase() === myEmail;
+    const isTripReviewer = isSuperAdminOperator || currentUser.role === 'Admin' || isAssignedManager;
+
+    if (nextStatus === 'Cancelled') {
+      if (!isRequester && !isTripReviewer) {
+        denyPermission('Cancel trip request', 'Requester or Admin');
+        return;
+      }
+    } else if (!isTripReviewer) {
+      denyPermission('Review trip request', 'Assigned Line Manager or Admin');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextTrips = existing.map((t) =>
+      t.id === tripId
+        ? {
+            ...t,
+            status: nextStatus,
+            updatedAt: now,
+            reviewedBy: currentUser.name,
+            reviewedAt: now,
+            reviewerNotes: note ?? t.reviewerNotes,
+          }
+        : t,
+    );
+    const auditEntry = createAuditEvent(
+      target.code,
+      'Status Changed',
+      `Trip request ${target.code} marked "${nextStatus}" by ${currentUser.name}.`,
+    );
+
+    setState((prev) => ({
+      ...prev,
+      tripRequests: nextTrips,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+
+    void dataService.trips
+      .saveAll(nextTrips, currentUser.name, auditEntry)
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      })
+      .catch(handleCloudWriteError);
+
+    pushToast('Trip Status Updated', `${target.code} is now ${nextStatus}.`, 'info');
   };
 
   // Meetings & Action Items (MoM) Tracker Handlers
@@ -7715,6 +7822,7 @@ export default function App() {
     if (!isApprovedUser) {
       throw new Error('Approved active account required to update profile picture.');
     }
+    selfAvatarWriteGuardUntilRef.current = Date.now() + 2500;
     const result = await dataService.profile.uploadAvatar(
       currentUser,
       file,
@@ -7787,15 +7895,15 @@ export default function App() {
 
   const handleRemoveAvatar = async () => {
     if (!isApprovedUser) return;
-    const nextMembers = state.teamMembers.map((m) =>
+    const cleanSelfEmail = currentUser.email.trim().toLowerCase();
+    const matchTarget = (m: TeamMember) =>
       m.id === currentUser.id ||
-      (currentUser.email &&
-        m.email.toLowerCase() === currentUser.email.toLowerCase())
-        ? { ...m, avatarUrl: undefined }
-        : m,
-    );
+      (cleanSelfEmail !== '' && m.email.trim().toLowerCase() === cleanSelfEmail);
 
-    const result = await dataService.profile.removeAvatar(currentUser, nextMembers);
+    const previousAvatarUrl = currentUser.avatarUrl;
+    const nextMembers = state.teamMembers.map((m) =>
+      matchTarget(m) ? { ...m, avatarUrl: undefined } : m,
+    );
 
     const auditEntry = createAuditEvent(
       'PROFILE-AVATAR',
@@ -7803,14 +7911,13 @@ export default function App() {
       `Removed profile picture for ${currentUser.name} (${currentUser.employeeId}).`,
     );
 
+    selfAvatarWriteGuardUntilRef.current = Date.now() + 2500;
+    dataService.profile.markLocalAvatarRemoved(currentUser, nextMembers);
+
     setState((prev) => ({
       ...prev,
       teamMembers: prev.teamMembers.map((m) =>
-        m.id === currentUser.id ||
-        (currentUser.email &&
-          m.email.toLowerCase() === currentUser.email.toLowerCase())
-          ? { ...m, avatarUrl: undefined }
-          : m,
+        matchTarget(m) ? { ...m, avatarUrl: undefined } : m,
       ),
       globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
     }));
@@ -7821,6 +7928,19 @@ export default function App() {
       dataService.auth.saveSessionSync(updated);
       return updated;
     });
+
+    let result: { cloudSynced: boolean; syncError?: string };
+    try {
+      result = await dataService.profile.removeAvatar(
+        { ...currentUser, avatarUrl: previousAvatarUrl },
+        nextMembers,
+      );
+    } catch (err) {
+      result = {
+        cloudSynced: false,
+        syncError: extractSupabaseErrorMessage(err),
+      };
+    }
 
     void dataService.auditLogs.append(auditEntry).catch((auditErr) => {
       console.warn(
@@ -10784,6 +10904,7 @@ export default function App() {
           pendingSopsCount={pendingSopsCount}
           vaultCount={state.vaultDocuments.length}
           pendingLeavesCount={pendingLeavesCount}
+          pendingTripsCount={pendingTripsCount}
           openActionItemsCount={openActionItemsCount}
           upcomingCalendarCount={upcomingCalendarCount}
           unreadCommsCount={unreadCommsCount}
@@ -10911,39 +11032,6 @@ export default function App() {
             }}
           />
 
-          {activeSection === 'dashboard' && (
-            <>
-              <AnnouncementBanner
-                announcements={state.announcements}
-                activeRole={currentUser.role}
-                currentUserEmail={currentUser.email}
-                highlightedNoticeId={jumpAnnouncementId}
-                onClearHighlightedNotice={() => setJumpAnnouncementId(null)}
-                onPublishAnnouncement={handlePublishAnnouncement}
-                onArchiveAnnouncement={handleArchiveAnnouncement}
-                onRestoreAnnouncement={handleRestoreAnnouncement}
-              />
-
-              <div
-                className={`mx-auto w-full min-w-0 max-w-[1680px] pt-2.5 sm:pt-3 ${
-                  viewport.isXs
-                    ? 'px-2.5'
-                    : 'px-3.5 sm:px-6 lg:px-8 2xl:px-10'
-                }`}
-              >
-                <QuickLaunchBar
-                  bookmarks={quickBookmarks}
-                  activeSection={activeSection}
-                  activeRole={currentUser.role}
-                  isSuperAdmin={isSuperAdminOperator}
-                  teamChatEnabled={isTeamChatEnabled}
-                  onSelectSection={handleSelectSection}
-                  onUpdateBookmarks={handleUpdateQuickBookmarks}
-                />
-              </div>
-            </>
-          )}
-
           {!isOnline && (
             <div className="mx-auto mt-3 w-full min-w-0 max-w-[1680px] px-2.5 sm:px-6 lg:px-8 2xl:px-10">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 shadow-xs dark:border-amber-700/70 dark:bg-amber-950/60 dark:text-amber-200">
@@ -11057,9 +11145,27 @@ export default function App() {
                     onEditAnnouncement={handleEditAnnouncement}
                     onDeleteAnnouncement={handleDeleteAnnouncement}
                     onTogglePinAnnouncement={handleTogglePinAnnouncement}
+                    onArchiveAnnouncement={handleArchiveAnnouncement}
+                    onRestoreAnnouncement={handleRestoreAnnouncement}
+                    highlightedNoticeId={jumpAnnouncementId}
+                    onClearHighlightedNotice={() => setJumpAnnouncementId(null)}
                     onVoteTeamPoll={handleVoteTeamPoll}
                     onCreateTeamPoll={handleCreateTeamPoll}
                     onDeleteTeamPoll={handleDeleteTeamPoll}
+                    quickBookmarks={quickBookmarks}
+                    onUpdateQuickBookmarks={handleUpdateQuickBookmarks}
+                    teamChatEnabled={isTeamChatEnabled}
+                    unreadMailCount={unreadMailCount}
+                    unreadChatCount={unreadChatCount}
+                    onNavigateToMail={() => {
+                      setMailChatRequestedMode({ mode: 'mail', nonce: Date.now() });
+                      handleSelectSection('mailchat');
+                    }}
+                    onNavigateToChat={() => {
+                      if (!isTeamChatEnabled) return;
+                      setMailChatRequestedMode({ mode: 'chat', nonce: Date.now() });
+                      handleSelectSection('mailchat');
+                    }}
                     weatherCity={userPreferences.weatherCity}
                     weatherUnit={userPreferences.weatherUnit}
                     timeFormat={userPreferences.timeFormat}
@@ -11321,6 +11427,38 @@ export default function App() {
                   />
                 )}
 
+                {activeSection === 'holiday_calendar' && (
+                  <HolidayCalendarView
+                    companyName={branding.companyName}
+                    onSelectSection={handleSelectSection}
+                  />
+                )}
+
+                {activeSection === 'our_people' && (
+                  <OurPeopleView
+                    companyName={branding.companyName}
+                    currentUser={currentUser}
+                    onNavigateToMail={() => {
+                      setMailChatRequestedMode({ mode: 'mail', nonce: Date.now() });
+                      handleSelectSection('mailchat');
+                    }}
+                  />
+                )}
+
+                {activeSection === 'trips' && (
+                  <TripRequestsView
+                    companyName={branding.companyName}
+                    currentUser={currentUser}
+                    teamMembers={state.teamMembers}
+                    projects={state.projects}
+                    departments={branding.departments}
+                    tripRequests={state.tripRequests ?? []}
+                    isAdmin={isSuperAdminOperator || currentUser.role === 'Admin'}
+                    onCreateTrip={handleCreateTrip}
+                    onUpdateTripStatus={handleUpdateTripStatus}
+                  />
+                )}
+
                 {activeSection === 'audit' && isSuperAdminOperator && (
                   <AuditLogsView
                     logs={state.globalAuditLogs.filter((a) => !isPrivateCommsAuditEvent(a))}
@@ -11361,6 +11499,7 @@ export default function App() {
                     onMarkChatRoomRead={handleMarkChatRoomRead}
                     onStartGoogleMeetSession={handleStartGoogleMeetSession}
                     teamChatEnabled={isTeamChatEnabled}
+                    requestedViewMode={mailChatRequestedMode}
                     onNotify={pushToast}
                   />
                 )}

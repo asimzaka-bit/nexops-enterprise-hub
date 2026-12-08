@@ -687,6 +687,9 @@ export type NavSection =
   | 'leaves'
   | 'meetings'
   | 'calendar'
+  | 'holiday_calendar'
+  | 'our_people'
+  | 'trips'
   | 'org_chart'
   | 'focus_mode'
   | 'sla_tracker'
@@ -1083,6 +1086,49 @@ export interface ToastMessage {
   variant: 'success' | 'error' | 'warning' | 'info';
 }
 
+export type TripType =
+  | 'Official Client Visit'
+  | 'Site / Field Inspection'
+  | 'Inter-Office Transfer'
+  | 'Airport / Station Transfer'
+  | 'Executive / Vendor Meeting';
+
+export type TripStatus =
+  | 'Pending Approval'
+  | 'Approved'
+  | 'In Progress'
+  | 'Completed'
+  | 'Rejected'
+  | 'Cancelled';
+
+export interface TripRequest {
+  id: string;
+  code: string;
+  requesterId: string;
+  requesterName: string;
+  requesterEmail: string;
+  office: string;
+  fromLocation: string;
+  toLocation: string;
+  tripType: TripType;
+  requiredFrom: string;
+  purpose: string;
+  projectId?: string;
+  projectName: string;
+  department: string;
+  mobileNumber: string;
+  lineManagerId: string;
+  lineManagerName: string;
+  lineManagerEmail: string;
+  lineManagerTitle?: string;
+  status: TripStatus;
+  createdAt: string;
+  updatedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewerNotes?: string;
+}
+
 export interface NexOpsState {
   activeRole: Role;
   requests: OperationalRequest[];
@@ -1093,6 +1139,7 @@ export interface NexOpsState {
   attendanceLogs: AttendanceLog[];
   announcements: CompanyAnnouncement[];
   teamPolls: TeamPoll[];
+  tripRequests: TripRequest[];
   meetings: MeetingMinute[];
   workspaceEmails: WorkspaceEmailLog[];
   workspaceLinks: WorkspaceSavedLink[];

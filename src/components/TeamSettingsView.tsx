@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Building2,
   CalendarOff,
   Check,
@@ -53,6 +55,7 @@ import {
 } from '../types/nexops';
 import {
   calculateVaultStorageStats,
+  compareTeamMembersStable,
   formatDateTime,
   formatOooWindow,
   formatStorageSize,
@@ -62,6 +65,7 @@ import {
   isSuperAdminEmployeeId,
   parseSystemBackupJson,
   resolveLivePresenceOverride,
+  sortTeamMembersStable,
   SUPER_ADMIN_EMPLOYEE_ID,
 } from '../utils/storage';
 import { DeadlineStatusBadge, PresenceBadge } from './StatusIndicator';
@@ -253,6 +257,20 @@ export function TeamSettingsView({
   const [draftMatrix, setDraftMatrix] = useState<PermissionMatrix>(permissionMatrix);
   const [permissionMatrixExpanded, setPermissionMatrixExpanded] = useState(false);
   const [presenceNowMs, setPresenceNowMs] = useState(() => Date.now());
+  const [directorySort, setDirectorySort] = useState<{
+    key: 'employeeId' | 'name' | 'department' | 'role' | 'status';
+    dir: 'asc' | 'desc';
+  }>({ key: 'employeeId', dir: 'asc' });
+
+  const handleDirectoryColumnSort = (
+    key: 'employeeId' | 'name' | 'department' | 'role' | 'status',
+  ) => {
+    setDirectorySort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' },
+    );
+  };
 
   useEffect(() => {
     setDraftMatrix(permissionMatrix);
@@ -528,7 +546,7 @@ export function TeamSettingsView({
   }, [teamMembers]);
 
   const filteredApprovalUsers = useMemo(() => {
-    return [...teamMembers]
+    return sortTeamMembersStable(teamMembers)
       .filter((m) => {
         if (approvalFilter === 'all') return true;
         const status: ApprovalStatus = isSuperAdminEmail(m.email)
@@ -547,9 +565,56 @@ export function TeamSettingsView({
               : m.approvalStatus ?? (m.active ? 'approved' : 'pending');
           return s === 'pending' ? 0 : s === 'approved' ? 1 : 2;
         };
-        return statusOrder(a) - statusOrder(b);
+        const statusDiff = statusOrder(a) - statusOrder(b);
+        if (statusDiff !== 0) return statusDiff;
+        return compareTeamMembersStable(a, b);
       });
   }, [teamMembers, approvalFilter]);
+
+  const stableSortedTeamMembers = useMemo(() => {
+    const base = sortTeamMembersStable(teamMembers);
+    if (directorySort.key === 'employeeId' && directorySort.dir === 'asc') {
+      return base;
+    }
+    const factor = directorySort.dir === 'asc' ? 1 : -1;
+    const statusLabel = (m: TeamMember) => {
+      if (isSuperAdminEmail(m.email)) return 'active';
+      if (m.approvalStatus === 'deactivated' || (m.approvalStatus === 'approved' && !m.active)) {
+        return 'deactivated';
+      }
+      if (m.approvalStatus === 'rejected') return 'rejected';
+      if (m.approvalStatus === 'pending' || !m.active) return 'pending';
+      return 'active';
+    };
+    return [...base].sort((a, b) => {
+      let diff = 0;
+      switch (directorySort.key) {
+        case 'employeeId':
+          diff = compareTeamMembersStable(a, b);
+          return diff * factor;
+        case 'name':
+          diff = (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' });
+          break;
+        case 'department':
+          diff = (a.department ?? '').localeCompare(b.department ?? '', undefined, {
+            sensitivity: 'base',
+          });
+          break;
+        case 'role':
+          diff = (isSuperAdminEmail(a.email) ? 'Super Admin' : a.role).localeCompare(
+            isSuperAdminEmail(b.email) ? 'Super Admin' : b.role,
+            undefined,
+            { sensitivity: 'base' },
+          );
+          break;
+        case 'status':
+          diff = statusLabel(a).localeCompare(statusLabel(b), undefined, { sensitivity: 'base' });
+          break;
+      }
+      if (diff !== 0) return diff * factor;
+      return compareTeamMembersStable(a, b);
+    });
+  }, [teamMembers, directorySort]);
 
   const handleTriggerBackupRestore = () => {
     if (!isAdmin) return;
@@ -1166,7 +1231,10 @@ export function TeamSettingsView({
                       !superAdmin && (status === 'rejected' || status === 'deactivated');
 
                     return (
-                      <tr key={member.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                      <tr
+                        key={member.id || member.email.toLowerCase()}
+                        className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+                      >
                         <td className="py-3.5 pr-3 pl-6">
                           <div className="flex items-center gap-2.5">
                             <UserAvatar
@@ -1902,17 +1970,132 @@ export function TeamSettingsView({
           <table className="w-full min-w-[860px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                <th className="py-3 pr-3 pl-6">Employee ID</th>
-                <th className="px-3 py-3">User &amp; Title</th>
-                <th className="px-3 py-3">Department</th>
-                <th className="px-3 py-3">Assigned Role</th>
+                <th
+                  aria-sort={
+                    directorySort.key === 'employeeId'
+                      ? directorySort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                  className="py-3 pr-3 pl-6"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleDirectoryColumnSort('employeeId')}
+                    className="inline-flex items-center gap-1 font-semibold hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    <span>Employee ID</span>
+                    {directorySort.key === 'employeeId' &&
+                      (directorySort.dir === 'asc' ? (
+                        <ArrowUp className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ))}
+                  </button>
+                </th>
+                <th
+                  aria-sort={
+                    directorySort.key === 'name'
+                      ? directorySort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                  className="px-3 py-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleDirectoryColumnSort('name')}
+                    className="inline-flex items-center gap-1 font-semibold hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    <span>User &amp; Title</span>
+                    {directorySort.key === 'name' &&
+                      (directorySort.dir === 'asc' ? (
+                        <ArrowUp className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ))}
+                  </button>
+                </th>
+                <th
+                  aria-sort={
+                    directorySort.key === 'department'
+                      ? directorySort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                  className="px-3 py-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleDirectoryColumnSort('department')}
+                    className="inline-flex items-center gap-1 font-semibold hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    <span>Department</span>
+                    {directorySort.key === 'department' &&
+                      (directorySort.dir === 'asc' ? (
+                        <ArrowUp className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ))}
+                  </button>
+                </th>
+                <th
+                  aria-sort={
+                    directorySort.key === 'role'
+                      ? directorySort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                  className="px-3 py-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleDirectoryColumnSort('role')}
+                    className="inline-flex items-center gap-1 font-semibold hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    <span>Assigned Role</span>
+                    {directorySort.key === 'role' &&
+                      (directorySort.dir === 'asc' ? (
+                        <ArrowUp className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ))}
+                  </button>
+                </th>
                 <th className="px-3 py-3">Last Active</th>
-                <th className="px-3 py-3">Account Status</th>
+                <th
+                  aria-sort={
+                    directorySort.key === 'status'
+                      ? directorySort.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                  className="px-3 py-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleDirectoryColumnSort('status')}
+                    className="inline-flex items-center gap-1 font-semibold hover:text-slate-800 dark:hover:text-slate-200"
+                  >
+                    <span>Account Status</span>
+                    {directorySort.key === 'status' &&
+                      (directorySort.dir === 'asc' ? (
+                        <ArrowUp className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ) : (
+                        <ArrowDown className="h-3 w-3 text-indigo-600 dark:text-indigo-400" />
+                      ))}
+                  </button>
+                </th>
                 <th className="py-3 pr-6 pl-3 text-right">Access Control</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {teamMembers.map((member) => {
+              {stableSortedTeamMembers.map((member) => {
                 const superAdmin = isSuperAdminEmail(member.email);
                 const approvalStatus: ApprovalStatus = superAdmin
                   ? 'approved'
@@ -1925,7 +2108,10 @@ export function TeamSettingsView({
                   (approvalStatus === 'rejected' || approvalStatus === 'deactivated');
                 const busy = approvalBusyId === member.id || deletingUserId === member.id;
                 return (
-                <tr key={member.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50">
+                <tr
+                  key={member.id || member.email.toLowerCase()}
+                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/50"
+                >
                   <td className="py-3.5 pr-3 pl-6 font-mono text-xs font-bold text-indigo-700 tabular-nums whitespace-nowrap dark:text-indigo-400">
                     {member.employeeId}
                   </td>

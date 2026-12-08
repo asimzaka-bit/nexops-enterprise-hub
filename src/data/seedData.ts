@@ -102,6 +102,7 @@ export function createSeedState(): NexOpsState {
     attendanceLogs: [],
     announcements: [],
     teamPolls: structuredClone(DEFAULT_TEAM_POLLS),
+    tripRequests: [],
     meetings: [],
     workspaceEmails: [],
     workspaceLinks: [],

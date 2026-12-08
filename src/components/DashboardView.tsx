@@ -9,16 +9,13 @@ import {
   ChevronDown,
   Clock,
   Download,
-  Edit3,
   FileOutput,
   FileText,
+  Mail,
   Megaphone,
-  Pin,
-  PinOff,
-  Plus,
+  MessageSquare,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   TrendingUp,
   UserCheck,
   Users,
@@ -39,6 +36,7 @@ import {
   NavSection,
   OperationalRequest,
   PendingEditorChange,
+  QuickBookmark,
   RequestStatus,
   Role,
   SlaPolicyConfig,
@@ -48,12 +46,12 @@ import {
 } from '../types/nexops';
 import {
   buildBottleneckRadarSummary,
+  compareTeamMembersStable,
   DepartmentScorecardRow,
   ExecutiveDepartmentAnalyticsRow,
   exportDepartmentScorecardCsv,
   exportExecutiveKpiSummaryCsv,
   formatCurrency,
-  formatDateTime,
   formatPresenceStatus,
   formatShortDate,
   formatTurnaroundDuration,
@@ -63,7 +61,6 @@ import {
   getRequestSlaStatus,
   getTimeOfDayGreeting,
   getTodayDateString,
-  isAnnouncementActive,
   isRequestOverdue,
   isSuperAdminEmail,
   resolveLivePresenceOverride,
@@ -78,6 +75,9 @@ import {
   StatusBadge,
 } from './StatusIndicator';
 import { UserAvatar } from './UserAvatar';
+import { NexOpsLogo } from './NexOpsLogo';
+import { QuickLaunchBar } from './QuickLaunchBar';
+import { PinnedAnnouncementsCard } from './PinnedAnnouncementsCard';
 import { WeatherAndMapSection } from './WeatherLocationWidgets';
 import { ExecutiveAnalyticsCharts } from './ExecutiveAnalyticsCharts';
 import { TeamFeedbackPollsCard } from './TeamFeedbackPollsCard';
@@ -119,13 +119,61 @@ interface DashboardViewProps {
   onEditAnnouncement: (announcement: CompanyAnnouncement) => void;
   onDeleteAnnouncement: (announcementId: string) => void;
   onTogglePinAnnouncement: (announcementId: string) => void;
+  onArchiveAnnouncement?: (announcementId: string) => void;
+  onRestoreAnnouncement?: (announcementId: string) => void;
+  highlightedNoticeId?: string | null;
+  onClearHighlightedNotice?: () => void;
   onVoteTeamPoll?: (pollId: string, optionId: string) => Promise<void> | void;
   onCreateTeamPoll?: (payload: { question: string; subtitle?: string; options: string[] }) => void;
   onDeleteTeamPoll?: (pollId: string) => void;
+  quickBookmarks?: QuickBookmark[];
+  onUpdateQuickBookmarks?: (next: QuickBookmark[]) => void;
+  teamChatEnabled?: boolean;
+  unreadMailCount?: number;
+  unreadChatCount?: number;
+  onNavigateToMail?: () => void;
+  onNavigateToChat?: () => void;
   weatherCity?: string;
   weatherUnit?: 'C' | 'F';
   timeFormat?: '12h' | '24h';
   timezone?: string;
+}
+
+function LiveClockLabel({
+  timeFormat = '12h',
+  timezone,
+}: {
+  timeFormat?: '12h' | '24h';
+  timezone?: string;
+}) {
+  const [tick, setTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setTick(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const formattedTime = useMemo(() => {
+    const dt = new Date(tick);
+    const options: Intl.DateTimeFormatOptions = {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: timeFormat !== '24h',
+    };
+    if (timezone && timezone.trim()) {
+      try {
+        return new Intl.DateTimeFormat('en-US', { ...options, timeZone: timezone }).format(dt);
+      } catch {
+        // Fallback to browser local timezone if custom string is invalid
+      }
+    }
+    return new Intl.DateTimeFormat('en-US', options).format(dt);
+  }, [tick, timeFormat, timezone]);
+
+  return <span className="font-mono tabular-nums">{formattedTime}</span>;
 }
 
 const STATUS_ORDER: { status: RequestStatus; barColor: string }[] = [
@@ -167,9 +215,20 @@ export function DashboardView({
   onEditAnnouncement,
   onDeleteAnnouncement,
   onTogglePinAnnouncement,
+  onArchiveAnnouncement,
+  onRestoreAnnouncement,
+  highlightedNoticeId,
+  onClearHighlightedNotice,
   onVoteTeamPoll,
   onCreateTeamPoll,
   onDeleteTeamPoll,
+  quickBookmarks = [],
+  onUpdateQuickBookmarks,
+  teamChatEnabled = true,
+  unreadMailCount = 0,
+  unreadChatCount = 0,
+  onNavigateToMail,
+  onNavigateToChat,
   weatherCity,
   weatherUnit = 'C',
   timeFormat = '12h',
@@ -239,7 +298,8 @@ export function DashboardView({
         m.active &&
         ((m.approvalStatus ?? 'approved') === 'approved' || isSuperAdminEmail(m.email)),
     );
-    return approved
+    return [...approved]
+      .sort(compareTeamMembersStable)
       .map((member) => {
         const ts = member.lastActiveAt || member.lastActive;
         const liveOverride = resolveLivePresenceOverride(
@@ -248,22 +308,11 @@ export function DashboardView({
           recentlyOfflineKeys,
         );
         const presence = formatPresenceStatus(ts, nowMs, liveOverride);
-        const tsMs = ts ? new Date(ts).getTime() : 0;
         return {
           member,
           presence,
           liveOverride,
-          sortTime: Number.isNaN(tsMs) ? 0 : tsMs,
         };
-      })
-      .sort((a, b) => {
-        if (a.presence.isOnline !== b.presence.isOnline) {
-          return a.presence.isOnline ? -1 : 1;
-        }
-        if (b.sortTime !== a.sortTime) {
-          return b.sortTime - a.sortTime;
-        }
-        return a.member.name.localeCompare(b.member.name);
       });
   }, [teamMembers, nowMs, onlinePresenceKeys, recentlyOfflineKeys]);
 
@@ -281,19 +330,6 @@ export function DashboardView({
   const [noticePinned, setNoticePinned] = useState(true);
   const [noticeExpiresAt, setNoticeExpiresAt] = useState('');
   const [noticeError, setNoticeError] = useState<string | null>(null);
-  const [confirmDeleteNoticeId, setConfirmDeleteNoticeId] = useState<string | null>(null);
-
-  const activeNotices = useMemo(
-    () =>
-      announcements
-        .filter((a) => isAnnouncementActive(a, nowMs))
-        .sort((a, b) => {
-          const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
-          if (pinDiff !== 0) return pinDiff;
-          return new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime();
-        }),
-    [announcements, nowMs],
-  );
 
   const openPostNotice = () => {
     setEditingNotice(null);
@@ -772,22 +808,41 @@ export function DashboardView({
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip sm:space-y-6">
-      {/* Dynamic Time-of-Day Personalized Greeting Banner */}
+      {/* Horizontal Top Greeting & Workspace Quick-Comms Banner */}
       <section
-        aria-label="Personalized Welcome Greeting"
-        className="flex min-w-0 flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center sm:px-6"
+        aria-label="Personalized Workspace Banner"
+        className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:px-6 sm:py-5 xl:flex-row xl:items-center"
       >
-        <div className="flex min-w-0 items-start gap-3 sm:items-center">
+        {/* Left: User Avatar, Time-of-Day Greeting, Live Time, Name & Workspace/Department Context */}
+        <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
           <UserAvatar
             name={currentUser.name}
             avatarUrl={currentUser.avatarUrl}
-            sizeClass="h-10 w-10"
+            sizeClass="h-12 w-12 sm:h-14 sm:w-14"
             roundedClass="rounded-full"
           />
           <div className="min-w-0">
-            <h2 className="break-words font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-xl">
-              {greeting.fullText}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="font-semibold text-[#0F172A] dark:text-indigo-300">
+                {greeting.salutation}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+                <LiveClockLabel timeFormat={timeFormat} timezone={timezone} />
+              </span>
+              <span aria-hidden="true" className="hidden text-slate-300 sm:inline dark:text-slate-600">
+                ·
+              </span>
+              <span className="hidden sm:inline">{localDateLabel}</span>
+            </div>
+
+            <h2 className="mt-0.5 break-words font-display text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
+              {currentUser.name}
             </h2>
+
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
               <span className="font-semibold text-slate-700 dark:text-slate-200">{companyName}</span>
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
@@ -797,26 +852,123 @@ export function DashboardView({
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                 ·
               </span>
-              <span>{localDateLabel}</span>
+              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                {currentUser.employeeId}
+              </span>
+              <span aria-hidden="true" className="text-slate-300 sm:hidden dark:text-slate-600">
+                ·
+              </span>
+              <span className="sm:hidden">{localDateLabel}</span>
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
-          <PresenceBadge
-            lastActiveAt={currentUser.lastActiveAt || currentUser.lastActive}
-            nowMs={nowMs}
-            isOnlineOverride={resolveLivePresenceOverride(
-              currentUser,
-              onlinePresenceKeys,
-              recentlyOfflineKeys,
-            )}
+        {/* Right: Online Status/Count, Email & Chat Quick Actions, and Workspace Brand Badge */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 xl:justify-end xl:border-t-0 xl:pt-0 dark:border-slate-800">
+          {/* Online Status & Team Count */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <PresenceBadge
+              lastActiveAt={currentUser.lastActiveAt || currentUser.lastActive}
+              nowMs={nowMs}
+              isOnlineOverride={resolveLivePresenceOverride(
+                currentUser,
+                onlinePresenceKeys,
+                recentlyOfflineKeys,
+              )}
+            />
+            <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+              {onlineMembersCount} Online
+              <span className="text-slate-400 dark:text-slate-500">
+                {' '}
+                / {activeDirectoryWithPresence.length}
+              </span>
+            </span>
+          </div>
+
+          <span
+            aria-hidden="true"
+            className="hidden h-7 w-px bg-slate-200 sm:inline-block dark:bg-slate-800"
           />
-          <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            {currentUser.employeeId}
-          </span>
+
+          {/* Quick Action Icons: Email & Chat (Chat gated on global Super-Admin toggle) */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onNavigateToMail ? onNavigateToMail() : onNavigateToSection?.('mailchat')
+              }
+              title="Open Enterprise Mail"
+              aria-label={
+                unreadMailCount > 0
+                  ? `Open Enterprise Mail (${unreadMailCount} unread)`
+                  : 'Open Enterprise Mail'
+              }
+              className="relative inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+            >
+              <Mail className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
+              <span className="hidden sm:inline">Email</span>
+              {unreadMailCount > 0 && (
+                <span className="rounded bg-[#0F172A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums dark:bg-indigo-600">
+                  {unreadMailCount}
+                </span>
+              )}
+            </button>
+
+            {teamChatEnabled && (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateToChat ? onNavigateToChat() : onNavigateToSection?.('mailchat')
+                }
+                title="Open Live Team Chat"
+                aria-label={
+                  unreadChatCount > 0
+                    ? `Open Live Team Chat (${unreadChatCount} unread)`
+                    : 'Open Live Team Chat'
+                }
+                className="relative inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+              >
+                <MessageSquare
+                  className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
+                    {unreadChatCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* Workspace Brand Badge on Far Right */}
+          <div className="hidden items-center gap-2.5 rounded-xl border border-slate-800/80 bg-[#0F172A] px-3.5 py-2 text-white sm:flex dark:border-slate-700">
+            <NexOpsLogo size={30} surface="dark" title={companyName} />
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-xs font-bold tracking-tight text-white">
+                NexOps Hub
+              </p>
+              <p className="truncate text-[10px] text-slate-300">
+                Enterprise Operations
+              </p>
+            </div>
+          </div>
         </div>
       </section>
+
+      {/* Dedicated Pin & Quick Launch Section (Scoped Strictly to Executive KPIs) */}
+      {onUpdateQuickBookmarks && onNavigateToSection && (
+        <QuickLaunchBar
+          bookmarks={quickBookmarks}
+          activeSection="dashboard"
+          activeRole={activeRole}
+          isSuperAdmin={isNoticeAdmin}
+          teamChatEnabled={teamChatEnabled}
+          onSelectSection={onNavigateToSection}
+          onUpdateBookmarks={onUpdateQuickBookmarks}
+        />
+      )}
 
       {/* Executive Action Strip with Dynamic SLA Status & Export Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 dark:border-slate-800 dark:bg-slate-900 sm:px-5">
@@ -934,186 +1086,37 @@ export function DashboardView({
 
       {dashboardTab === 'overview' && (
         <>
-      {/* Prominent Company Notice Board & Announcements Widget */}
+      {/* Pinned Announcements & Team Feedback Row */}
       <section
-        aria-label="Company Notice Board & Announcements"
-        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+        aria-label="Pinned Announcements and Team Feedback"
+        className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/50 dark:text-indigo-400">
-              <Megaphone className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                Company Notice Board &amp; Announcements
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Official circulars, policy updates, and company notices
-              </p>
-            </div>
-          </div>
+        <PinnedAnnouncementsCard
+          announcements={announcements}
+          currentUserEmail={currentUser.email}
+          isNoticeAdmin={isNoticeAdmin}
+          nowMs={nowMs}
+          highlightedNoticeId={highlightedNoticeId}
+          onClearHighlightedNotice={onClearHighlightedNotice}
+          onOpenPostNotice={openPostNotice}
+          onOpenEditNotice={openEditNotice}
+          onDeleteAnnouncement={onDeleteAnnouncement}
+          onTogglePinAnnouncement={onTogglePinAnnouncement}
+          onArchiveAnnouncement={onArchiveAnnouncement}
+          onRestoreAnnouncement={onRestoreAnnouncement}
+        />
 
-          {isNoticeAdmin ? (
-            <button
-              type="button"
-              onClick={openPostNotice}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Post Announcement</span>
-            </button>
-          ) : (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
-              Official Notices ({activeNotices.length})
-            </span>
-          )}
-        </div>
-
-        {activeNotices.length === 0 ? (
-          <div className="py-8 text-center">
-            <Megaphone className="mx-auto h-7 w-7 text-slate-300 dark:text-slate-600" />
-            <p className="mt-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
-              No active company announcements
-            </p>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {isNoticeAdmin
-                ? 'Post circulars, holiday schedules, or HR policy notices using the button above.'
-                : 'Official company announcements posted by Super Admin will appear here.'}
-            </p>
-          </div>
-        ) : (
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-3">
-            {activeNotices.map((notice) => {
-              const tag =
-                notice.priorityTag ??
-                (notice.severity === 'urgent'
-                  ? 'Urgent'
-                  : notice.severity === 'warning'
-                    ? 'HR'
-                    : 'General');
-              const isConfirmingDel = confirmDeleteNoticeId === notice.id;
-
-              return (
-                <div
-                  key={notice.id}
-                  className={`flex flex-col justify-between rounded-xl border p-4 ${
-                    tag === 'Urgent'
-                      ? 'border-rose-200 bg-rose-50/50 dark:border-rose-900/60 dark:bg-rose-950/30'
-                      : notice.pinned
-                        ? 'border-indigo-200 bg-indigo-50/40 dark:border-indigo-900/60 dark:bg-indigo-950/30'
-                        : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/50'
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            tag === 'Urgent'
-                              ? 'border-rose-300 bg-rose-100 text-rose-800 dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
-                              : tag === 'HR'
-                                ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
-                                : 'border-indigo-200 bg-indigo-100 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300'
-                          }`}
-                        >
-                          {tag}
-                        </span>
-                        {notice.pinned && (
-                          <span className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            <Pin className="h-2.5 w-2.5 text-indigo-600 dark:text-indigo-400" />
-                            Pinned
-                          </span>
-                        )}
-                      </div>
-
-                      {isNoticeAdmin && (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onTogglePinAnnouncement(notice.id)}
-                            title={notice.pinned ? 'Unpin notice' : 'Pin notice'}
-                            className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-100 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
-                          >
-                            {notice.pinned ? (
-                              <PinOff className="h-3.5 w-3.5" />
-                            ) : (
-                              <Pin className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditNotice(notice)}
-                            title="Edit notice"
-                            className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-100 hover:text-indigo-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-indigo-300"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          {isConfirmingDel ? (
-                            <div className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 dark:border-rose-900/60 dark:bg-rose-950/60">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onDeleteAnnouncement(notice.id);
-                                  setConfirmDeleteNoticeId(null);
-                                }}
-                                className="text-[10px] font-bold text-rose-700 hover:underline dark:text-rose-300"
-                              >
-                                Delete
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteNoticeId(null)}
-                                className="text-[10px] text-slate-600 dark:text-slate-300"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteNoticeId(notice.id)}
-                              title="Delete notice"
-                              className="rounded border border-slate-200 bg-white p-1 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:border-rose-900/60 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-
-                    <h3 className="mt-2 text-sm font-bold text-slate-900 dark:text-slate-100">{notice.title}</h3>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                      {notice.message}
-                    </p>
-                  </div>
-
-                  <p className="mt-3 border-t border-slate-200/70 pt-2 font-mono text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    Posted by {notice.publishedBy} · {formatDateTime(notice.publishedAt)}
-                    {notice.expiresAt ? ` · Expires ${formatDateTime(notice.expiresAt)}` : ''}
-                    {notice.updatedAt && notice.updatedAt !== notice.publishedAt
-                      ? ' (Edited)'
-                      : ''}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <TeamFeedbackPollsCard
+          polls={teamPolls}
+          voterKey={currentUser.email || currentUser.id}
+          canManagePolls={isNoticeAdmin}
+          onSubmitVote={(pollId, optionId) =>
+            onVoteTeamPoll ? onVoteTeamPoll(pollId, optionId) : undefined
+          }
+          onCreatePoll={onCreateTeamPoll}
+          onDeletePoll={onDeleteTeamPoll}
+        />
       </section>
-
-      {/* Collapsible Team Feedback & Polls Widget */}
-      <TeamFeedbackPollsCard
-        polls={teamPolls}
-        voterKey={currentUser.email || currentUser.id}
-        canManagePolls={isNoticeAdmin}
-        onSubmitVote={(pollId, optionId) =>
-          onVoteTeamPoll ? onVoteTeamPoll(pollId, optionId) : undefined
-        }
-        onCreatePoll={onCreateTeamPoll}
-        onDeletePoll={onDeleteTeamPoll}
-      />
 
       {/* 4 Top KPI Cards */}
       <section aria-label="Key Performance Indicators" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

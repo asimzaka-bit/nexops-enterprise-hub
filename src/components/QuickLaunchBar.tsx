@@ -4,10 +4,12 @@ import {
   Bookmark,
   BookOpenCheck,
   Briefcase,
+  Calendar,
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
   CalendarOff,
+  Car,
   ClipboardCheck,
   ExternalLink,
   FileSpreadsheet,
@@ -53,6 +55,9 @@ const MODULE_OPTIONS: {
   { section: 'leaves', label: 'Attendance & Leaves' },
   { section: 'meetings', label: 'Meetings & MoM' },
   { section: 'calendar', label: 'Calendar' },
+  { section: 'holiday_calendar', label: 'Holiday Calendar' },
+  { section: 'our_people', label: 'Our People' },
+  { section: 'trips', label: 'Trip Request' },
   { section: 'mailchat', label: 'Mail & Chat' },
   { section: 'focus_mode', label: 'Focus Mode & Snooze' },
   { section: 'org_chart', label: 'Visual Org Chart' },
@@ -84,6 +89,12 @@ function getModuleIcon(section?: NavSection, teamChatEnabled = true) {
       return CalendarClock;
     case 'calendar':
       return CalendarDays;
+    case 'holiday_calendar':
+      return Calendar;
+    case 'our_people':
+      return Users;
+    case 'trips':
+      return Car;
     case 'org_chart':
       return Network;
     case 'focus_mode':
@@ -195,102 +206,45 @@ export function QuickLaunchBar({
   };
 
   return (
-    <div className="relative flex w-full max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2 py-1.5 sm:px-2.5 sm:py-2 dark:border-slate-800 dark:bg-slate-900">
-      <div className="mr-1 inline-flex shrink-0 items-center gap-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
-        <Bookmark className="h-3.5 w-3.5 text-slate-700 dark:text-slate-300" />
-        <span className="hidden sm:inline">Quick Launch</span>
-      </div>
-
-      {bookmarks.length === 0 ? (
-        <span className="text-xs text-slate-500 dark:text-slate-400">
-          Pin favorite modules or links for 1-click access.
-        </span>
-      ) : (
-        bookmarks.map((bm) => {
-          if (bm.kind === 'module' && bm.section) {
-            const Icon = getModuleIcon(bm.section, teamChatEnabled);
-            const displayLabel =
-              bm.section === 'mailchat' && !teamChatEnabled ? 'Enterprise Mail' : bm.label;
-            const isActive = activeSection === bm.section;
-            return (
-              <div
-                key={bm.id}
-                className={`group inline-flex max-w-full min-w-0 items-center rounded-lg border text-xs font-semibold transition-colors ${
-                  isActive
-                    ? 'border-slate-900 bg-slate-900 text-white dark:border-indigo-500 dark:bg-indigo-600 dark:text-white'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectSection(bm.section!)}
-                  className="inline-flex min-w-0 items-center gap-1.5 py-1 pr-1.5 pl-2.5 text-left"
-                >
-                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[130px] truncate">{displayLabel}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveBookmark(bm.id)}
-                  title={`Unpin ${bm.label}`}
-                  aria-label={`Unpin ${bm.label}`}
-                  className={`mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity sm:opacity-60 sm:group-hover:opacity-100 ${
-                    isActive
-                      ? 'text-slate-300 hover:bg-white/15 hover:text-white'
-                      : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          }
-
-          const safeUrl = sanitizeExternalHttpUrl(bm.url);
-          if (!safeUrl) return null;
-          return (
-            <div
-              key={bm.id}
-              className="group inline-flex max-w-full min-w-0 items-center rounded-lg border border-indigo-200 bg-indigo-50/70 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100/80 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-950/70"
-            >
-              <a
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={safeUrl}
-                className="inline-flex min-w-0 items-center gap-1.5 py-1 pr-1.5 pl-2.5"
-              >
-                <ExternalLink className="h-3 w-3 shrink-0" />
-                <span className="max-w-[130px] truncate">{bm.label}</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => handleRemoveBookmark(bm.id)}
-                title={`Remove ${bm.label}`}
-                aria-label={`Remove ${bm.label}`}
-                className="mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-indigo-500 transition-opacity hover:bg-indigo-200/70 hover:text-indigo-900 sm:opacity-60 sm:group-hover:opacity-100 dark:text-indigo-300 dark:hover:bg-indigo-900/70 dark:hover:text-white"
-              >
-                <X className="h-3 w-3" />
-              </button>
+    <section
+      aria-label="Pinned and Quick Launch"
+      className="relative w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+    >
+      {/* Dedicated Pin Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 sm:px-5 dark:border-slate-800">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
+            <Bookmark className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                Pinned &amp; Quick Launch
+              </h2>
+              <span className="font-mono text-xs font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                ({bookmarks.length})
+              </span>
             </div>
-          );
-        })
-      )}
+            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              One-click shortcuts for your frequently used NexOps modules and workspace links
+            </p>
+          </div>
+        </div>
 
-      {/* + Pin Popover Trigger */}
-      <div className="relative ml-auto shrink-0" ref={menuRef}>
-        <button
-          type="button"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          aria-expanded={menuOpen}
-          className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Pin</span>
-        </button>
+        {/* + Pin Popover Trigger */}
+        <div className="relative shrink-0" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-expanded={menuOpen}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Pin</span>
+          </button>
 
-        {menuOpen && (
-          <div className="absolute top-[calc(100%+6px)] right-0 z-40 max-h-[calc(100dvh-7rem)] w-72 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:w-80 dark:border-slate-700 dark:bg-slate-900">
+          {menuOpen && (
+            <div className="absolute top-[calc(100%+6px)] right-0 z-40 max-h-[calc(100dvh-7rem)] w-72 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:w-80 dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
               <div className="flex items-center gap-1.5">
                 <Bookmark className="h-3.5 w-3.5 text-slate-800 dark:text-slate-200" />
@@ -317,7 +271,7 @@ export function QuickLaunchBar({
             <div className="mt-1.5 grid max-h-44 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
               {availableModules.map((mod) => {
                 const pinned = pinnedSections.has(mod.section);
-                const Icon = getModuleIcon(mod.section);
+                const Icon = getModuleIcon(mod.section, teamChatEnabled);
                 return (
                   <button
                     key={mod.section}
@@ -377,7 +331,87 @@ export function QuickLaunchBar({
             </form>
           </div>
         )}
+        </div>
       </div>
-    </div>
+
+      {/* Dedicated Pinned Items Container */}
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
+        {bookmarks.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No pinned shortcuts yet. Click <span className="font-semibold text-slate-700 dark:text-slate-200">+ Pin</span> above to add modules or external links for one-click access.
+          </p>
+        ) : (
+          bookmarks.map((bm) => {
+            if (bm.kind === 'module' && bm.section) {
+              const Icon = getModuleIcon(bm.section, teamChatEnabled);
+              const displayLabel =
+                bm.section === 'mailchat' && !teamChatEnabled ? 'Enterprise Mail' : bm.label;
+              const isActive = activeSection === bm.section;
+              return (
+                <div
+                  key={bm.id}
+                  className={`group inline-flex max-w-full min-w-0 items-center rounded-lg border text-xs font-semibold transition-colors ${
+                    isActive
+                      ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600 dark:text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectSection(bm.section!)}
+                    className="inline-flex min-w-0 items-center gap-1.5 py-1.5 pr-1.5 pl-3 text-left"
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="max-w-[160px] truncate">{displayLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveBookmark(bm.id)}
+                    title={`Unpin ${bm.label}`}
+                    aria-label={`Unpin ${bm.label}`}
+                    className={`mr-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity sm:opacity-60 sm:group-hover:opacity-100 ${
+                      isActive
+                        ? 'text-slate-300 hover:bg-white/15 hover:text-white'
+                        : 'text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            }
+
+            const safeUrl = sanitizeExternalHttpUrl(bm.url);
+            if (!safeUrl) return null;
+            return (
+              <div
+                key={bm.id}
+                className="group inline-flex max-w-full min-w-0 items-center rounded-lg border border-indigo-200 bg-indigo-50/70 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100/80 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200 dark:hover:bg-indigo-950/70"
+              >
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={safeUrl}
+                  className="inline-flex min-w-0 items-center gap-1.5 py-1.5 pr-1.5 pl-3"
+                >
+                  <ExternalLink className="h-3 w-3 shrink-0" />
+                  <span className="max-w-[160px] truncate">{bm.label}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveBookmark(bm.id)}
+                  title={`Remove ${bm.label}`}
+                  aria-label={`Remove ${bm.label}`}
+                  className="mr-1.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-indigo-500 transition-opacity hover:bg-indigo-200/70 hover:text-indigo-900 sm:opacity-60 sm:group-hover:opacity-100 dark:text-indigo-300 dark:hover:bg-indigo-900/70 dark:hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </section>
   );
 }
