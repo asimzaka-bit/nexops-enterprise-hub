@@ -1,4 +1,4 @@
-import { BarChart3, CheckCircle2, ChevronDown, ChevronUp, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { BarChart3, CheckCircle2, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { TeamPoll } from '../types/nexops';
 
@@ -170,11 +170,9 @@ export function TeamFeedbackPollsCard({
             onClick={() => setExpanded((prev) => !prev)}
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
           >
-            {expanded ? (
-              <ChevronUp className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="h-4 w-4" aria-hidden="true" />
-            )}
+            <span aria-hidden="true" className="text-[11px] leading-none">
+              {expanded ? '▲' : '▼'}
+            </span>
           </button>
         </div>
       </div>
@@ -340,7 +338,7 @@ export function TeamFeedbackPollsCard({
                       ? 'Vote Recorded'
                       : hasVoted
                         ? 'Update Vote'
-                        : 'Submit Vote'}
+                        : 'Vote'}
                 </span>
               </button>
             </form>
