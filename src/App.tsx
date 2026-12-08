@@ -462,7 +462,12 @@ export default function App() {
   const isOnlineRef = useRef<boolean>(isOnline);
   const pendingSyncCountRef = useRef<number>(pendingSyncCount);
   const isFlushingPendingRef = useRef<boolean>(false);
-  const realtimeSubscribedOnceRef = useRef<boolean>(false);
+  const isSyncingRef = useRef<boolean>(false);
+  const syncFailureStreakRef = useRef<number>(0);
+  const syncCooldownUntilRef = useRef<number>(0);
+  const lastVisibilitySyncTsRef = useRef<number>(0);
+  const currentUserNameRef = useRef<string>('');
+  const selfEmailRef = useRef<string>('');
   const lastSecurityAlertRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
   const denyContextRef = useRef<{
     isAuthenticated: boolean;
@@ -782,6 +787,10 @@ export default function App() {
         deletedMailIdsRef.current.clear();
         deletedCalendarIdsRef.current.clear();
         appliedDeepLinkRef.current = null;
+        isSyncingRef.current = false;
+        syncFailureStreakRef.current = 0;
+        syncCooldownUntilRef.current = 0;
+        lastVisibilitySyncTsRef.current = 0;
         setShortcutsOverlayOpen(false);
         setLastSyncError(null);
         setAvatarSyncError(null);
@@ -825,7 +834,11 @@ export default function App() {
   }, [state.teamMembers]);
 
   const syncFromSupabase = useCallback(
-    async (showFeedbackToast = false, showSkeleton = false) => {
+    async (
+      showFeedbackToast = false,
+      showSkeleton = false,
+      options?: { skipFlush?: boolean },
+    ) => {
       if (!dataService.isSupabaseConfigured()) {
         setDbConnected(false);
         setIsHydrating(false);
@@ -840,6 +853,22 @@ export default function App() {
         return;
       }
 
+      if (isSyncingRef.current) {
+        if (showSkeleton) {
+          setIsHydrating(false);
+        }
+        return;
+      }
+
+      const nowMs = Date.now();
+      if (!showFeedbackToast && nowMs < syncCooldownUntilRef.current) {
+        if (showSkeleton) {
+          setIsHydrating(false);
+        }
+        return;
+      }
+
+      isSyncingRef.current = true;
       if (showSkeleton) {
         setIsHydrating(true);
       }
@@ -848,14 +877,13 @@ export default function App() {
       try {
         const currentSess = dataService.auth.loadSessionSync();
         const activeEmail = sanitizePostgrestEmailFilter(currentSess?.userEmail);
-        const canFlushQueued = Boolean(
-          currentSess?.isAuthenticated &&
-            (isSuperAdminEmail(currentSess.userEmail) ||
-              currentSess.approvalStatus === 'approved'),
+        const canFlushFullBackup = Boolean(
+          currentSess?.isAuthenticated && isSuperAdminEmail(currentSess.userEmail),
         );
         if (
+          !options?.skipFlush &&
           pendingSyncCountRef.current > 0 &&
-          canFlushQueued &&
+          canFlushFullBackup &&
           !isFlushingPendingRef.current &&
           (typeof navigator === 'undefined' || navigator.onLine)
         ) {
@@ -868,7 +896,13 @@ export default function App() {
             pendingSyncCountRef.current = 0;
             setPendingSyncCount(0);
             setLastSyncError(null);
+            syncFailureStreakRef.current = 0;
+            syncCooldownUntilRef.current = 0;
           } catch (flushErr) {
+            const streak = syncFailureStreakRef.current + 1;
+            syncFailureStreakRef.current = streak;
+            syncCooldownUntilRef.current =
+              Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(streak - 1, 4));
             setLastSyncError(extractSupabaseErrorMessage(flushErr));
           } finally {
             isFlushingPendingRef.current = false;
@@ -876,7 +910,17 @@ export default function App() {
         }
 
         const remote = await dataService.fetchFullWorkspaceState(activeEmail);
-        if (pendingSyncCountRef.current === 0) {
+        if (remote.cloudHealthy && !canFlushFullBackup && pendingSyncCountRef.current > 0) {
+          pendingSyncCountRef.current = 0;
+          setPendingSyncCount(0);
+          try {
+            localStorage.removeItem('nexops_pending_sync_count_v1');
+          } catch {
+            // Ignore storage restrictions
+          }
+        }
+
+        if (pendingSyncCountRef.current === 0 || !canFlushFullBackup) {
           setState((prev) => ({
             ...remote.state,
             globalAuditLogs: remote.state.globalAuditLogs.filter(
@@ -910,8 +954,18 @@ export default function App() {
         setBranding(remote.branding);
         setTableDiagnostics(remote.diagnostics);
         setDbConnected(remote.cloudHealthy);
-        if (remote.cloudHealthy && pendingSyncCountRef.current === 0) {
-          setLastSyncError(null);
+        if (remote.cloudHealthy) {
+          if (pendingSyncCountRef.current === 0) {
+            syncFailureStreakRef.current = 0;
+            syncCooldownUntilRef.current = 0;
+            setLastSyncError(null);
+          }
+        } else {
+          const streak = syncFailureStreakRef.current + 1;
+          syncFailureStreakRef.current = streak;
+          syncCooldownUntilRef.current =
+            Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(streak - 1, 4));
+          setLastSyncError('Cloud unreachable; local workspace changes preserved.');
         }
 
         // Keep active authSession strictly synchronized with authoritative `user_access` cloud state
@@ -996,13 +1050,17 @@ export default function App() {
         if (showFeedbackToast) {
           const healthyCount = remote.diagnostics.filter((d) => d.status === 'connected').length;
           pushToast(
-            'Cloud Synced with Supabase',
+            remote.cloudHealthy ? 'Cloud Synced with Supabase' : 'Cloud Sync Partial',
             `Synced ${healthyCount}/${remote.diagnostics.length} tables (${remote.state.requests.length} requests, ${remote.state.projects.length} projects, ${remote.state.assets.length} assets).`,
-            'success',
+            remote.cloudHealthy ? 'success' : 'warning',
           );
         }
       } catch (err) {
         const message = extractSupabaseErrorMessage(err);
+        const streak = syncFailureStreakRef.current + 1;
+        syncFailureStreakRef.current = streak;
+        syncCooldownUntilRef.current =
+          Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(streak - 1, 4));
         console.warn('[NexOps Cloud Sync Fallback] Full workspace sync deferred:', message);
         setDbConnected(false);
         setLastSyncError(message);
@@ -1011,6 +1069,7 @@ export default function App() {
           pushToast('Cloud Sync Deferred', message, 'warning');
         }
       } finally {
+        isSyncingRef.current = false;
         setIsSyncing(false);
         setIsHydrating(false);
       }
@@ -1045,6 +1104,7 @@ export default function App() {
   }, [pushToast, state]);
 
   const handleForceCloudSync = useCallback(async () => {
+    if (isSyncingRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setIsOnline(false);
       pushToast('Offline Mode', 'Changes remain queued locally until internet returns.', 'warning');
@@ -1078,13 +1138,19 @@ export default function App() {
           setAvatarSyncError(avatarRes.syncError);
         }
       }
-      if (pendingSyncCount > 0 && dataService.isSupabaseConfigured()) {
+      const sess = dataService.auth.loadSessionSync();
+      if (
+        pendingSyncCount > 0 &&
+        dataService.isSupabaseConfigured() &&
+        isSuperAdminEmail(sess?.userEmail)
+      ) {
         await dataService.restoreWorkspaceBackup(state, branding);
       }
-      await syncFromSupabase(true, false);
+      await syncFromSupabase(true, false, { skipFlush: true });
       if (!dataService.profile.getPendingAvatarSync()) {
         setAvatarSyncError(null);
         setPendingSyncCount(0);
+        pendingSyncCountRef.current = 0;
       }
     } catch (err) {
       handleCloudWriteError(err);
@@ -1133,10 +1199,15 @@ export default function App() {
               setAvatarSyncError(null);
             }
           }
-          if (queued > 0 && dataService.isSupabaseConfigured()) {
+          const sess = dataService.auth.loadSessionSync();
+          if (
+            queued > 0 &&
+            dataService.isSupabaseConfigured() &&
+            isSuperAdminEmail(sess?.userEmail)
+          ) {
             await dataService.restoreWorkspaceBackup(curState, curBranding);
           }
-          await doSync(false, false);
+          await doSync(false, false, { skipFlush: true });
           if (!dataService.profile.getPendingAvatarSync()) {
             setPendingSyncCount(0);
           }
@@ -1155,17 +1226,25 @@ export default function App() {
       if (document.visibilityState !== 'visible') return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (!dataService.isSupabaseConfigured()) return;
+      if (isSyncingRef.current) return;
+      const now = Date.now();
+      if (now < syncCooldownUntilRef.current) return;
+      if (now - lastVisibilitySyncTsRef.current < 15_000) return;
       const sess = dataService.auth.loadSessionSync();
       if (!sess?.isAuthenticated) return;
       const approved =
         isSuperAdminEmail(sess.userEmail) || (sess.approvalStatus ?? 'pending') === 'approved';
       if (!approved) return;
+      lastVisibilitySyncTsRef.current = now;
       void latestSyncRef.current.syncFromSupabase(false, false);
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     const autoFlushTimer = window.setInterval(() => {
-      if (pendingSyncCountRef.current <= 0 || isFlushingPendingRef.current) return;
+      if (pendingSyncCountRef.current <= 0 || isFlushingPendingRef.current || isSyncingRef.current) {
+        return;
+      }
+      if (Date.now() < syncCooldownUntilRef.current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       if (!dataService.isSupabaseConfigured()) return;
       const sess = dataService.auth.loadSessionSync();
@@ -1281,6 +1360,8 @@ export default function App() {
   );
 
   useEffect(() => {
+    currentUserNameRef.current = currentUser.name;
+    selfEmailRef.current = currentUser.email.trim().toLowerCase();
     denyContextRef.current = {
       isAuthenticated: Boolean(authSession?.isAuthenticated),
       name: currentUser.name,
@@ -1864,14 +1945,18 @@ export default function App() {
         void client.removeChannel(pendingChannel);
       };
     }
+    let hadChannelDisconnect = false;
     const scheduleRealtimeRefresh = () => {
+      if (Date.now() < syncCooldownUntilRef.current) return;
       if (realtimeTimerRef.current !== null) {
         window.clearTimeout(realtimeTimerRef.current);
       }
       realtimeTimerRef.current = window.setTimeout(() => {
         realtimeTimerRef.current = null;
-        void syncFromSupabase(false, false);
-      }, 220);
+        if (!isSyncingRef.current && Date.now() >= syncCooldownUntilRef.current) {
+          void syncFromSupabase(false, false);
+        }
+      }, 400);
     };
 
     const channel = client
@@ -1887,7 +1972,7 @@ export default function App() {
             record?.id &&
             payload.eventType === 'INSERT' &&
             record.created_by &&
-            record.created_by !== currentUser.name
+            record.created_by !== currentUserNameRef.current
           ) {
             const liveNotif: AppNotification = {
               id: `notif-rt-${Date.now()}`,
@@ -1963,7 +2048,10 @@ export default function App() {
             | { state_key?: string; payload?: unknown }
             | undefined;
           const key = record?.state_key ?? '';
-          const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
+          const selfLower = selfEmailRef.current;
+          if (key === SYSTEM_STATE_KEYS.USER_PRESENCE) {
+            return;
+          }
           if (
             key === SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED &&
             payload.new &&
@@ -2021,7 +2109,23 @@ export default function App() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'user_access' },
-        () => {
+        (payload) => {
+          if (payload.eventType === 'UPDATE' && payload.old && payload.new) {
+            const prevRow = payload.old as Record<string, unknown>;
+            const nextRow = payload.new as Record<string, unknown>;
+            const meaningfulChanged =
+              prevRow.role !== nextRow.role ||
+              prevRow.approval_status !== nextRow.approval_status ||
+              prevRow.active !== nextRow.active ||
+              prevRow.department !== nextRow.department ||
+              prevRow.full_name !== nextRow.full_name ||
+              prevRow.avatar_url !== nextRow.avatar_url ||
+              prevRow.sign_off_title !== nextRow.sign_off_title ||
+              prevRow.out_of_office !== nextRow.out_of_office;
+            if (!meaningfulChanged) {
+              return;
+            }
+          }
           scheduleRealtimeRefresh();
         },
       )
@@ -2032,7 +2136,7 @@ export default function App() {
           const row = (payload.new ?? payload.old) as
             | { sender_email?: string; to_recipients?: string; cc_recipients?: string }
             | undefined;
-          const selfLower = (authSession?.userEmail ?? '').trim().toLowerCase();
+          const selfLower = selfEmailRef.current;
           if (
             row &&
             !isStrictWorkspaceEmailParticipant(
@@ -2115,12 +2219,14 @@ export default function App() {
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           setDbConnected(true);
-          if (realtimeSubscribedOnceRef.current) {
-            void syncFromSupabase(false, false);
-          } else {
-            realtimeSubscribedOnceRef.current = true;
+          if (hadChannelDisconnect) {
+            hadChannelDisconnect = false;
+            if (!isSyncingRef.current && Date.now() >= syncCooldownUntilRef.current) {
+              void syncFromSupabase(false, false);
+            }
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          hadChannelDisconnect = true;
           setDbConnected(false);
         }
       });
@@ -2128,10 +2234,19 @@ export default function App() {
     return () => {
       if (realtimeTimerRef.current !== null) {
         window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
       }
       void client.removeChannel(channel);
     };
-  }, [authSession, isApprovedUser, currentUser, pushToast, syncFromSupabase]);
+  }, [
+    authSession?.isAuthenticated,
+    authSession?.userId,
+    authSession?.userEmail,
+    authSession?.identityVerified,
+    isApprovedUser,
+    pushToast,
+    syncFromSupabase,
+  ]);
 
   // Sub-second Supabase Realtime Broadcast channel for Public Team Channels, Meet & Calendar,
   // plus user-scoped Realtime channels for Private 1:1 DMs and Private Corporate Mail
@@ -3095,6 +3210,10 @@ export default function App() {
     deletedMailIdsRef.current.clear();
     deletedCalendarIdsRef.current.clear();
     appliedDeepLinkRef.current = null;
+    isSyncingRef.current = false;
+    syncFailureStreakRef.current = 0;
+    syncCooldownUntilRef.current = 0;
+    lastVisibilitySyncTsRef.current = 0;
     setShortcutsOverlayOpen(false);
     setLastSyncError(null);
     setAvatarSyncError(null);
@@ -3156,6 +3275,10 @@ export default function App() {
     deletedMailIdsRef.current.clear();
     deletedCalendarIdsRef.current.clear();
     appliedDeepLinkRef.current = null;
+    isSyncingRef.current = false;
+    syncFailureStreakRef.current = 0;
+    syncCooldownUntilRef.current = 0;
+    lastVisibilitySyncTsRef.current = 0;
     setShortcutsOverlayOpen(false);
     try {
       await dataService.auth.signOutAllDevices();
