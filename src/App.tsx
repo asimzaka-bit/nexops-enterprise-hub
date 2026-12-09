@@ -481,7 +481,10 @@ export default function App() {
   const isSyncingRef = useRef<boolean>(false);
   const syncFailureStreakRef = useRef<number>(0);
   const syncCooldownUntilRef = useRef<number>(0);
+  const lastSyncCompletedAtRef = useRef<number>(0);
+  const lastCloudWriteAtRef = useRef<number>(0);
   const lastVisibilitySyncTsRef = useRef<number>(0);
+  const lastWriteWarningToastRef = useRef<{ message: string; ts: number }>({ message: '', ts: 0 });
   const selfAvatarWriteGuardUntilRef = useRef<number>(0);
   const currentUserNameRef = useRef<string>('');
   const selfEmailRef = useRef<string>('');
@@ -636,15 +639,28 @@ export default function App() {
   const handleCloudWriteError = useCallback(
     (err: unknown) => {
       const message = extractSupabaseErrorMessage(err);
+      const nowMs = Date.now();
+      lastCloudWriteAtRef.current = nowMs;
       console.warn('[NexOps Cloud Sync Fallback]', message);
-      setLastSyncError(message);
-      setPendingSyncCount((prev) => prev + 1);
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setIsOnline(false);
         setDbConnected(false);
+        setLastSyncError(null);
+        setPendingSyncCount((prev) => prev + 1);
         return;
       }
-      pushToast('Cloud Sync Warning', message, 'warning');
+      if (!dataService.isSupabaseConfigured()) {
+        setLastSyncError(null);
+        return;
+      }
+      setLastSyncError(message);
+      if (
+        lastWriteWarningToastRef.current.message !== message ||
+        nowMs - lastWriteWarningToastRef.current.ts > 20_000
+      ) {
+        lastWriteWarningToastRef.current = { message, ts: nowMs };
+        pushToast('Cloud Sync Notice', message, 'warning');
+      }
     },
     [pushToast],
   );
@@ -866,12 +882,37 @@ export default function App() {
     ) => {
       if (!dataService.isSupabaseConfigured()) {
         setDbConnected(false);
+        setLastSyncError(null);
+        if (pendingSyncCountRef.current > 0) {
+          pendingSyncCountRef.current = 0;
+          setPendingSyncCount(0);
+          try {
+            localStorage.removeItem('nexops_pending_sync_count_v1');
+          } catch {
+            // Ignore storage restrictions
+          }
+        }
         setIsHydrating(false);
         setTableDiagnostics(dataService.getOfflineDiagnostics());
         if (showFeedbackToast) {
           pushToast(
             'Offline Storage Active',
             'Cloud sync is not configured; running in local browser storage mode.',
+            'info',
+          );
+        }
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setIsOnline(false);
+        setDbConnected(false);
+        setLastSyncError(null);
+        setIsHydrating(false);
+        if (showFeedbackToast) {
+          pushToast(
+            'Offline Mode',
+            'Changes remain saved locally and will sync automatically when reconnected.',
             'info',
           );
         }
@@ -893,11 +934,18 @@ export default function App() {
         return;
       }
 
+      if (!showFeedbackToast && !showSkeleton && nowMs - lastSyncCompletedAtRef.current < 2500) {
+        return;
+      }
+
       isSyncingRef.current = true;
       if (showSkeleton) {
         setIsHydrating(true);
       }
       setIsSyncing(true);
+
+      let flushFailed = false;
+      let flushErrorMsg: string | null = null;
 
       try {
         const currentSess = dataService.auth.loadSessionSync();
@@ -913,29 +961,40 @@ export default function App() {
           (typeof navigator === 'undefined' || navigator.onLine)
         ) {
           isFlushingPendingRef.current = true;
+          lastCloudWriteAtRef.current = Date.now();
           try {
             await dataService.restoreWorkspaceBackup(
               syncSnapshotRef.current.state,
               syncSnapshotRef.current.branding,
             );
+            lastCloudWriteAtRef.current = Date.now();
             pendingSyncCountRef.current = 0;
             setPendingSyncCount(0);
+            try {
+              localStorage.removeItem('nexops_pending_sync_count_v1');
+            } catch {
+              // Ignore storage restrictions
+            }
             setLastSyncError(null);
             syncFailureStreakRef.current = 0;
             syncCooldownUntilRef.current = 0;
           } catch (flushErr) {
+            flushFailed = true;
+            flushErrorMsg = extractSupabaseErrorMessage(flushErr);
             const streak = syncFailureStreakRef.current + 1;
             syncFailureStreakRef.current = streak;
             syncCooldownUntilRef.current =
               Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(streak - 1, 4));
-            setLastSyncError(extractSupabaseErrorMessage(flushErr));
+            if (showFeedbackToast) {
+              setLastSyncError(flushErrorMsg);
+            }
           } finally {
             isFlushingPendingRef.current = false;
           }
         }
 
         const remote = await dataService.fetchFullWorkspaceState(activeEmail);
-        if (remote.cloudHealthy && !canFlushFullBackup && pendingSyncCountRef.current > 0) {
+        if (remote.cloudHealthy && !flushFailed && pendingSyncCountRef.current > 0) {
           pendingSyncCountRef.current = 0;
           setPendingSyncCount(0);
           try {
@@ -945,7 +1004,7 @@ export default function App() {
           }
         }
 
-        if (pendingSyncCountRef.current === 0 || !canFlushFullBackup) {
+        if (!flushFailed || !canFlushFullBackup) {
           setState((prev) => ({
             ...remote.state,
             globalAuditLogs: remote.state.globalAuditLogs.filter(
@@ -980,10 +1039,12 @@ export default function App() {
         setTableDiagnostics(remote.diagnostics);
         setDbConnected(remote.cloudHealthy);
         if (remote.cloudHealthy) {
-          if (pendingSyncCountRef.current === 0) {
+          if (!flushFailed) {
             syncFailureStreakRef.current = 0;
             syncCooldownUntilRef.current = 0;
             setLastSyncError(null);
+          } else if (flushErrorMsg && showFeedbackToast) {
+            setLastSyncError(flushErrorMsg);
           }
         } else {
           const streak = syncFailureStreakRef.current + 1;
@@ -1094,6 +1155,7 @@ export default function App() {
           pushToast('Cloud Sync Deferred', message, 'warning');
         }
       } finally {
+        lastSyncCompletedAtRef.current = Date.now();
         isSyncingRef.current = false;
         setIsSyncing(false);
         setIsHydrating(false);
@@ -1128,17 +1190,54 @@ export default function App() {
     }
   }, [pushToast, state]);
 
+  const handleClearSyncWarning = useCallback(() => {
+    setLastSyncError(null);
+    syncFailureStreakRef.current = 0;
+    syncCooldownUntilRef.current = 0;
+    if (pendingSyncCountRef.current > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+      pendingSyncCountRef.current = 0;
+      setPendingSyncCount(0);
+      try {
+        localStorage.removeItem('nexops_pending_sync_count_v1');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }, []);
+
   const handleForceCloudSync = useCallback(async () => {
     if (isSyncingRef.current) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setIsOnline(false);
-      pushToast('Offline Mode', 'Changes remain queued locally until internet returns.', 'warning');
+    if (!dataService.isSupabaseConfigured()) {
+      setDbConnected(false);
+      setLastSyncError(null);
+      pendingSyncCountRef.current = 0;
+      setPendingSyncCount(0);
+      try {
+        localStorage.removeItem('nexops_pending_sync_count_v1');
+      } catch {
+        // Ignore storage restrictions
+      }
+      pushToast(
+        'Offline Storage Active',
+        'Cloud sync is not configured; running in local browser storage mode.',
+        'info',
+      );
       return;
     }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOnline(false);
+      setDbConnected(false);
+      setLastSyncError(null);
+      pushToast('Offline Mode', 'Changes remain queued locally until internet returns.', 'info');
+      return;
+    }
+    isSyncingRef.current = true;
     setIsSyncing(true);
+    let handedOffToSync = false;
     try {
       const pendingAvatar = dataService.profile.getPendingAvatarSync();
-      if (pendingAvatar && dataService.isSupabaseConfigured()) {
+      if (pendingAvatar) {
+        lastCloudWriteAtRef.current = Date.now();
         const avatarRes = await dataService.profile.retryPendingAvatarSync(
           {
             id: pendingAvatar.userId,
@@ -1164,25 +1263,33 @@ export default function App() {
         }
       }
       const sess = dataService.auth.loadSessionSync();
-      if (
-        pendingSyncCount > 0 &&
-        dataService.isSupabaseConfigured() &&
-        isSuperAdminEmail(sess?.userEmail)
-      ) {
+      if (pendingSyncCountRef.current > 0 && isSuperAdminEmail(sess?.userEmail)) {
+        lastCloudWriteAtRef.current = Date.now();
         await dataService.restoreWorkspaceBackup(state, branding);
+        lastCloudWriteAtRef.current = Date.now();
+        pendingSyncCountRef.current = 0;
+        setPendingSyncCount(0);
+        try {
+          localStorage.removeItem('nexops_pending_sync_count_v1');
+        } catch {
+          // Ignore storage restrictions
+        }
       }
+      isSyncingRef.current = false;
+      handedOffToSync = true;
       await syncFromSupabase(true, false, { skipFlush: true });
       if (!dataService.profile.getPendingAvatarSync()) {
         setAvatarSyncError(null);
-        setPendingSyncCount(0);
-        pendingSyncCountRef.current = 0;
       }
     } catch (err) {
       handleCloudWriteError(err);
     } finally {
-      setIsSyncing(false);
+      if (!handedOffToSync) {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
     }
-  }, [branding, handleCloudWriteError, pendingSyncCount, pushToast, state, syncFromSupabase]);
+  }, [branding, handleCloudWriteError, pushToast, state, syncFromSupabase]);
 
   const latestSyncRef = useRef({ pendingSyncCount, state, branding, syncFromSupabase, pushToast });
   useEffect(() => {
@@ -1958,16 +2065,31 @@ export default function App() {
     }
     let hadChannelDisconnect = false;
     const scheduleRealtimeRefresh = () => {
-      if (Date.now() < syncCooldownUntilRef.current) return;
+      if (!isOnlineRef.current || !dataService.isSupabaseConfigured()) return;
+      const nowMs = Date.now();
+      if (
+        nowMs < syncCooldownUntilRef.current ||
+        nowMs - lastSyncCompletedAtRef.current < 3000 ||
+        nowMs - lastCloudWriteAtRef.current < 2500
+      ) {
+        return;
+      }
       if (realtimeTimerRef.current !== null) {
         window.clearTimeout(realtimeTimerRef.current);
       }
       realtimeTimerRef.current = window.setTimeout(() => {
         realtimeTimerRef.current = null;
-        if (!isSyncingRef.current && Date.now() >= syncCooldownUntilRef.current) {
+        const ts = Date.now();
+        if (
+          !isSyncingRef.current &&
+          isOnlineRef.current &&
+          ts >= syncCooldownUntilRef.current &&
+          ts - lastSyncCompletedAtRef.current >= 2500 &&
+          ts - lastCloudWriteAtRef.current >= 2000
+        ) {
           void syncFromSupabase(false, false);
         }
-      }, 400);
+      }, 1200);
     };
 
     const channel = client
@@ -7047,6 +7169,7 @@ export default function App() {
       toLocation: payload.toLocation,
       tripType: payload.tripType,
       requiredFrom: payload.requiredFrom,
+      returnDateTime: payload.returnDateTime,
       purpose: payload.purpose,
       projectId: payload.projectId,
       projectName: payload.projectName,
@@ -10950,7 +11073,8 @@ export default function App() {
             dbConnected={dbConnected}
             lastSyncError={lastSyncError}
             isSyncing={isSyncing}
-            onSyncNow={() => void syncFromSupabase(true, false)}
+            onSyncNow={() => void handleForceCloudSync()}
+            onClearSyncWarning={handleClearSyncWarning}
             globalSearch={searchQuery}
             onGlobalSearchChange={handleGlobalSearchChange}
             onSelectRequestById={handleInspectRequestById}

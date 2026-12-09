@@ -3393,11 +3393,9 @@ export function normalizeTeamPolls(raw: unknown): TeamPoll[] {
 }
 
 const VALID_TRIP_TYPES: readonly TripType[] = [
-  'Official Client Visit',
-  'Site / Field Inspection',
-  'Inter-Office Transfer',
-  'Airport / Station Transfer',
-  'Executive / Vendor Meeting',
+  'One way',
+  'Round trip',
+  'Multi-stop / Field route',
 ];
 
 const VALID_TRIP_STATUSES: readonly TripStatus[] = [
@@ -3425,7 +3423,7 @@ export function normalizeTripRequests(raw: unknown): TripRequest[] {
 
     const tripType: TripType = VALID_TRIP_TYPES.includes(obj.tripType as TripType)
       ? (obj.tripType as TripType)
-      : 'Official Client Visit';
+      : 'One way';
     const status: TripStatus = VALID_TRIP_STATUSES.includes(obj.status as TripStatus)
       ? (obj.status as TripStatus)
       : 'Pending Approval';
@@ -3436,11 +3434,15 @@ export function normalizeTripRequests(raw: unknown): TripRequest[] {
       requesterId: typeof obj.requesterId === 'string' ? obj.requesterId : '',
       requesterName: typeof obj.requesterName === 'string' ? obj.requesterName : 'Workspace Member',
       requesterEmail: typeof obj.requesterEmail === 'string' ? obj.requesterEmail : '',
-      office: typeof obj.office === 'string' && obj.office.trim() ? obj.office.trim() : 'Islamabad HQ · Main Campus',
+      office: typeof obj.office === 'string' && obj.office.trim() ? obj.office.trim() : 'North Tower HQ · Main Campus',
       fromLocation,
       toLocation,
       tripType,
       requiredFrom: typeof obj.requiredFrom === 'string' ? obj.requiredFrom : new Date().toISOString().slice(0, 16),
+      returnDateTime:
+        tripType === 'Round trip' && typeof obj.returnDateTime === 'string' && obj.returnDateTime.trim()
+          ? obj.returnDateTime.trim()
+          : undefined,
       purpose: typeof obj.purpose === 'string' ? obj.purpose : '',
       projectId: typeof obj.projectId === 'string' && obj.projectId.trim() ? obj.projectId.trim() : undefined,
       projectName: typeof obj.projectName === 'string' && obj.projectName.trim() ? obj.projectName.trim() : 'General Corporate Operations',

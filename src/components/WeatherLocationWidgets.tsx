@@ -62,6 +62,26 @@ const DEFAULT_FALLBACK_LOCATION: ActiveGeoLocation = {
   source: 'fallback',
 };
 
+function isValidCoords(lat: unknown, lng: unknown): lat is number {
+  return (
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+function sanitizeGeoLocation(loc: ActiveGeoLocation): ActiveGeoLocation {
+  if (isValidCoords(loc.lat, loc.lng)) {
+    return loc;
+  }
+  return DEFAULT_FALLBACK_LOCATION;
+}
+
 const OFFICE_HUB_PRESETS: ActiveGeoLocation[] = [
   {
     lat: 31.5497,
@@ -240,6 +260,11 @@ export function LiveWeatherCard({
   const [cityResults, setCityResults] = useState<GeocodingResult[]>([]);
 
   const fetchWeather = useCallback(async (lat: number, lng: number) => {
+    if (!isValidCoords(lat, lng)) {
+      setError('Invalid coordinates provided.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -503,7 +528,9 @@ export function LiveWeatherCard({
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
         <span className="font-mono tabular-nums">
-          {location.lat.toFixed(4)}°, {location.lng.toFixed(4)}°
+          {isValidCoords(location.lat, location.lng)
+            ? `${location.lat.toFixed(4)}°, ${location.lng.toFixed(4)}°`
+            : `${DEFAULT_FALLBACK_LOCATION.lat.toFixed(4)}°, ${DEFAULT_FALLBACK_LOCATION.lng.toFixed(4)}°`}
         </span>
         <span>
           {weather ? `Updated ${weather.fetchedAt} · Open-Meteo` : 'Open-Meteo Live Forecast'}
@@ -529,19 +556,29 @@ export function InteractiveMapCard({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const latestLocationRef = useRef<ActiveGeoLocation>(sanitizeGeoLocation(location));
+  const initialMountSyncedRef = useRef<boolean>(false);
 
   const [mapQuery, setMapQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchResults, setSearchResults] = useState<GeocodingResult[]>([]);
   const [zoomLevel, setZoomLevel] = useState<number>(12);
 
+  const safeLocation = useMemo(() => sanitizeGeoLocation(location), [location]);
+
+  useEffect(() => {
+    latestLocationRef.current = safeLocation;
+  }, [safeLocation]);
+
   // Initialize Leaflet map once
   useEffect(() => {
     const container = mapContainerRef.current;
     if (!container || mapInstanceRef.current) return;
 
+    const initLoc = sanitizeGeoLocation(latestLocationRef.current);
+
     const map = L.map(container, {
-      center: [location.lat, location.lng],
+      center: [initLoc.lat, initLoc.lng],
       zoom: 12,
       zoomControl: false,
       attributionControl: true,
@@ -552,24 +589,28 @@ export function InteractiveMapCard({
       maxZoom: 19,
     }).addTo(map);
 
-    const marker = L.marker([location.lat, location.lng], {
-      icon: createPinDivIcon(location.label),
+    const marker = L.marker([initLoc.lat, initLoc.lng], {
+      icon: createPinDivIcon(initLoc.label),
     }).addTo(map);
 
     marker.bindPopup(
       `<div style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:12px;">
-        <strong>${location.label.replace(/[<>&"]/g, '')}</strong><br/>
-        <span style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:11px;">${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}</span>
+        <strong>${initLoc.label.replace(/[<>&"]/g, '')}</strong><br/>
+        <span style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:11px;">${initLoc.lat.toFixed(4)}, ${initLoc.lng.toFixed(4)}</span>
       </div>`,
     );
 
     map.on('zoomend', () => {
-      setZoomLevel(map.getZoom());
+      const z = map.getZoom();
+      if (Number.isFinite(z)) {
+        setZoomLevel(z);
+      }
     });
 
     map.on('click', (e: L.LeafletMouseEvent) => {
-      const clickedLat = e.latlng.lat;
-      const clickedLng = e.latlng.lng;
+      const clickedLat = e.latlng?.lat;
+      const clickedLng = e.latlng?.lng;
+      if (!isValidCoords(clickedLat, clickedLng)) return;
       void resolveLocationNameFromCoords(clickedLat, clickedLng).then((resolvedName) => {
         onSelectLocation({
           lat: clickedLat,
@@ -582,22 +623,33 @@ export function InteractiveMapCard({
 
     mapInstanceRef.current = map;
     markerRef.current = marker;
+    initialMountSyncedRef.current = false;
 
     const observer = new ResizeObserver(() => {
-      map.invalidateSize();
+      if (!mapInstanceRef.current || !container.isConnected) return;
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        map.invalidateSize({ animate: false });
+      } else {
+        map.stop();
+      }
     });
     observer.observe(container);
 
     const timer = window.setTimeout(() => {
-      map.invalidateSize();
+      if (!mapInstanceRef.current || !container.isConnected) return;
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        map.invalidateSize({ animate: false });
+      }
     }, 120);
 
     return () => {
       window.clearTimeout(timer);
       observer.disconnect();
+      map.stop();
       map.remove();
       mapInstanceRef.current = null;
       markerRef.current = null;
+      initialMountSyncedRef.current = false;
     };
     // Initialize map once; location updates handled in dedicated effect below
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -607,19 +659,73 @@ export function InteractiveMapCard({
   useEffect(() => {
     const map = mapInstanceRef.current;
     const marker = markerRef.current;
-    if (!map || !marker) return;
+    const container = mapContainerRef.current;
+    if (!map || !marker || !container || !container.isConnected) return;
+    if (!isValidCoords(safeLocation.lat, safeLocation.lng)) return;
 
-    const nextLatLng: L.LatLngExpression = [location.lat, location.lng];
+    const nextLatLng: [number, number] = [safeLocation.lat, safeLocation.lng];
     marker.setLatLng(nextLatLng);
-    marker.setIcon(createPinDivIcon(location.label));
+    marker.setIcon(createPinDivIcon(safeLocation.label));
     marker.setPopupContent(
       `<div style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:12px;">
-        <strong>${location.label.replace(/[<>&"]/g, '')}</strong><br/>
-        <span style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:11px;">${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}</span>
+        <strong>${safeLocation.label.replace(/[<>&"]/g, '')}</strong><br/>
+        <span style="font-family:'Calibri','Carlito','Segoe UI',sans-serif;font-size:11px;">${safeLocation.lat.toFixed(4)}, ${safeLocation.lng.toFixed(4)}</span>
       </div>`,
     );
-    map.flyTo(nextLatLng, Math.max(map.getZoom(), 11), { duration: 0.65 });
-  }, [location.lat, location.lng, location.label]);
+
+    const currentZoom = map.getZoom();
+    const targetZoom = Number.isFinite(currentZoom) ? Math.max(currentZoom, 11) : 12;
+
+    if (!initialMountSyncedRef.current) {
+      initialMountSyncedRef.current = true;
+      map.setView(nextLatLng, targetZoom, { animate: false });
+      return;
+    }
+
+    if (container.clientWidth <= 0 || container.clientHeight <= 0) {
+      map.setView(nextLatLng, targetZoom, { animate: false });
+      return;
+    }
+
+    map.invalidateSize({ animate: false });
+    const size = map.getSize();
+    const hasRenderableArea =
+      Number.isFinite(size.x) && Number.isFinite(size.y) && size.x >= 40 && size.y >= 40;
+
+    let currentCenter: L.LatLng | null = null;
+    try {
+      currentCenter = map.getCenter();
+    } catch {
+      currentCenter = null;
+    }
+    const hasValidCenter = Boolean(
+      currentCenter &&
+        Number.isFinite(currentCenter.lat) &&
+        Number.isFinite(currentCenter.lng),
+    );
+
+    if (!hasRenderableArea || !hasValidCenter) {
+      map.setView(nextLatLng, targetZoom, { animate: false });
+      return;
+    }
+
+    const isSameSpot =
+      currentCenter !== null &&
+      Math.abs(currentCenter.lat - safeLocation.lat) < 0.0001 &&
+      Math.abs(currentCenter.lng - safeLocation.lng) < 0.0001;
+
+    if (isSameSpot) {
+      map.setView(nextLatLng, targetZoom, { animate: false });
+      return;
+    }
+
+    try {
+      map.stop();
+      map.flyTo(nextLatLng, targetZoom, { duration: 0.65 });
+    } catch {
+      map.setView(nextLatLng, targetZoom, { animate: false });
+    }
+  }, [safeLocation.lat, safeLocation.lng, safeLocation.label]);
 
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
@@ -630,13 +736,15 @@ export function InteractiveMapCard({
       setSearchResults(results);
       if (results.length === 1) {
         const match = results[0];
-        onSelectLocation({
-          lat: match.latitude,
-          lng: match.longitude,
-          label: [match.name, match.country].filter(Boolean).join(', '),
-          country: match.country,
-          source: 'search',
-        });
+        if (isValidCoords(match.latitude, match.longitude)) {
+          onSelectLocation({
+            lat: match.latitude,
+            lng: match.longitude,
+            label: [match.name, match.country].filter(Boolean).join(', '),
+            country: match.country,
+            source: 'search',
+          });
+        }
         setSearchResults([]);
         setMapQuery('');
       }
@@ -654,8 +762,17 @@ export function InteractiveMapCard({
   };
 
   const handleRecenter = () => {
-    mapInstanceRef.current?.setView([location.lat, location.lng], 13, { animate: true });
-    markerRef.current?.openPopup();
+    const map = mapInstanceRef.current;
+    const container = mapContainerRef.current;
+    if (!map || !container || !isValidCoords(safeLocation.lat, safeLocation.lng)) return;
+    const canAnimate = container.clientWidth > 0 && container.clientHeight > 0;
+    try {
+      map.stop();
+      map.setView([safeLocation.lat, safeLocation.lng], 13, { animate: canAnimate });
+      markerRef.current?.openPopup();
+    } catch {
+      map.setView([safeLocation.lat, safeLocation.lng], 13, { animate: false });
+    }
   };
 
   return (
@@ -803,10 +920,10 @@ export function InteractiveMapCard({
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
         <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
           <MapPin className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-          <span>{location.label}</span>
+          <span>{safeLocation.label}</span>
         </span>
         <span className="font-mono tabular-nums">
-          Zoom {zoomLevel}x · {location.lat.toFixed(4)}°, {location.lng.toFixed(4)}°
+          Zoom {zoomLevel}x · {safeLocation.lat.toFixed(4)}°, {safeLocation.lng.toFixed(4)}°
         </span>
       </div>
     </div>
@@ -829,6 +946,10 @@ export function WeatherAndMapSection({
   const [activeLocation, setActiveLocation] = useState<ActiveGeoLocation>(DEFAULT_FALLBACK_LOCATION);
   const [detectingGps, setDetectingGps] = useState(false);
 
+  const handleSelectLocation = useCallback((next: ActiveGeoLocation) => {
+    setActiveLocation(sanitizeGeoLocation(next));
+  }, []);
+
   const detectCurrentLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setActiveLocation(DEFAULT_FALLBACK_LOCATION);
@@ -839,6 +960,10 @@ export function WeatherAndMapSection({
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
+        if (!isValidCoords(lat, lng)) {
+          setDetectingGps(false);
+          return;
+        }
         void resolveLocationNameFromCoords(lat, lng).then((label) => {
           setActiveLocation({
             lat,
@@ -862,7 +987,7 @@ export function WeatherAndMapSection({
       const citySearchName = cleanCity.split(',')[0]?.trim() || cleanCity;
       void searchPlacesByQuery(citySearchName)
         .then((results) => {
-          const match = results[0];
+          const match = results.find((r) => isValidCoords(r.latitude, r.longitude));
           if (match) {
             setActiveLocation({
               lat: match.latitude,
@@ -884,11 +1009,11 @@ export function WeatherAndMapSection({
   const weatherProps = useMemo(
     () => ({
       location: activeLocation,
-      onSelectLocation: setActiveLocation,
+      onSelectLocation: handleSelectLocation,
       onDetectGps: detectCurrentLocation,
       detectingGps,
     }),
-    [activeLocation, detectCurrentLocation, detectingGps],
+    [activeLocation, handleSelectLocation, detectCurrentLocation, detectingGps],
   );
 
   return (

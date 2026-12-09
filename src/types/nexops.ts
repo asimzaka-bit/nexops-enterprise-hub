@@ -1087,11 +1087,9 @@ export interface ToastMessage {
 }
 
 export type TripType =
-  | 'Official Client Visit'
-  | 'Site / Field Inspection'
-  | 'Inter-Office Transfer'
-  | 'Airport / Station Transfer'
-  | 'Executive / Vendor Meeting';
+  | 'One way'
+  | 'Round trip'
+  | 'Multi-stop / Field route';
 
 export type TripStatus =
   | 'Pending Approval'
@@ -1112,6 +1110,7 @@ export interface TripRequest {
   toLocation: string;
   tripType: TripType;
   requiredFrom: string;
+  returnDateTime?: string;
   purpose: string;
   projectId?: string;
   projectName: string;

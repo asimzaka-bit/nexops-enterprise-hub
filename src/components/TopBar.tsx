@@ -117,6 +117,7 @@ interface TopBarProps {
   lastSyncError?: string | null;
   isSyncing: boolean;
   onSyncNow: () => void;
+  onClearSyncWarning?: () => void;
   globalSearch: string;
   onGlobalSearchChange: (val: string) => void;
   onSelectRequestById: (requestId: string) => void;
@@ -314,6 +315,7 @@ export function TopBar({
   lastSyncError,
   isSyncing,
   onSyncNow,
+  onClearSyncWarning,
   globalSearch,
   onGlobalSearchChange,
   onSelectRequestById,
@@ -355,6 +357,7 @@ export function TopBar({
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileShareExpanded, setProfileShareExpanded] = useState(false);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [syncWarnOpen, setSyncWarnOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [instagramFeedback, setInstagramFeedback] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -425,10 +428,17 @@ export function TopBar({
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
   const workspaceDropdownRef = useRef<HTMLDivElement>(null);
+  const syncWarnRef = useRef<HTMLDivElement>(null);
   const desktopSearchRef = useRef<HTMLDivElement>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
   const desktopInputRef = useRef<HTMLInputElement>(null);
   const mobileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!lastSyncError) {
+      setSyncWarnOpen(false);
+    }
+  }, [lastSyncError]);
 
   useEffect(() => {
     setCommandQuery(globalSearch);
@@ -482,6 +492,9 @@ export function TopBar({
       ) {
         setWorkspaceMenuOpen(false);
       }
+      if (syncWarnRef.current && !syncWarnRef.current.contains(target)) {
+        setSyncWarnOpen(false);
+      }
       const insideDesktopSearch = Boolean(
         desktopSearchRef.current && desktopSearchRef.current.contains(target),
       );
@@ -503,6 +516,7 @@ export function TopBar({
       setNotifOpen(false);
       setProfileOpen(false);
       setWorkspaceMenuOpen(false);
+      setSyncWarnOpen(false);
       setCommandOpen(true);
       if (window.innerWidth < 768) {
         setMobileSearchOpen(true);
@@ -528,6 +542,7 @@ export function TopBar({
         setProfileOpen(false);
         setProfileShareExpanded(false);
         setWorkspaceMenuOpen(false);
+        setSyncWarnOpen(false);
       }
     };
     const handleOpenSearchEvent = () => {
@@ -1670,53 +1685,126 @@ export function TopBar({
         <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 xl:gap-2">
           {/* Live Database Connection Status & Always-Visible Refresh Button */}
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-            <span
-              title={
-                lastSyncError
-                  ? `Cloud Sync Warning: ${sanitizeUserFacingErrorText(lastSyncError)}`
-                  : dbConnected
+            {lastSyncError ? (
+              <div ref={syncWarnRef} className="relative hidden shrink-0 md:block">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSyncWarnOpen((prev) => !prev);
+                    setNotifOpen(false);
+                    setProfileOpen(false);
+                    setWorkspaceMenuOpen(false);
+                  }}
+                  aria-expanded={syncWarnOpen}
+                  aria-label="Cloud sync notice — view details or retry"
+                  title={`Cloud Sync Notice: ${sanitizeUserFacingErrorText(lastSyncError)}`}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 text-xs font-semibold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-100 xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950/80"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="hidden 2xl:inline">Sync Notice</span>
+                  <span className="hidden xl:inline 2xl:hidden">Sync Notice</span>
+                </button>
+                {syncWarnOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Cloud Sync Notice"
+                    className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                        </span>
+                        <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Cloud Sync Notice
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSyncWarnOpen(false)}
+                        aria-label="Close sync notice"
+                        className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {sanitizeUserFacingErrorText(lastSyncError)}
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Local workspace changes remain safely preserved.
+                    </p>
+                    <div className="mt-3 flex items-center justify-end gap-2">
+                      {onClearSyncWarning && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClearSyncWarning();
+                            setSyncWarnOpen(false);
+                          }}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          Dismiss
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={() => {
+                          setSyncWarnOpen(false);
+                          onSyncNow();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                      >
+                        <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                        <span>{isSyncing ? 'Syncing' : 'Retry Sync'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span
+                title={
+                  dbConnected
                     ? 'Connected to live cloud sync'
-                    : 'Offline storage active (unable to reach cloud sync)'
-              }
-              className={`hidden shrink-0 items-center gap-1.5 rounded-md border text-xs font-semibold whitespace-nowrap md:inline-flex md:h-8 md:w-8 md:justify-center xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 ${
-                lastSyncError
-                  ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
-                  : dbConnected
+                    : 'Local workspace storage active'
+                }
+                className={`hidden shrink-0 items-center gap-1.5 rounded-md border text-xs font-semibold whitespace-nowrap md:inline-flex md:h-8 md:w-8 md:justify-center xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 ${
+                  dbConnected
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
                     : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-              }`}
-            >
-              {lastSyncError ? (
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-              ) : dbConnected ? (
-                <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              ) : (
-                <HardDrive className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-              )}
-              <span className="hidden 2xl:inline">
-                {lastSyncError
-                  ? 'Sync Warning'
-                  : dbConnected
-                    ? 'Cloud Connected: Supabase'
-                    : 'Offline Storage'}
+                }`}
+              >
+                {dbConnected ? (
+                  <Cloud className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <HardDrive className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                )}
+                <span className="hidden 2xl:inline">
+                  {dbConnected ? 'Cloud Connected: Supabase' : 'Offline Storage'}
+                </span>
+                <span className="hidden xl:inline 2xl:hidden">
+                  {dbConnected ? 'Supabase' : 'Offline'}
+                </span>
               </span>
-              <span className="hidden xl:inline 2xl:hidden">
-                {lastSyncError ? 'Sync Warn' : dbConnected ? 'Supabase' : 'Offline'}
-              </span>
-            </span>
+            )}
 
             <button
               type="button"
-              onClick={onSyncNow}
+              onClick={() => {
+                setSyncWarnOpen(false);
+                onSyncNow();
+              }}
               disabled={isSyncing}
-              aria-label="Refresh data from database"
-              title="Refresh data from database"
+              aria-label="Sync workspace data"
+              title={isSyncing ? 'Syncing workspace data...' : 'Sync workspace data'}
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60 sm:h-9 sm:w-9 md:h-8 md:w-8 2xl:h-8 2xl:w-auto 2xl:px-2.5 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400 ${isSyncing ? 'animate-spin' : ''}`}
               />
-              <span className="hidden 2xl:inline">{isSyncing ? 'Refreshing' : 'Refresh'}</span>
+              <span className="hidden 2xl:inline">{isSyncing ? 'Syncing' : 'Refresh'}</span>
             </button>
           </div>
 
@@ -2419,21 +2507,32 @@ export function TopBar({
               )}
               <span className="truncate">
                 {lastSyncError
-                  ? 'Sync Warning'
+                  ? 'Sync Notice'
                   : dbConnected
                     ? 'Cloud Connected: Supabase'
                     : 'Offline Storage'}
               </span>
             </span>
-            <button
-              type="button"
-              onClick={onSyncNow}
-              disabled={isSyncing}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Syncing' : 'Refresh'}</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {lastSyncError && onClearSyncWarning && (
+                <button
+                  type="button"
+                  onClick={onClearSyncWarning}
+                  className="inline-flex shrink-0 items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                >
+                  Dismiss
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={isSyncing}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing' : 'Refresh'}</span>
+              </button>
+            </div>
           </div>
 
           {/* Appearance Theme (Single-Line Header + Even 3-Button Grid) */}

@@ -34,6 +34,7 @@ export interface CreateTripRequestPayload {
   toLocation: string;
   tripType: TripType;
   requiredFrom: string;
+  returnDateTime?: string;
   purpose: string;
   projectId?: string;
   projectName: string;
@@ -67,23 +68,21 @@ interface ManagerOption {
 }
 
 const NEXOPS_OFFICES: readonly string[] = [
-  'Islamabad HQ · Main Campus',
-  'Lahore Technology Hub · Gulberg III',
-  'Karachi Financial Center · Clifton',
-  'Rawalpindi Regional Office',
+  'North Tower HQ · Main Campus',
+  'Central Tech Campus · Level 3',
+  'East Harbor Center · Floor 6',
+  'Regional Operations Hub · Floor 2',
   'Field / Remote Client Site',
 ];
 
 const TRIP_TYPES: readonly TripType[] = [
-  'Official Client Visit',
-  'Site / Field Inspection',
-  'Inter-Office Transfer',
-  'Airport / Station Transfer',
-  'Executive / Vendor Meeting',
+  'One way',
+  'Round trip',
+  'Multi-stop / Field route',
 ];
 
 const GENERAL_PROJECT_OPTIONS: readonly { id: string; label: string }[] = [
-  { id: 'general-ops', label: 'General Corporate Operations' },
+  { id: 'general-ops', label: 'No specific project (General Operations)' },
   { id: 'internal-support', label: 'Internal Operations & Support' },
   { id: 'client-delivery', label: 'Client Delivery & Field Services' },
 ];
@@ -96,6 +95,14 @@ function getDefaultRequiredFromLocal(): string {
   d.setMinutes(0, 0, 0);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getSuggestedReturnLocal(departureIso: string): string {
+  const base = departureIso ? new Date(departureIso) : new Date(Date.now() + 5 * 60 * 60 * 1000);
+  if (Number.isNaN(base.getTime())) return getDefaultRequiredFromLocal();
+  const ret = new Date(base.getTime() + 4 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${ret.getFullYear()}-${pad(ret.getMonth() + 1)}-${pad(ret.getDate())}T${pad(ret.getHours())}:${pad(ret.getMinutes())}`;
 }
 
 function formatDateTimeDisplay(value: string): string {
@@ -145,8 +152,9 @@ export function TripRequestsView({
   const [office, setOffice] = useState<string>(NEXOPS_OFFICES[0]);
   const [fromLocation, setFromLocation] = useState<string>('');
   const [toLocation, setToLocation] = useState<string>('');
-  const [tripType, setTripType] = useState<TripType>('Official Client Visit');
+  const [tripType, setTripType] = useState<TripType>('One way');
   const [requiredFrom, setRequiredFrom] = useState<string>(getDefaultRequiredFromLocal);
+  const [returnDateTime, setReturnDateTime] = useState<string>('');
   const [purpose, setPurpose] = useState<string>('');
   const [projectChoice, setProjectChoice] = useState<string>(
     projects[0]?.id ?? GENERAL_PROJECT_OPTIONS[0].id,
@@ -313,6 +321,16 @@ export function TripRequestsView({
     });
   };
 
+  const handleTripTypeChange = (nextType: TripType) => {
+    setTripType(nextType);
+    if (nextType === 'Round trip' && !returnDateTime) {
+      setReturnDateTime(getSuggestedReturnLocal(requiredFrom));
+    }
+    if (nextType !== 'Round trip') {
+      clearFieldError('returnDateTime');
+    }
+  };
+
   const handleUseOfficeAsPickup = () => {
     setFromLocation(office);
     clearFieldError('fromLocation');
@@ -326,10 +344,19 @@ export function TripRequestsView({
     if (!fromLocation.trim()) errors.fromLocation = 'Enter pickup location.';
     if (!toLocation.trim()) errors.toLocation = 'Enter destination.';
     if (!requiredFrom.trim()) errors.requiredFrom = 'Select required departure date & time.';
+    if (tripType === 'Round trip') {
+      if (!returnDateTime.trim()) {
+        errors.returnDateTime = 'Select a return date & time for round trip.';
+      } else if (
+        requiredFrom &&
+        new Date(returnDateTime).getTime() < new Date(requiredFrom).getTime()
+      ) {
+        errors.returnDateTime = 'Return date & time must be after departure.';
+      }
+    }
     if (!purpose.trim() || purpose.trim().length < 5) {
       errors.purpose = 'Provide a brief trip purpose (at least 5 characters).';
     }
-    if (!department.trim()) errors.department = 'Select a department.';
     if (!mobileNumber.trim() || mobileNumber.replace(/\D/g, '').length < 7) {
       errors.mobileNumber = 'Enter a valid mobile number for coordination.';
     }
@@ -350,12 +377,13 @@ export function TripRequestsView({
       toLocation: toLocation.trim(),
       tripType,
       requiredFrom: requiredFrom.trim(),
+      returnDateTime: tripType === 'Round trip' ? returnDateTime.trim() : undefined,
       purpose: purpose.trim(),
       projectId: projects.some((p) => p.id === selectedProjectObj.id)
         ? selectedProjectObj.id
         : undefined,
       projectName: selectedProjectObj.rawName,
-      department: department.trim(),
+      department: department.trim() || currentUser.department || 'Operations',
       mobileNumber: mobileNumber.trim(),
       lineManagerId: selectedManager.id,
       lineManagerName: selectedManager.name,
@@ -368,7 +396,9 @@ export function TripRequestsView({
     setFromLocation('');
     setToLocation('');
     setPurpose('');
+    setTripType('One way');
     setRequiredFrom(getDefaultRequiredFromLocal());
+    setReturnDateTime('');
     setManagerQuery('');
     setSelectedManagerId('');
     setManagerListOpen(false);
@@ -390,14 +420,14 @@ export function TripRequestsView({
                 Trip request
               </h1>
               <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
-                Submit official transport requests, route details, and line manager approvals for{' '}
+                Submit official transport requests, route schedules, and line manager approvals for{' '}
                 {companyName}.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
-            {/* Active Logged-In User Readout */}
+            {/* Active Logged-In User Automatically Attached */}
             <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/70">
               <UserAvatar
                 name={currentUser.name}
@@ -458,21 +488,19 @@ export function TripRequestsView({
         <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left 8 Columns — Structured Form Cards */}
           <div className="space-y-5 lg:col-span-8">
-            {/* Card 1: Route details */}
+            {/* Section 1: Route details */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <div className="mb-4 flex items-center justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
-                    <MapPin className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                      1. Route details
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Current office location, pickup address, and destination
-                    </p>
-                  </div>
+              <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
+                  <MapPin className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                    1. Route details
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Current office, pickup location, and destination address
+                  </p>
                 </div>
               </div>
 
@@ -512,7 +540,7 @@ export function TripRequestsView({
                       htmlFor="trip-from"
                       className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
                     >
-                      From (pickup location) <span className="text-rose-500">*</span>
+                      From <span className="text-rose-500">*</span>
                     </label>
                     <button
                       type="button"
@@ -530,7 +558,7 @@ export function TripRequestsView({
                       setFromLocation(e.target.value);
                       clearFieldError('fromLocation');
                     }}
-                    placeholder="e.g., Islamabad HQ Main Gate, Sector F-6"
+                    placeholder="Pickup location (e.g., North Tower Main Gate)"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-500"
                   />
                   {fieldErrors.fromLocation && (
@@ -545,7 +573,7 @@ export function TripRequestsView({
                     htmlFor="trip-to"
                     className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    To (destination) <span className="text-rose-500">*</span>
+                    To <span className="text-rose-500">*</span>
                   </label>
                   <input
                     id="trip-to"
@@ -555,7 +583,7 @@ export function TripRequestsView({
                       setToLocation(e.target.value);
                       clearFieldError('toLocation');
                     }}
-                    placeholder="e.g., Client Office, Gulberg III, Lahore"
+                    placeholder="Destination (e.g., Harbor District Client Office)"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-500"
                   />
                   {fieldErrors.toLocation && (
@@ -567,7 +595,7 @@ export function TripRequestsView({
               </div>
             </section>
 
-            {/* Card 2: Schedule */}
+            {/* Section 2: Schedule */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
@@ -578,7 +606,7 @@ export function TripRequestsView({
                     2. Schedule
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Trip category, departure date & time, and operational purpose
+                    Trip type, departure window, optional return time, and trip purpose
                   </p>
                 </div>
               </div>
@@ -594,7 +622,7 @@ export function TripRequestsView({
                   <select
                     id="trip-type"
                     value={tripType}
-                    onChange={(e) => setTripType(e.target.value as TripType)}
+                    onChange={(e) => handleTripTypeChange(e.target.value as TripType)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500"
                   >
                     {TRIP_TYPES.map((typeOption) => (
@@ -610,7 +638,7 @@ export function TripRequestsView({
                     htmlFor="trip-required-from"
                     className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    Required from (date & time) <span className="text-rose-500">*</span>
+                    Required from <span className="text-rose-500">*</span>
                   </label>
                   <input
                     id="trip-required-from"
@@ -629,6 +657,33 @@ export function TripRequestsView({
                   )}
                 </div>
 
+                {tripType === 'Round trip' && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="trip-return-datetime"
+                      className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      Return date & time <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      id="trip-return-datetime"
+                      type="datetime-local"
+                      value={returnDateTime}
+                      min={requiredFrom || undefined}
+                      onChange={(e) => {
+                        setReturnDateTime(e.target.value);
+                        clearFieldError('returnDateTime');
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 tabular-nums focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 sm:max-w-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500"
+                    />
+                    {fieldErrors.returnDateTime && (
+                      <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
+                        {fieldErrors.returnDateTime}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="sm:col-span-2">
                   <label
                     htmlFor="trip-purpose"
@@ -644,7 +699,7 @@ export function TripRequestsView({
                       setPurpose(e.target.value);
                       clearFieldError('purpose');
                     }}
-                    placeholder="Briefly describe the meeting agenda, site audit, or operational delivery objective..."
+                    placeholder="Briefly describe the client visit, site audit, or operational objective..."
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-500"
                   />
                   {fieldErrors.purpose && (
@@ -656,7 +711,7 @@ export function TripRequestsView({
               </div>
             </section>
 
-            {/* Card 3: Organization */}
+            {/* Section 3: Organization */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
@@ -667,7 +722,7 @@ export function TripRequestsView({
                     3. Organization
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Project allocation and responsible department
+                    Optional project allocation and department context
                   </p>
                 </div>
               </div>
@@ -678,7 +733,7 @@ export function TripRequestsView({
                     htmlFor="trip-project"
                     className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    Project <span className="text-rose-500">*</span>
+                    Project
                   </label>
                   <select
                     id="trip-project"
@@ -699,15 +754,12 @@ export function TripRequestsView({
                     htmlFor="trip-department"
                     className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200"
                   >
-                    Department <span className="text-rose-500">*</span>
+                    Department
                   </label>
                   <select
                     id="trip-department"
                     value={department}
-                    onChange={(e) => {
-                      setDepartment(e.target.value);
-                      clearFieldError('department');
-                    }}
+                    onChange={(e) => setDepartment(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-indigo-500"
                   >
                     {departmentOptions.map((dept) => (
@@ -716,16 +768,11 @@ export function TripRequestsView({
                       </option>
                     ))}
                   </select>
-                  {fieldErrors.department && (
-                    <p className="mt-1 text-xs text-rose-600 dark:text-rose-400">
-                      {fieldErrors.department}
-                    </p>
-                  )}
                 </div>
               </div>
             </section>
 
-            {/* Card 4: Contact & approval */}
+            {/* Section 4: Contact & approval */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
@@ -762,7 +809,7 @@ export function TripRequestsView({
                         setMobileNumber(e.target.value);
                         clearFieldError('mobileNumber');
                       }}
-                      placeholder="+92 300 1234567"
+                      placeholder="+1 (555) 010-2045"
                       className="w-full rounded-lg border border-slate-300 bg-white py-2 pr-3 pl-9 text-sm text-slate-900 tabular-nums placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-500"
                     />
                   </div>
@@ -891,7 +938,7 @@ export function TripRequestsView({
             </section>
           </div>
 
-          {/* Right 4 Columns — Live Request Summary, Guidance & Primary Submit */}
+          {/* Right 4 Columns — Live Request Summary, Checklist & Primary Submit */}
           <aside className="space-y-5 lg:col-span-4">
             {/* Live Request Summary */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -906,7 +953,9 @@ export function TripRequestsView({
 
               <dl className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
                 <div className="py-2.5">
-                  <dt className="font-medium text-slate-500 dark:text-slate-400">Route</dt>
+                  <dt className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                    ROUTE
+                  </dt>
                   <dd className="mt-1 font-semibold text-slate-900 dark:text-white">
                     {fromLocation.trim() || toLocation.trim() ? (
                       <span>
@@ -923,15 +972,17 @@ export function TripRequestsView({
                 </div>
 
                 <div className="flex items-center justify-between gap-3 py-2.5">
-                  <dt className="font-medium text-slate-500 dark:text-slate-400">Type</dt>
+                  <dt className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                    TYPE
+                  </dt>
                   <dd className="text-right font-semibold text-slate-900 dark:text-white">
                     {tripType}
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-3 py-2.5">
-                  <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
-                    Office
+                  <dt className="shrink-0 text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                    OFFICE
                   </dt>
                   <dd className="text-right font-semibold text-slate-900 dark:text-white">
                     {office}
@@ -939,8 +990,8 @@ export function TripRequestsView({
                 </div>
 
                 <div className="flex items-start justify-between gap-3 py-2.5">
-                  <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
-                    Approver
+                  <dt className="shrink-0 text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                    APPROVER
                   </dt>
                   <dd className="text-right font-semibold text-slate-900 dark:text-white">
                     {selectedManager ? (
@@ -959,54 +1010,77 @@ export function TripRequestsView({
                 </div>
 
                 <div className="flex items-center justify-between gap-3 py-2.5">
-                  <dt className="font-medium text-slate-500 dark:text-slate-400">Required from</dt>
+                  <dt className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                    REQUIRED FROM
+                  </dt>
                   <dd className="text-right font-semibold text-slate-900 tabular-nums dark:text-white">
                     {formatDateTimeDisplay(requiredFrom)}
                   </dd>
                 </div>
 
-                <div className="flex items-start justify-between gap-3 py-2.5">
-                  <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
-                    Project / Dept
-                  </dt>
-                  <dd className="text-right font-semibold text-slate-900 dark:text-white">
-                    {selectedProjectObj.rawName}
-                    <span className="block text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                      {department}
-                    </span>
-                  </dd>
-                </div>
+                {tripType === 'Round trip' && (
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <dt className="text-[11px] font-bold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+                      RETURN
+                    </dt>
+                    <dd className="text-right font-semibold text-slate-900 tabular-nums dark:text-white">
+                      {returnDateTime ? (
+                        formatDateTimeDisplay(returnDateTime)
+                      ) : (
+                        <span className="font-normal text-slate-400 dark:text-slate-500">
+                          Select return time
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </section>
 
-            {/* Before you submit */}
+            {/* Before you submit Checklist */}
             <section className="rounded-xl border border-slate-200 bg-slate-50/80 p-5 dark:border-slate-800 dark:bg-slate-900/70">
-              <div className="mb-2.5 flex items-center gap-2">
+              <div className="mb-3 flex items-center gap-2">
                 <Info className="h-4 w-4 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
                 <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                   Before you submit
                 </h2>
               </div>
-              <ul className="space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <ul className="space-y-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                 <li className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                  <Check
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                   <span>
-                    Submit standard city trips at least 2 hours before departure so dispatch can
-                    assign a vehicle.
+                    Confirm pickup and destination details and submit at least 2 hours before
+                    departure.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                  <Check
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                   <span>
-                    Double-check your mobile number so the driver or coordinator can reach you at
-                    pickup.
+                    For round trips, verify your return date & time so vehicle standby is scheduled.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
-                  <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                  <Check
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                   <span>
-                    Once submitted, your line manager reviews the request and updates appear in the
-                    Trips tab.
+                    Provide an active mobile number for coordinator and driver handoff.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Select your line manager to route approval and monitor updates in the Trips tab.
                   </span>
                 </li>
               </ul>
@@ -1189,8 +1263,21 @@ export function TripRequestsView({
                             ·
                           </span>
                           <span className="text-slate-500 tabular-nums dark:text-slate-400">
-                            {formatDateTimeDisplay(trip.requiredFrom)}
+                            Depart: {formatDateTimeDisplay(trip.requiredFrom)}
                           </span>
+                          {trip.returnDateTime && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="text-slate-300 dark:text-slate-600"
+                              >
+                                ·
+                              </span>
+                              <span className="text-slate-500 tabular-nums dark:text-slate-400">
+                                Return: {formatDateTimeDisplay(trip.returnDateTime)}
+                              </span>
+                            </>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
