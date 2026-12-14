@@ -675,7 +675,7 @@ export function RequestsQueueView({
             return (
               <section
                 key={col.status}
-                className="flex min-h-[420px] w-72 shrink-0 flex-col rounded-xl border border-slate-200 bg-slate-100/70 xl:min-w-[235px] xl:flex-1 dark:border-slate-800 dark:bg-slate-950/70"
+                className="flex min-h-[420px] w-[min(18rem,calc(100vw-2.5rem))] shrink-0 flex-col rounded-xl border border-slate-200 bg-slate-100/70 sm:w-72 xl:min-w-[235px] xl:flex-1 dark:border-slate-800 dark:bg-slate-950/70"
               >
                 <div
                   className={`flex items-center justify-between rounded-t-xl border-b border-slate-200 px-3.5 py-3 dark:border-slate-800 ${col.headerBg}`}

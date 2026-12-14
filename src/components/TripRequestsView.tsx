@@ -407,11 +407,11 @@ export function TripRequestsView({
   };
 
   return (
-    <div className="space-y-5 font-['Calibri',sans-serif]">
+    <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip font-['Calibri',sans-serif]">
       {/* Top Header Bar */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-3.5">
+          <div className="flex min-w-0 items-start gap-3.5">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0F172A] text-white dark:bg-indigo-600">
               <Car className="h-5 w-5" aria-hidden="true" />
             </div>
@@ -426,13 +426,13 @@ export function TripRequestsView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 lg:justify-end">
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:justify-end">
             {/* Active Logged-In User Automatically Attached */}
-            <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/70">
+            <div className="flex min-w-0 max-w-full items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800/70">
               <UserAvatar
                 name={currentUser.name}
                 avatarUrl={currentUser.avatarUrl}
-                sizeClass="h-7 w-7"
+                sizeClass="h-7 w-7 shrink-0"
                 roundedClass="rounded-full"
               />
               <div className="min-w-0 text-left">
@@ -449,7 +449,7 @@ export function TripRequestsView({
             <div
               role="tablist"
               aria-label="Trip module views"
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
+              className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800"
             >
               <button
                 type="button"
@@ -487,9 +487,9 @@ export function TripRequestsView({
       {activeTab === 'new' ? (
         <form onSubmit={handleSubmit} noValidate className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {/* Left 8 Columns — Structured Form Cards */}
-          <div className="space-y-5 lg:col-span-8">
+          <div className="min-w-0 space-y-5 lg:col-span-8">
             {/* Section 1: Route details */}
-            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="mb-4 flex items-center gap-2.5 border-b border-slate-100 pb-3 dark:border-slate-800">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-[#0F172A] dark:bg-slate-800 dark:text-indigo-400">
                   <MapPin className="h-4 w-4" aria-hidden="true" />

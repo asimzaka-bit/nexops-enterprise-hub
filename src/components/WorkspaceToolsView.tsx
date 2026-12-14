@@ -1223,9 +1223,9 @@ export function WorkspaceToolsView({
   const snoozedCount = Object.keys(snoozedMap).length;
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 max-w-full space-y-4 overflow-x-clip">
       {/* Top Google Workspace Switcher + Unified Verified Google Account Banner */}
-      <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-3 shadow-2xs sm:px-4 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {TOOL_TABS.map((tab) => {
@@ -1268,16 +1268,16 @@ export function WorkspaceToolsView({
               <>
                 <div
                   title="Verified Google session shared across Gmail, Docs, Sheets, and Forms"
-                  className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/80 py-1 pr-3 pl-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
+                  className="inline-flex max-w-full min-w-0 items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/80 py-1 pr-3 pl-1.5 text-xs font-medium text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-200"
                 >
                   <UserAvatar
                     name={googleDisplayName || googleEmail || 'Google User'}
                     avatarUrl={googlePhotoUrl}
-                    sizeClass="h-6 w-6"
+                    sizeClass="h-6 w-6 shrink-0"
                     roundedClass="rounded-full"
                   />
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  <span className="max-w-[200px] truncate font-semibold">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                  <span className="max-w-[160px] truncate font-semibold sm:max-w-[200px]">
                     {googleEmail || 'Google Verified'}
                   </span>
                 </div>
@@ -1373,14 +1373,14 @@ export function WorkspaceToolsView({
           </div>
 
           {/* Gmail Main Body: Left Sub-Nav + Main Mail List / Reader */}
-          <div className="flex flex-col md:flex-row min-h-[610px]">
+          <div className="flex min-h-[500px] flex-col md:min-h-[610px] md:flex-row">
             {/* Left Gmail Sub-Navigation Panel */}
             <aside className="w-full shrink-0 border-b border-slate-200/80 bg-[#F6F8FC] p-3 md:w-56 md:border-r md:border-b-0 dark:border-slate-800 dark:bg-slate-950">
               {!isViewer ? (
                 <button
                   type="button"
                   onClick={() => handleOpenCompose()}
-                  className="mb-3 inline-flex h-12 items-center gap-3 rounded-2xl bg-[#C2E7FF] px-5 text-sm font-semibold text-[#001D35] shadow-xs transition-all hover:shadow-md dark:bg-indigo-600 dark:text-white dark:hover:bg-indigo-500"
+                  className="mb-3 inline-flex h-10 items-center gap-2.5 rounded-2xl bg-[#C2E7FF] px-4 text-sm font-semibold text-[#001D35] shadow-xs transition-all hover:shadow-md md:h-12 md:gap-3 md:px-5 dark:bg-indigo-600 dark:text-white dark:hover:bg-indigo-500"
                 >
                   <Pencil className="h-4 w-4" />
                   <span>Compose</span>
@@ -1391,7 +1391,7 @@ export function WorkspaceToolsView({
                 </div>
               )}
 
-              <div className="space-y-0.5">
+              <div className="flex flex-wrap gap-1 md:block md:space-y-0.5">
                 {[
                   {
                     id: 'inbox' as const,
@@ -1429,13 +1429,13 @@ export function WorkspaceToolsView({
                       key={folder.id}
                       type="button"
                       onClick={() => handleSelectFolder(folder.id)}
-                      className={`flex w-full items-center justify-between rounded-full px-4 py-2 text-xs transition-colors ${
+                      className={`flex items-center justify-between gap-2 rounded-full px-3.5 py-1.5 text-xs transition-colors md:w-full md:px-4 md:py-2 ${
                         active
                           ? 'bg-[#D3E3FD] font-bold text-[#001D35] dark:bg-indigo-950/70 dark:text-indigo-200'
                           : 'font-medium text-[#444746] hover:bg-[#EAEFF8] dark:text-slate-300 dark:hover:bg-slate-900'
                       }`}
                     >
-                      <span className="flex items-center gap-3">
+                      <span className="flex items-center gap-2 md:gap-3">
                         <Icon className="h-4 w-4 shrink-0" />
                         <span>{folder.label}</span>
                       </span>

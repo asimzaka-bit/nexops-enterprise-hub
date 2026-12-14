@@ -506,11 +506,11 @@ export function CalendarView({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip sm:space-y-6">
       {/* Header & Summary Strip */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+      <section className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-800/80 dark:bg-indigo-950/50 dark:text-indigo-400">
               <CalendarDays className="h-5 w-5" />
             </div>
@@ -689,19 +689,21 @@ export function CalendarView({
       {/* Main Split: Interactive Calendar Grid + Selected Date & Upcoming Agenda */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Calendar Grid */}
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 xl:col-span-8">
-          <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-950/60">
-            {WEEKDAY_LABELS.map((day) => (
-              <div
-                key={day}
-                className="py-2.5 text-center text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400"
-              >
-                {day}
+        <section className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 xl:col-span-8">
+          <div className="overflow-x-auto">
+            <div className="min-w-[560px] sm:min-w-0">
+              <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-950/60">
+                {WEEKDAY_LABELS.map((day) => (
+                  <div
+                    key={day}
+                    className="py-2.5 text-center text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400"
+                  >
+                    {day}
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
 
-          <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 dark:divide-slate-800">
             {visibleGridDays.map((cell) => {
               const items = eventsByDate.get(cell.key) ?? [];
               const isToday = cell.key === todayKey;
@@ -771,6 +773,8 @@ export function CalendarView({
                 </button>
               );
             })}
+              </div>
+            </div>
           </div>
         </section>
 

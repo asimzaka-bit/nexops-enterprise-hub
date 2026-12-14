@@ -645,13 +645,13 @@ export function TeamSettingsView({
     editorChangeTab === 'pending' ? pendingEditorChangeItems : resolvedEditorChangeItems;
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip sm:space-y-6">
       {/* RBAC Guard Notice for non-Admin roles */}
       {!isAdmin && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/40">
-          <div className="flex items-start gap-3">
+          <div className="flex min-w-0 items-start gap-3">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
-            <div>
+            <div className="min-w-0">
               <p className="text-sm font-bold text-amber-900 dark:text-amber-200">
                 Admin Access Required ({activeRole})
               </p>
@@ -667,8 +667,8 @@ export function TeamSettingsView({
       {/* Admin-Only: Maker-Checker Editor Change Approvals Queue */}
       {isAdmin && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
@@ -954,8 +954,8 @@ export function TeamSettingsView({
       {/* Admin-Only: User Access & Approvals Workflow */}
       {isAdmin && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <UserCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1415,10 +1415,10 @@ export function TeamSettingsView({
       {/* Company Branding & White-Label Configuration Card */}
       <form
         onSubmit={handleBrandingSubmit}
-        className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <Palette className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
@@ -1666,7 +1666,7 @@ export function TeamSettingsView({
             </div>
 
             {isAdmin && (
-              <div className="mt-3 flex gap-2">
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <input
                   type="text"
                   value={newDepartmentInput}
@@ -1678,12 +1678,12 @@ export function TeamSettingsView({
                     }
                   }}
                   placeholder="Add department (e.g., Legal & Risk)..."
-                  className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
                 <button
                   type="button"
                   onClick={handleAddDepartment}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add</span>
@@ -1726,7 +1726,7 @@ export function TeamSettingsView({
             </div>
 
             {isAdmin && (
-              <div className="mt-3 flex gap-2">
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                 <input
                   type="text"
                   value={newCategoryInput}
@@ -1738,12 +1738,12 @@ export function TeamSettingsView({
                     }
                   }}
                   placeholder="Add category (e.g., Vendor Onboarding)..."
-                  className="h-9 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
                 <button
                   type="button"
                   onClick={handleAddCategory}
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  className="inline-flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add</span>
@@ -2463,8 +2463,8 @@ export function TeamSettingsView({
       {/* 30-Day Recycle Bin (Soft Delete Recovery) */}
       {isAdmin && (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <Trash2 className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                 <h3 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
@@ -2594,8 +2594,8 @@ export function TeamSettingsView({
 
       {/* Cloud Health Diagnostics — Database Sync Status across all 8 Supabase Tables */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-          <div>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4 dark:border-slate-800">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <Cloud
                 className={`h-4 w-4 ${dbConnected && isOnline ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}
@@ -2728,11 +2728,11 @@ export function TeamSettingsView({
         className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
       >
         <div
-          className={`flex flex-wrap items-center justify-between gap-4 px-6 py-4 ${
+          className={`flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 sm:py-4 ${
             permissionMatrixExpanded ? 'border-b border-slate-200 dark:border-slate-800' : ''
           }`}
         >
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               <h3

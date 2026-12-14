@@ -20,6 +20,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
   ShieldAlert,
   Timer,
   Users,
@@ -261,6 +262,14 @@ export function Sidebar({
           },
         ]
       : []),
+  ];
+
+  const preferencesNavItems: SidebarNavItem[] = [
+    {
+      id: 'user_settings',
+      label: 'Settings',
+      icon: Settings,
+    },
   ];
 
   const adminNavItems: SidebarNavItem[] = isSuperAdmin
@@ -532,6 +541,16 @@ export function Sidebar({
               );
             })}
           </div>
+        </div>
+
+        {/* Preferences & Account Settings (Accessible to all roles on Desktop & Mobile Drawer) */}
+        <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+          {!isCollapsed && (
+            <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
+              Preferences
+            </p>
+          )}
+          {preferencesNavItems.map((item) => renderNavButton(item, isCollapsed))}
         </div>
 
         {/* Super Admin Governance Section */}

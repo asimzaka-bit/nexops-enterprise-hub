@@ -232,7 +232,7 @@ export function QuickLaunchBar({
         </div>
 
         {/* + Pin Popover Trigger */}
-        <div className="relative shrink-0" ref={menuRef}>
+        <div className="relative ml-auto shrink-0" ref={menuRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((prev) => !prev)}
@@ -244,7 +244,7 @@ export function QuickLaunchBar({
           </button>
 
           {menuOpen && (
-            <div className="absolute top-[calc(100%+6px)] right-0 z-40 max-h-[calc(100dvh-7rem)] w-72 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:w-80 dark:border-slate-700 dark:bg-slate-900">
+            <div className="fixed inset-x-3 top-24 z-50 max-h-[calc(100dvh-7rem)] w-auto overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:absolute sm:inset-x-auto sm:top-[calc(100%+6px)] sm:right-0 sm:w-80 dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2 dark:border-slate-800">
               <div className="flex items-center gap-1.5">
                 <Bookmark className="h-3.5 w-3.5 text-slate-800 dark:text-slate-200" />

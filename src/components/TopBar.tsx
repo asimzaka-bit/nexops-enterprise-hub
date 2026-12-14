@@ -1799,7 +1799,7 @@ export function TopBar({
               disabled={isSyncing}
               aria-label="Sync workspace data"
               title={isSyncing ? 'Syncing workspace data...' : 'Sync workspace data'}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60 sm:h-9 sm:w-9 md:h-8 md:w-8 2xl:h-8 2xl:w-auto 2xl:px-2.5 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60 sm:inline-flex sm:h-9 sm:w-9 md:h-8 md:w-8 2xl:h-8 2xl:w-auto 2xl:px-2.5 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400 ${isSyncing ? 'animate-spin' : ''}`}
@@ -1971,7 +1971,7 @@ export function TopBar({
       {onSelectWorkspaceTool && workspaceMenuOpen && (
         <div
           ref={workspaceDropdownRef}
-          className="absolute top-[calc(100%+8px)] right-2.5 z-50 max-h-[calc(100dvh-5rem)] w-72 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl sm:right-6 sm:w-80 dark:border-slate-800 dark:bg-slate-900"
+          className="fixed inset-x-2.5 top-[68px] z-50 max-h-[calc(100dvh-5rem)] w-auto overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl sm:absolute sm:inset-x-auto sm:top-[calc(100%+8px)] sm:right-6 sm:w-80 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="border-b border-slate-100 px-2.5 py-2 dark:border-slate-800">
             <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
@@ -2062,7 +2062,7 @@ export function TopBar({
       {notifOpen && (
         <div
           ref={notifMenuRef}
-          className="absolute top-[calc(100%+8px)] right-2.5 z-50 max-h-[calc(100dvh-5rem)] w-80 max-w-[calc(100vw-20px)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:right-6 sm:w-96 dark:border-slate-800 dark:bg-slate-900"
+          className="fixed inset-x-2.5 top-[68px] z-50 max-h-[calc(100dvh-5rem)] w-auto overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:top-[calc(100%+8px)] sm:right-6 sm:w-96 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-3 sm:px-4 dark:border-slate-800">
             <div className="min-w-0">
@@ -2399,11 +2399,11 @@ export function TopBar({
         </div>
       )}
 
-      {/* Viewport-Safe Anchored Profile Dropdown (Never clips off right edge) */}
+      {/* Viewport-Safe Anchored Profile Dropdown (Never clips off screen edge) */}
       {profileOpen && (
         <div
           ref={profileMenuRef}
-          className="absolute top-[calc(100%+8px)] right-2.5 z-50 max-h-[calc(100dvh-5rem)] w-80 max-w-[calc(100vw-20px)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:right-6 sm:w-[340px] dark:border-slate-800 dark:bg-slate-900"
+          className="fixed inset-x-2.5 top-[68px] z-50 max-h-[calc(100dvh-5rem)] w-auto overflow-y-auto rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl sm:absolute sm:inset-x-auto sm:top-[calc(100%+8px)] sm:right-6 sm:w-[340px] dark:border-slate-800 dark:bg-slate-900"
         >
           {/* Profile Identity Header */}
           <div className="flex min-w-0 items-start justify-between gap-2">

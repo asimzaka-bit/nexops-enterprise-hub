@@ -268,11 +268,11 @@ export function UserSettingsView({
   onToggleTeamChat,
   viewport,
 }: UserSettingsViewProps) {
-  const [selectedSection, setSelectedSection] = useState<SettingsMenuItemId | null>(null);
+  const [selectedSection, setSelectedSection] = useState<SettingsMenuItemId | null>('appearance');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const [appearanceExpanded, setAppearanceExpanded] = useState(false);
-  const [typographyExpanded, setTypographyExpanded] = useState(false);
+  const [appearanceExpanded, setAppearanceExpanded] = useState(true);
+  const [typographyExpanded, setTypographyExpanded] = useState(true);
   const isSuperAdmin = activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
 
   // Profile Photo state
@@ -653,7 +653,7 @@ export function UserSettingsView({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
             <button
               type="button"
               onClick={() => {
@@ -691,7 +691,7 @@ export function UserSettingsView({
                   id="settings-blue-menu-card"
                   role="menu"
                   aria-label="Settings Menu"
-                  className="absolute top-full right-0 z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-blue-500 bg-blue-700 p-3 text-white shadow-2xl dark:border-blue-600 dark:bg-blue-900"
+                  className="fixed inset-x-3 top-20 z-50 max-h-[calc(100dvh-6rem)] w-auto rounded-xl border border-blue-500 bg-blue-700 p-3 text-white shadow-2xl sm:absolute sm:inset-x-auto sm:top-full sm:right-0 sm:mt-2 sm:max-h-[75vh] sm:w-80 dark:border-blue-600 dark:bg-blue-900"
                 >
                   <div className="flex items-center justify-between gap-2 border-b border-blue-500/60 pb-2.5 dark:border-blue-700/80">
                     <div className="flex min-w-0 items-center gap-2">
@@ -719,7 +719,7 @@ export function UserSettingsView({
 
                   <nav
                     aria-label="Settings Menu Options"
-                    className="mt-2.5 max-h-[68vh] space-y-1 overflow-y-auto pr-0.5"
+                    className="mt-2.5 max-h-[calc(100dvh-11rem)] space-y-1 overflow-y-auto pr-0.5 sm:max-h-[62vh]"
                   >
                     {settingsMenuItems.map((item) => {
                       const Icon = item.icon;
@@ -783,26 +783,68 @@ export function UserSettingsView({
         </div>
       </section>
 
+      {/* Responsive Quick-Section Switcher Bar (Always accessible on phones, tablets & desktop) */}
+      <nav
+        aria-label="Settings Sections"
+        className="w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="flex w-max min-w-full items-center gap-1.5 sm:w-full sm:flex-wrap">
+          {settingsMenuItems.map((item) => {
+            const Icon = item.icon;
+            const isSelected = selectedSection === item.id;
+            return (
+              <button
+                key={`quick-tab-${item.id}`}
+                type="button"
+                onClick={() => handleSelectMenuItem(item)}
+                aria-current={isSelected ? 'page' : undefined}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  isSelected
+                    ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+                {item.statusPill && (
+                  <span
+                    className={`rounded px-1 py-0.2 text-[10px] font-bold ${
+                      isSelected
+                        ? 'bg-white/20 text-white'
+                        : teamChatEnabled
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {item.statusPill}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       {/* Main Settings Content Canvas */}
       {selectedSection !== null && (
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-5 sm:space-y-6">
         {/* 1. Appearance & Theme */}
         {selectedSection === 'appearance' && (
           <section
             id="settings-section-appearance"
             aria-label="Appearance and Theme"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div
               className={`flex flex-wrap items-center justify-between gap-2 ${
                 appearanceExpanded ? 'border-b border-slate-100 pb-4 dark:border-slate-800' : ''
               }`}
             >
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
                   {isDarkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Appearance &amp; Theme
                   </h2>
@@ -967,18 +1009,18 @@ export function UserSettingsView({
           <section
             id="settings-section-typography"
             aria-label="Typography and Font Style"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div
               className={`flex flex-wrap items-center justify-between gap-2 ${
                 typographyExpanded ? 'border-b border-slate-100 pb-4 dark:border-slate-800' : ''
               }`}
             >
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-600 dark:border-sky-900/60 dark:bg-sky-950/60 dark:text-sky-400">
                   <Type className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Typography &amp; Font Style
                   </h2>
@@ -1097,7 +1139,7 @@ export function UserSettingsView({
                   {preferences.textScale}%
                 </span>
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-2">
+              <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2">
                 {TEXT_SCALE_OPTIONS.map((opt) => {
                   const active = preferences.textScale === opt.id;
                   return (
@@ -1110,15 +1152,15 @@ export function UserSettingsView({
                           `Text scale set to ${opt.label}`,
                         )
                       }
-                      className={`rounded-lg border px-2.5 py-2 text-center transition-colors ${
+                      className={`rounded-lg border px-1.5 py-2 text-center transition-colors sm:px-2.5 ${
                         active
                           ? 'border-slate-900 bg-slate-900 text-white dark:border-indigo-500 dark:bg-indigo-600'
                           : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:bg-slate-800'
                       }`}
                     >
-                      <span className="block text-xs font-bold tabular-nums">{opt.label}</span>
+                      <span className="block text-[11px] font-bold tabular-nums sm:text-xs">{opt.label}</span>
                       <span
-                        className={`block text-[10px] ${
+                        className={`block text-[10px] leading-tight ${
                           active ? 'text-slate-200 dark:text-indigo-100' : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
@@ -1159,14 +1201,14 @@ export function UserSettingsView({
           <section
             id="settings-section-storage"
             aria-label="Cloud Storage and Vault Quota"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-400">
                   <Cloud className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Cloud Storage &amp; Vault Quota
                   </h2>
@@ -1283,14 +1325,14 @@ export function UserSettingsView({
           <section
             id="settings-section-profile"
             aria-label="Profile and Account Security"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
                   <ShieldCheck className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Profile &amp; Account Security
                   </h2>
@@ -1516,7 +1558,7 @@ export function UserSettingsView({
           <section
             id="settings-section-team-chat"
             aria-label="Team Chat Workspace Control"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -1597,7 +1639,7 @@ export function UserSettingsView({
           <section
             id="settings-section-ooo"
             aria-label="Out-of-Office Coverage"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <SettingsOooCoverageCard
               currentUser={currentUser}
@@ -1613,15 +1655,15 @@ export function UserSettingsView({
           <section
             id="settings-section-password"
             aria-label="Change Password"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <form onSubmit={(e) => void handlePasswordSubmit(e)}>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-                <div className="flex items-center gap-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
                     <KeyRound className="h-4 w-4" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                       Change Password
                     </h2>
@@ -1801,14 +1843,14 @@ export function UserSettingsView({
           <section
             id="settings-section-security"
             aria-label="Security and Session Status"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-400">
                   <ShieldCheck className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Security &amp; Session Status
                   </h2>
@@ -1817,7 +1859,7 @@ export function UserSettingsView({
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300">
                   30m Idle Lock Active
                 </span>
@@ -1910,14 +1952,14 @@ export function UserSettingsView({
           <section
             id="settings-section-notifications"
             aria-label="Notifications and Workspace Alerts"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-400">
                   <Bell className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Notifications &amp; Workspace Alerts
                   </h2>
@@ -2031,14 +2073,14 @@ export function UserSettingsView({
           <section
             id="settings-section-regional"
             aria-label="Regional, Weather and Device Info"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-              <div className="flex items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-600 dark:border-sky-900/60 dark:bg-sky-950/60 dark:text-sky-400">
                   <Globe className="h-4 w-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
                     Regional, Weather &amp; Device Info
                   </h2>
@@ -2067,7 +2109,7 @@ export function UserSettingsView({
                   <MapPin className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
                   <span>Default Weather City</span>
                 </label>
-                <div className="mt-1.5 flex gap-2">
+                <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
                   <input
                     id="settings-weather-city"
                     type="text"
@@ -2330,11 +2372,11 @@ function SettingsOooCoverageCard({
   return (
     <form onSubmit={handleSubmit}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-600 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-400">
             <CalendarOff className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
               Out-of-Office (OOO) Coverage Mode
             </h2>
@@ -2541,7 +2583,7 @@ function SettingsFocusDndCard({
         )}
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2">
+      <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2">
         {(
           [
             { id: '30m', label: '30 min' },
@@ -2555,7 +2597,7 @@ function SettingsFocusDndCard({
               key={opt.id}
               type="button"
               onClick={() => onToggleFocusMode(opt.id)}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition-colors sm:px-2.5 sm:text-xs ${
                 isSelected
                   ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
