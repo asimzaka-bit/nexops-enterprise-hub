@@ -166,6 +166,55 @@
   font-family: var(--nexops-font-family, 'Calibri', 'Carlito', 'Segoe UI', sans-serif) !important;
 }
 
+/* 4 Corporate Theme Combinations — Cards & Accents Only (Steady Main Background) */
+html[data-workspace-active='true'][data-corporate-theme='executive_navy'] main .rounded-xl.bg-white.border-slate-200:not(.nexops-theme-preview-card),
+html[data-workspace-active='true'][data-corporate-theme='executive_navy'] main .rounded-2xl.bg-white.border-slate-200:not(.nexops-theme-preview-card) {
+  background-color: #f7fafc;
+  border-color: #dce5f0;
+}
+
+html.dark[data-workspace-active='true'][data-corporate-theme='executive_navy'] main .rounded-xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card),
+html.dark[data-workspace-active='true'][data-corporate-theme='executive_navy'] main .rounded-2xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card) {
+  background-color: #0f172a;
+  border-color: #1e293b;
+}
+
+html[data-workspace-active='true'][data-corporate-theme='corporate_charcoal'] main .rounded-xl.bg-white.border-slate-200:not(.nexops-theme-preview-card),
+html[data-workspace-active='true'][data-corporate-theme='corporate_charcoal'] main .rounded-2xl.bg-white.border-slate-200:not(.nexops-theme-preview-card) {
+  background-color: #ffffff;
+  border-color: #c7d6e6;
+}
+
+html.dark[data-workspace-active='true'][data-corporate-theme='corporate_charcoal'] main .rounded-xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card),
+html.dark[data-workspace-active='true'][data-corporate-theme='corporate_charcoal'] main .rounded-2xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card) {
+  background-color: #141820;
+  border-color: #2a394c;
+}
+
+html[data-workspace-active='true'][data-corporate-theme='boardroom_indigo'] main .rounded-xl.bg-white.border-slate-200:not(.nexops-theme-preview-card),
+html[data-workspace-active='true'][data-corporate-theme='boardroom_indigo'] main .rounded-2xl.bg-white.border-slate-200:not(.nexops-theme-preview-card) {
+  background-color: #f8faff;
+  border-color: #dce2f5;
+}
+
+html.dark[data-workspace-active='true'][data-corporate-theme='boardroom_indigo'] main .rounded-xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card),
+html.dark[data-workspace-active='true'][data-corporate-theme='boardroom_indigo'] main .rounded-2xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card) {
+  background-color: #11162b;
+  border-color: #252d52;
+}
+
+html[data-workspace-active='true'][data-corporate-theme='enterprise_forest'] main .rounded-xl.bg-white.border-slate-200:not(.nexops-theme-preview-card),
+html[data-workspace-active='true'][data-corporate-theme='enterprise_forest'] main .rounded-2xl.bg-white.border-slate-200:not(.nexops-theme-preview-card) {
+  background-color: #faf9f6;
+  border-color: #e2dfd7;
+}
+
+html.dark[data-workspace-active='true'][data-corporate-theme='enterprise_forest'] main .rounded-xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card),
+html.dark[data-workspace-active='true'][data-corporate-theme='enterprise_forest'] main .rounded-2xl.dark\:bg-slate-900.dark\:border-slate-800:not(.nexops-theme-preview-card) {
+  background-color: #121c1a;
+  border-color: #233833;
+}
+
 /* Automatic Breakpoint-Driven Self-Adjustment Rules */
 html[data-breakpoint='xs'] main {
   overflow-wrap: break-word;
@@ -323,6 +372,7 @@ html[data-density='comfortable'] main table td {
     --nexops-text-scale: 1 !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
     height: auto !important;
     min-height: 0 !important;

@@ -650,6 +650,12 @@ export interface FormStudioContent {
 
 export type ThemePreference = 'system' | 'light' | 'dark';
 
+export type CorporateThemeCombo =
+  | 'executive_navy'
+  | 'corporate_charcoal'
+  | 'boardroom_indigo'
+  | 'enterprise_forest';
+
 export type CalendarEventType = 'Meeting' | 'Deadline' | 'Reminder' | 'Leave';
 
 export interface CalendarEvent {
@@ -1181,6 +1187,7 @@ export interface UserPreferences {
   density: InterfaceDensity;
   fontStyle: FontStyleOption;
   textScale: TextScaleOption;
+  corporateTheme: CorporateThemeCombo;
   teamChatAlerts: boolean;
   mailNotifications: boolean;
   approvalLeaveAlerts: boolean;
@@ -1196,6 +1203,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   density: 'standard',
   fontStyle: 'calibri',
   textScale: '100',
+  corporateTheme: 'executive_navy',
   teamChatAlerts: true,
   mailNotifications: true,
   approvalLeaveAlerts: true,

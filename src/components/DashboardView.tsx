@@ -29,6 +29,7 @@ import {
   AttendanceLog,
   CompanyAnnouncement,
   CompanyProject,
+  CorporateThemeCombo,
   DEFAULT_SLA_POLICY,
   DocumentVaultItem,
   LeaveRequest,
@@ -137,6 +138,7 @@ interface DashboardViewProps {
   weatherUnit?: 'C' | 'F';
   timeFormat?: '12h' | '24h';
   timezone?: string;
+  corporateTheme?: CorporateThemeCombo;
 }
 
 function LiveClockLabel({
@@ -184,6 +186,115 @@ const STATUS_ORDER: { status: RequestStatus; barColor: string }[] = [
   { status: 'Draft', barColor: 'bg-slate-400' },
   { status: 'Rejected', barColor: 'bg-rose-800' },
 ];
+
+const DASHBOARD_THEME_MAP: Record<
+  CorporateThemeCombo,
+  {
+    bannerShell: string;
+    bannerDividerTop: string;
+    salutationText: string;
+    dotText: string;
+    clockIcon: string;
+    metaText: string;
+    metaAccent: string;
+    onlineCount: string;
+    onlineTotal: string;
+    verticalDivider: string;
+    actionBtn: string;
+    mailIcon: string;
+    mailBadge: string;
+    chatIcon: string;
+    brandBadge: string;
+    brandSubtext: string;
+    kpiCardAccent: string;
+    kpiCardHover: string;
+  }
+> = {
+  executive_navy: {
+    bannerShell: 'border-[#1E293B] bg-[#0F172A] text-white shadow-sm',
+    bannerDividerTop: 'border-white/10',
+    salutationText: 'text-sky-300',
+    dotText: 'text-slate-500',
+    clockIcon: 'text-sky-300/80',
+    metaText: 'text-slate-300',
+    metaAccent: 'text-white',
+    onlineCount: 'text-slate-100',
+    onlineTotal: 'text-slate-400',
+    verticalDivider: 'bg-white/15',
+    actionBtn:
+      'border-white/15 bg-white/10 text-white hover:border-white/25 hover:bg-white/15 focus-visible:outline-sky-400',
+    mailIcon: 'text-sky-300',
+    mailBadge: 'bg-sky-400 text-slate-950',
+    chatIcon: 'text-emerald-300',
+    brandBadge: 'border-white/15 bg-slate-950/60 text-white',
+    brandSubtext: 'text-slate-300',
+    kpiCardAccent: 'border-t-2 border-t-[#1E3A8A] dark:border-t-sky-400',
+    kpiCardHover: 'hover:border-sky-200 dark:hover:border-sky-800/70',
+  },
+  corporate_charcoal: {
+    bannerShell: 'border-[#2C3440] bg-[#1F242D] text-white shadow-sm',
+    bannerDividerTop: 'border-white/10',
+    salutationText: 'text-[#93C5FD]',
+    dotText: 'text-slate-500',
+    clockIcon: 'text-[#93C5FD]/80',
+    metaText: 'text-slate-300',
+    metaAccent: 'text-white',
+    onlineCount: 'text-slate-100',
+    onlineTotal: 'text-slate-400',
+    verticalDivider: 'bg-white/15',
+    actionBtn:
+      'border-[#3A4A5E] bg-[#28313E] text-white hover:border-[#4B6380] hover:bg-[#313D4D] focus-visible:outline-[#60A5FA]',
+    mailIcon: 'text-[#93C5FD]',
+    mailBadge: 'bg-[#3B6E9C] text-white',
+    chatIcon: 'text-emerald-300',
+    brandBadge: 'border-[#3A4A5E] bg-[#141820]/80 text-white',
+    brandSubtext: 'text-slate-300',
+    kpiCardAccent: 'border-t-2 border-t-[#3B6E9C] dark:border-t-[#60A5FA]',
+    kpiCardHover: 'hover:border-[#93C5FD]/60 dark:hover:border-[#3B6E9C]/70',
+  },
+  boardroom_indigo: {
+    bannerShell: 'border-[#2B336B] bg-[#1E244D] text-white shadow-sm',
+    bannerDividerTop: 'border-indigo-200/15',
+    salutationText: 'text-indigo-200',
+    dotText: 'text-indigo-300/60',
+    clockIcon: 'text-indigo-200/80',
+    metaText: 'text-indigo-100/85',
+    metaAccent: 'text-white',
+    onlineCount: 'text-white',
+    onlineTotal: 'text-indigo-200/75',
+    verticalDivider: 'bg-indigo-200/20',
+    actionBtn:
+      'border-indigo-300/20 bg-indigo-950/50 text-white hover:border-indigo-300/35 hover:bg-indigo-900/60 focus-visible:outline-indigo-300',
+    mailIcon: 'text-indigo-200',
+    mailBadge: 'bg-indigo-400 text-slate-950',
+    chatIcon: 'text-emerald-300',
+    brandBadge: 'border-indigo-300/20 bg-[#11162B]/80 text-white',
+    brandSubtext: 'text-indigo-200',
+    kpiCardAccent: 'border-t-2 border-t-[#3730A3] dark:border-t-indigo-400',
+    kpiCardHover: 'hover:border-indigo-200 dark:hover:border-indigo-800/80',
+  },
+  enterprise_forest: {
+    bannerShell: 'border-[#23433B] bg-[#152E28] text-white shadow-sm',
+    bannerDividerTop: 'border-emerald-200/15',
+    salutationText: 'text-emerald-200',
+    dotText: 'text-emerald-300/60',
+    clockIcon: 'text-emerald-200/80',
+    metaText: 'text-emerald-100/85',
+    metaAccent: 'text-white',
+    onlineCount: 'text-white',
+    onlineTotal: 'text-emerald-200/75',
+    verticalDivider: 'bg-emerald-200/20',
+    actionBtn:
+      'border-emerald-300/20 bg-[#1B3A32] text-white hover:border-emerald-300/35 hover:bg-[#21473E] focus-visible:outline-emerald-300',
+    mailIcon: 'text-emerald-200',
+    mailBadge: 'bg-emerald-400 text-slate-950',
+    chatIcon: 'text-emerald-300',
+    brandBadge: 'border-emerald-300/20 bg-[#0E201C]/80 text-white',
+    brandSubtext: 'text-emerald-200',
+    kpiCardAccent: 'border-t-2 border-t-[#1F5C4E] dark:border-t-emerald-400',
+    kpiCardHover: 'hover:border-emerald-200 dark:hover:border-emerald-800/80',
+  },
+};
 
 export function DashboardView({
   companyName,
@@ -233,7 +344,9 @@ export function DashboardView({
   weatherUnit = 'C',
   timeFormat = '12h',
   timezone,
+  corporateTheme = 'executive_navy',
 }: DashboardViewProps) {
+  const dashTheme = DASHBOARD_THEME_MAP[corporateTheme] ?? DASHBOARD_THEME_MAP.executive_navy;
   const isAdmin = activeRole === 'Admin';
   const isNoticeAdmin = isAdmin && isSuperAdminEmail(currentUser.email);
   const todayStr = getTodayDateString();
@@ -811,7 +924,7 @@ export function DashboardView({
       {/* Horizontal Top Greeting & Workspace Quick-Comms Banner */}
       <section
         aria-label="Personalized Workspace Banner"
-        className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white px-4 py-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900 sm:px-6 sm:py-5 xl:flex-row xl:items-center"
+        className={`flex min-w-0 flex-col justify-between gap-4 rounded-xl border px-4 py-4 transition-colors sm:px-6 sm:py-5 xl:flex-row xl:items-center ${dashTheme.bannerShell}`}
       >
         {/* Left: User Avatar, Time-of-Day Greeting, Live Time, Name & Workspace/Department Context */}
         <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
@@ -822,40 +935,40 @@ export function DashboardView({
             roundedClass="rounded-full"
           />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span className="font-semibold text-[#0F172A] dark:text-indigo-300">
+            <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium ${dashTheme.metaText}`}>
+              <span className={`font-semibold ${dashTheme.salutationText}`}>
                 {greeting.salutation}
               </span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+              <span aria-hidden="true" className={dashTheme.dotText}>
                 ·
               </span>
-              <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
-                <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+              <span className={`inline-flex items-center gap-1 ${dashTheme.metaAccent}`}>
+                <Clock className={`h-3.5 w-3.5 ${dashTheme.clockIcon}`} aria-hidden="true" />
                 <LiveClockLabel timeFormat={timeFormat} timezone={timezone} />
               </span>
-              <span aria-hidden="true" className="hidden text-slate-300 sm:inline dark:text-slate-600">
+              <span aria-hidden="true" className={`hidden sm:inline ${dashTheme.dotText}`}>
                 ·
               </span>
               <span className="hidden sm:inline">{localDateLabel}</span>
             </div>
 
-            <h2 className="mt-0.5 break-words font-display text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
+            <h2 className="mt-0.5 break-words font-display text-lg font-bold tracking-tight text-white sm:text-xl">
               {currentUser.name}
             </h2>
 
-            <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-semibold text-slate-700 dark:text-slate-200">{companyName}</span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+            <p className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${dashTheme.metaText}`}>
+              <span className={`font-semibold ${dashTheme.metaAccent}`}>{companyName}</span>
+              <span aria-hidden="true" className={dashTheme.dotText}>
                 ·
               </span>
               <span>{currentUser.department}</span>
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+              <span aria-hidden="true" className={dashTheme.dotText}>
                 ·
               </span>
-              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+              <span className={`font-mono tabular-nums ${dashTheme.metaAccent}`}>
                 {currentUser.employeeId}
               </span>
-              <span aria-hidden="true" className="text-slate-300 sm:hidden dark:text-slate-600">
+              <span aria-hidden="true" className={`sm:hidden ${dashTheme.dotText}`}>
                 ·
               </span>
               <span className="sm:hidden">{localDateLabel}</span>
@@ -864,7 +977,9 @@ export function DashboardView({
         </div>
 
         {/* Right: Online Status/Count, Email & Chat Quick Actions, and Workspace Brand Badge */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 xl:justify-end xl:border-t-0 xl:pt-0 dark:border-slate-800">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 border-t pt-3 xl:justify-end xl:border-t-0 xl:pt-0 ${dashTheme.bannerDividerTop}`}
+        >
           {/* Online Status & Team Count */}
           <div className="flex flex-wrap items-center gap-2.5">
             <PresenceBadge
@@ -876,9 +991,9 @@ export function DashboardView({
                 recentlyOfflineKeys,
               )}
             />
-            <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+            <span className={`font-mono text-xs font-semibold tabular-nums ${dashTheme.onlineCount}`}>
               {onlineMembersCount} Online
-              <span className="text-slate-400 dark:text-slate-500">
+              <span className={dashTheme.onlineTotal}>
                 {' '}
                 / {activeDirectoryWithPresence.length}
               </span>
@@ -887,7 +1002,7 @@ export function DashboardView({
 
           <span
             aria-hidden="true"
-            className="hidden h-7 w-px bg-slate-200 sm:inline-block dark:bg-slate-800"
+            className={`hidden h-7 w-px sm:inline-block ${dashTheme.verticalDivider}`}
           />
 
           {/* Quick Action Icons: Email & Chat (Chat gated on global Super-Admin toggle) */}
@@ -903,12 +1018,14 @@ export function DashboardView({
                   ? `Open Enterprise Mail (${unreadMailCount} unread)`
                   : 'Open Enterprise Mail'
               }
-              className="relative inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+              className={`relative inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 ${dashTheme.actionBtn}`}
             >
-              <Mail className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
+              <Mail className={`h-4 w-4 shrink-0 ${dashTheme.mailIcon}`} aria-hidden="true" />
               <span className="hidden sm:inline">Email</span>
               {unreadMailCount > 0 && (
-                <span className="rounded bg-[#0F172A] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums dark:bg-indigo-600">
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${dashTheme.mailBadge}`}
+                >
                   {unreadMailCount}
                 </span>
               )}
@@ -926,10 +1043,10 @@ export function DashboardView({
                     ? `Open Live Team Chat (${unreadChatCount} unread)`
                     : 'Open Live Team Chat'
                 }
-                className="relative inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+                className={`relative inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-2 ${dashTheme.actionBtn}`}
               >
                 <MessageSquare
-                  className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400"
+                  className={`h-4 w-4 shrink-0 ${dashTheme.chatIcon}`}
                   aria-hidden="true"
                 />
                 <span className="hidden sm:inline">Chat</span>
@@ -943,13 +1060,15 @@ export function DashboardView({
           </div>
 
           {/* Workspace Brand Badge on Far Right */}
-          <div className="hidden items-center gap-2.5 rounded-xl border border-slate-800/80 bg-[#0F172A] px-3.5 py-2 text-white sm:flex dark:border-slate-700">
+          <div
+            className={`hidden items-center gap-2.5 rounded-xl border px-3.5 py-2 sm:flex ${dashTheme.brandBadge}`}
+          >
             <NexOpsLogo size={30} surface="dark" title={companyName} />
             <div className="min-w-0 leading-tight">
               <p className="truncate text-xs font-bold tracking-tight text-white">
                 NexOps Hub
               </p>
-              <p className="truncate text-[10px] text-slate-300">
+              <p className={`truncate text-[10px] ${dashTheme.brandSubtext}`}>
                 Enterprise Operations
               </p>
             </div>
@@ -1127,7 +1246,7 @@ export function DashboardView({
               key={kpi.label}
               type="button"
               onClick={kpi.onClick}
-              className="group flex min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-slate-300 hover:bg-slate-50/40 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:p-5 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/50"
+              className={`group flex min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:bg-slate-50/40 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:p-5 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/50 ${dashTheme.kpiCardAccent} ${dashTheme.kpiCardHover}`}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{kpi.label}</span>

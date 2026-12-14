@@ -35,11 +35,9 @@ import {
   Search,
   Settings,
   Share2,
-  Shield,
   ShieldCheck,
   Sun,
   Trash2,
-  User,
   Users,
   X,
   XCircle,
@@ -51,6 +49,7 @@ import {
   AuditEvent,
   CalendarEvent,
   CompanyAnnouncement,
+  CorporateThemeCombo,
   DEFAULT_SLA_POLICY,
   Department,
   DocumentVaultItem,
@@ -71,6 +70,7 @@ import {
 import {
   buildShareableAppUrl,
   copyTextToClipboard,
+  CORPORATE_THEME_COMBOS,
   formatDateTime,
   formatOooWindow,
   getFocusRemainingLabel,
@@ -82,10 +82,11 @@ import {
   isRequestPendingOver24h,
   isSuperAdminEmail,
   maskSensitiveIdentifiers,
+  normalizeCorporateThemeCombo,
   resolveLivePresenceOverride,
   sanitizeUserFacingErrorText,
 } from '../utils/storage';
-import type { ViewportInfo } from '../hooks/useViewport';
+import { useContainerSize, type ViewportInfo } from '../hooks/useViewport';
 import {
   GmailColorIcon,
   GoogleDocsColorIcon,
@@ -147,6 +148,8 @@ interface TopBarProps {
   themePreference?: ThemePreference;
   onToggleDarkMode: () => void;
   onSetThemePreference?: (pref: ThemePreference) => void;
+  corporateTheme?: CorporateThemeCombo;
+  onSelectCorporateTheme?: (theme: CorporateThemeCombo) => void;
   focusMode?: FocusModeState;
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
@@ -188,93 +191,118 @@ const WORKSPACE_LAUNCHER_ITEMS: {
   },
 ];
 
-const SECTION_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
+const SECTION_TITLES: Record<
+  NavSection,
+  { title: string; compactTitle: string; subtitle: string }
+> = {
   dashboard: {
     title: 'Executive KPI Dashboard',
+    compactTitle: 'Executive KPIs',
     subtitle: 'Operational throughput, QA compliance & bottleneck visibility',
   },
   requests: {
     title: 'Requests & Workflow Queue',
+    compactTitle: 'Requests Queue',
     subtitle: 'Manage submissions, QA checklists & multi-stage approvals',
   },
   projects: {
     title: 'Projects & Clients Directory',
+    compactTitle: 'Projects & Clients',
     subtitle: 'Manage active engagements, client/vendor programs & budget hours',
   },
   assets: {
     title: 'Assets & Inventory Management',
+    compactTitle: 'Assets & Inventory',
     subtitle: 'Track company hardware, software licenses, custody transfers & maintenance logs',
   },
   sops: {
     title: 'Corporate SOP & Knowledge Vault',
+    compactTitle: 'SOP & Policy Vault',
     subtitle: 'Standard operating procedures, QA guidelines, HR policies & compliance sign-off',
   },
   vault: {
     title: 'Department Document Vault',
+    compactTitle: 'Document Vault',
     subtitle: 'Centralized repository for HR policies, SOPs, finance files & client contracts',
   },
   leaves: {
     title: 'Staff Attendance & Leave Management',
+    compactTitle: 'Attendance & Leaves',
     subtitle: 'Daily clock-in/clock-out attendance logs, shift hours & leave approvals',
   },
   meetings: {
     title: 'Meetings & Action Items (MoM)',
+    compactTitle: 'Meetings & MoM',
     subtitle: 'Executive summaries, recorded decisions & 1-click request conversion',
   },
   calendar: {
     title: 'Enterprise Calendar',
+    compactTitle: 'Calendar',
     subtitle: 'Monthly & weekly schedule, milestones, MoM sessions & leave visibility',
   },
   holiday_calendar: {
     title: 'Holiday Calendar',
+    compactTitle: 'Holiday Calendar',
     subtitle: 'NexOps 2026 official corporate holidays, day counts & observance notes',
   },
   our_people: {
     title: 'Our People',
+    compactTitle: 'Our People',
     subtitle: 'Employee directory, reporting hierarchy & team profiles',
   },
   trips: {
     title: 'Trip Request',
+    compactTitle: 'Trip Request',
     subtitle: 'Official transport scheduling, route details & line manager approvals',
   },
   org_chart: {
     title: 'Visual Org Chart & Reporting Line',
+    compactTitle: 'Visual Org Chart',
     subtitle: 'Visual hierarchy, department leads, live presence & OOO coverage',
   },
   focus_mode: {
     title: 'Focus Mode & Snooze Summary',
+    compactTitle: 'Focus Mode',
     subtitle: 'Do-Not-Disturb focus timers, snoozed alerts & catch-up queue',
   },
   sla_tracker: {
     title: 'SLA & Deadline Tracker',
+    compactTitle: 'SLA & Deadlines',
     subtitle: 'Live SLA compliance countdowns across Requests, MoM & Vault',
   },
   ooo_coverage: {
     title: 'Out-of-Office (OOO) Coverage',
+    compactTitle: 'OOO Coverage',
     subtitle: 'Away windows, backup approval delegates & auto-reassigned workflows',
   },
   bottleneck_radar: {
     title: 'Bottleneck Radar',
+    compactTitle: 'Bottleneck Radar',
     subtitle: 'Super Admin queue congestion, overdue hotspots & OOO coverage gaps',
   },
   mailchat: {
     title: 'Mail & Chat Hub',
+    compactTitle: 'Mail & Chat',
     subtitle: 'Corporate inbox, real-time team chat & instant Google Meet calls',
   },
   workspace: {
     title: 'Workspace Tools',
+    compactTitle: 'Workspace Tools',
     subtitle: 'Integrated Gmail corporate client, Google Docs, Google Sheets & Google Forms',
   },
   audit: {
     title: 'Activity Audit Trail & Security Logs',
+    compactTitle: 'Audit Trail',
     subtitle: 'Admin-only ledger of user actions, security changes & CSV compliance exports',
   },
   user_settings: {
     title: 'Settings',
+    compactTitle: 'Settings',
     subtitle: 'Appearance, typography, cloud storage quota, notifications & account security',
   },
   settings: {
     title: 'Team & Department Settings',
+    compactTitle: 'Admin Settings',
     subtitle: 'RBAC directory, permission matrix, cloud health diagnostics & workspace controls',
   },
 };
@@ -345,6 +373,8 @@ export function TopBar({
   themePreference = 'system',
   onToggleDarkMode,
   onSetThemePreference,
+  corporateTheme = 'executive_navy',
+  onSelectCorporateTheme,
   focusMode,
   onToggleFocusMode,
   onClearFocusCatchUp,
@@ -422,6 +452,8 @@ export function TopBar({
   const [commandQuery, setCommandQuery] = useState(globalSearch);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
 
+  const headerRef = useRef<HTMLElement>(null);
+  const { width: measuredHeaderWidth } = useContainerSize(headerRef);
   const notifRef = useRef<HTMLDivElement>(null);
   const notifMenuRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -609,6 +641,7 @@ export function TopBar({
     activeSection === 'mailchat' && !teamChatEnabled
       ? {
           title: 'Enterprise Mail',
+          compactTitle: 'Enterprise Mail',
           subtitle: 'Corporate inbox, attachments, compose & Google Meet calls',
         }
       : SECTION_TITLES[activeSection];
@@ -998,16 +1031,6 @@ export function TopBar({
     } else if (e.key === 'Escape') {
       closeCommandPalette();
     }
-  };
-
-  const getRoleIcon = (role: Role) => {
-    if (role === 'Admin')
-      return <Shield className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />;
-    if (role === 'Editor')
-      return (
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-      );
-    return <User className="h-3.5 w-3.5 shrink-0 text-slate-600 dark:text-slate-300" />;
   };
 
   const renderCommandResultsBody = () => {
@@ -1599,13 +1622,28 @@ export function TopBar({
 
   const isCompactMobile = viewport ? viewport.isMobile : false;
   const isXsMobile = viewport ? viewport.isXs : false;
+  const fallbackHeaderWidth = viewport
+    ? viewport.isDesktop
+      ? Math.max(680, viewport.width - 256)
+      : viewport.width
+    : 1024;
+  const effectiveHeaderWidth =
+    measuredHeaderWidth > 0 ? measuredHeaderWidth : fallbackHeaderWidth;
+  const isUltraWideHeader = effectiveHeaderWidth >= 1180;
+  const isWideHeader = effectiveHeaderWidth >= 940;
+  const headerTitleText =
+    (effectiveHeaderWidth < 520 ? sectionMeta.compactTitle : sectionMeta.title) ||
+    'NexOps Enterprise Hub';
 
   return (
     <>
-    <header className="gpu-accelerated sticky top-0 z-40 w-full max-w-full border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95">
-      <div className="mx-auto flex h-16 w-full min-w-0 max-w-[1680px] items-center justify-between gap-1.5 px-2.5 sm:gap-2.5 sm:px-5 lg:px-6 2xl:px-8">
-        {/* Left: Mobile/Tablet Menu + Breadcrumb / Page Title */}
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 pr-1 sm:gap-2.5">
+    <header
+      ref={headerRef}
+      className="gpu-accelerated sticky top-0 z-40 w-full max-w-full border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95"
+    >
+      <div className="mx-auto flex h-16 w-full min-w-0 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:gap-3 sm:px-5 lg:px-6 2xl:px-8">
+        {/* Left: Mobile/Tablet Menu + Clean Active Module / Workspace Title (Never user name/initial) */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 pr-1 sm:gap-2.5">
           <button
             type="button"
             onClick={onOpenMobileMenu}
@@ -1615,19 +1653,21 @@ export function TopBar({
             <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate font-display text-sm font-bold text-slate-900 sm:text-base lg:text-lg dark:text-slate-100">
-              {sectionMeta.title}
+            <h1
+              title={sectionMeta.title}
+              className="truncate font-display text-sm font-bold tracking-tight text-slate-900 sm:text-base lg:text-[17px] dark:text-slate-100"
+            >
+              {headerTitleText}
             </h1>
-            <p className="hidden truncate text-xs text-slate-500 2xl:block dark:text-slate-400">
-              {sectionMeta.subtitle}
-            </p>
           </div>
         </div>
 
         {/* Center: Live Instant Jump Search (Tablet/Desktop) */}
         <div
           ref={desktopSearchRef}
-          className="relative z-40 hidden shrink-0 md:block md:w-44 lg:w-48 xl:w-52 2xl:w-64"
+          className={`relative z-40 hidden shrink-0 md:block ${
+            isUltraWideHeader ? 'w-52' : isWideHeader ? 'w-44' : 'w-40'
+          }`}
         >
           <div className="flex h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 transition-colors focus-within:border-indigo-500 focus-within:bg-white dark:border-slate-700 dark:bg-slate-950 dark:focus-within:border-indigo-400 dark:focus-within:bg-slate-900">
             <Search className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
@@ -1681,8 +1721,8 @@ export function TopBar({
           )}
         </div>
 
-        {/* Right: DB Connection Pill + Refresh, Mobile Search, Workspace, Role, New Request, Theme Toggle, Bell, Profile */}
-        <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5 xl:gap-2">
+        {/* Right: DB Connection Status + Refresh, Mobile Search, Workspace, New Request, Theme Toggle, Bell, Profile */}
+        <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-1.5">
           {/* Live Database Connection Status & Always-Visible Refresh Button */}
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {lastSyncError ? (
@@ -1698,11 +1738,12 @@ export function TopBar({
                   aria-expanded={syncWarnOpen}
                   aria-label="Cloud sync notice — view details or retry"
                   title={`Cloud Sync Notice: ${sanitizeUserFacingErrorText(lastSyncError)}`}
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 text-xs font-semibold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-100 xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950/80"
+                  className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-amber-300/80 bg-amber-50 text-xs font-semibold whitespace-nowrap text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950/80 ${
+                    isUltraWideHeader ? 'px-2.5' : 'w-8'
+                  }`}
                 >
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span className="hidden 2xl:inline">Sync Notice</span>
-                  <span className="hidden xl:inline 2xl:hidden">Sync Notice</span>
+                  {isUltraWideHeader && <span>Sync Notice</span>}
                 </button>
                 {syncWarnOpen && (
                   <div
@@ -1770,7 +1811,9 @@ export function TopBar({
                     ? 'Connected to live cloud sync'
                     : 'Local workspace storage active'
                 }
-                className={`hidden shrink-0 items-center gap-1.5 rounded-md border text-xs font-semibold whitespace-nowrap md:inline-flex md:h-8 md:w-8 md:justify-center xl:h-auto xl:w-auto xl:px-2 xl:py-1.5 2xl:px-2.5 ${
+                className={`hidden h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border text-xs font-semibold whitespace-nowrap md:inline-flex ${
+                  isUltraWideHeader ? 'px-2.5' : 'w-8'
+                } ${
                   dbConnected
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
                     : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
@@ -1781,12 +1824,9 @@ export function TopBar({
                 ) : (
                   <HardDrive className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
                 )}
-                <span className="hidden 2xl:inline">
-                  {dbConnected ? 'Cloud Connected: Supabase' : 'Offline Storage'}
-                </span>
-                <span className="hidden xl:inline 2xl:hidden">
-                  {dbConnected ? 'Supabase' : 'Offline'}
-                </span>
+                {isUltraWideHeader && (
+                  <span>{dbConnected ? 'Synced' : 'Offline'}</span>
+                )}
               </span>
             )}
 
@@ -1799,12 +1839,14 @@ export function TopBar({
               disabled={isSyncing}
               aria-label="Sync workspace data"
               title={isSyncing ? 'Syncing workspace data...' : 'Sync workspace data'}
-              className="hidden h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60 sm:inline-flex sm:h-9 sm:w-9 md:h-8 md:w-8 2xl:h-8 2xl:w-auto 2xl:px-2.5 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
+              className={`hidden h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60 sm:inline-flex sm:h-9 md:h-8 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white ${
+                isUltraWideHeader ? 'px-2.5' : 'w-8 sm:w-9 md:w-8'
+              }`}
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400 ${isSyncing ? 'animate-spin' : ''}`}
               />
-              <span className="hidden 2xl:inline">{isSyncing ? 'Syncing' : 'Refresh'}</span>
+              {isUltraWideHeader && <span>{isSyncing ? 'Syncing' : 'Refresh'}</span>}
             </button>
           </div>
 
@@ -1829,43 +1871,25 @@ export function TopBar({
                 }}
                 aria-expanded={workspaceMenuOpen}
                 aria-label="Open Workspace Suite (Gmail, Docs, Sheets, Forms)"
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors sm:h-9 sm:w-9 md:h-8 md:w-8 xl:w-auto xl:gap-1.5 xl:px-2.5 ${
+                title="Google Workspace Suite"
+                className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-colors sm:h-9 md:h-8 ${
+                  isWideHeader && !isCompactMobile ? 'px-2.5' : 'w-8 sm:w-9 md:w-8'
+                } ${
                   activeSection === 'workspace' || activeSection === 'mailchat' || workspaceMenuOpen
                     ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/70 dark:bg-indigo-950/60 dark:text-indigo-300'
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white'
                 }`}
               >
                 <Briefcase className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                {!isCompactMobile && <span className="hidden xl:inline">Workspace</span>}
-                <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-slate-400 xl:inline" />
+                {isWideHeader && !isCompactMobile && (
+                  <>
+                    <span>Workspace</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  </>
+                )}
               </button>
             </div>
           )}
-
-          {/* Read-Only Authenticated Role Pill (Strictly from Profile) */}
-          <div
-            title="Permission role assigned by your corporate profile"
-            className="hidden shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium whitespace-nowrap text-slate-800 2xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            {getRoleIcon(activeRole)}
-            <span className="font-semibold whitespace-nowrap text-slate-900 dark:text-slate-100">
-              {isSuperAdmin ? (
-                'Super Admin'
-              ) : activeRole === 'Admin' ? (
-                'Admin'
-              ) : activeRole === 'Editor' ? (
-                <>
-                  <span>Editor</span>
-                  <span className="hidden 2xl:inline"> (Maker-Checker)</span>
-                </>
-              ) : (
-                <>
-                  <span>Viewer</span>
-                  <span className="hidden 2xl:inline"> (Read-Only)</span>
-                </>
-              )}
-            </span>
-          </div>
 
           {/* Primary Create Action (Admin or Editor Maker-Checker) */}
           {(activeRole === 'Admin' || activeRole === 'Editor') && (
@@ -1873,13 +1897,16 @@ export function TopBar({
               type="button"
               onClick={onOpenCreateModal}
               aria-label="New Request"
-              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-indigo-600 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:h-9 sm:gap-1.5 sm:px-2.5 md:h-8 md:px-2.5 xl:px-3 ${
-                isXsMobile ? 'w-8 justify-center px-0' : 'px-2'
+              className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-indigo-600 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-indigo-700 focus-visible:outline-2 focus-visible:outline-indigo-600 sm:h-9 sm:gap-1.5 sm:px-2.5 md:h-8 ${
+                isXsMobile
+                  ? 'w-8 justify-center px-0'
+                  : isWideHeader
+                    ? 'px-3'
+                    : 'px-2 md:px-2.5'
               }`}
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">New Request</span>
-              {!isXsMobile && <span className="xl:hidden">New</span>}
+              {!isXsMobile && <span>{isWideHeader ? 'New Request' : 'New'}</span>}
             </button>
           )}
 
@@ -1953,14 +1980,11 @@ export function TopBar({
                 textClass="text-[10px] sm:text-xs md:text-[10px]"
                 roundedClass="rounded-md"
               />
-              <span className="hidden max-w-[84px] flex-col leading-tight xl:flex 2xl:max-w-[136px]">
-                <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {isUltraWideHeader && (
+                <span className="max-w-[104px] truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                   {currentUser.name}
                 </span>
-                <span className="hidden truncate font-mono text-[10px] text-slate-500 2xl:block dark:text-slate-400">
-                  {currentUser.email}
-                </span>
-              </span>
+              )}
               <ChevronDown className="hidden h-3.5 w-3.5 shrink-0 text-slate-500 sm:inline dark:text-slate-400" />
             </button>
           </div>
@@ -2573,6 +2597,57 @@ export function TopBar({
                   );
                 })}
               </div>
+              {onSelectCorporateTheme && (
+                <div className="mt-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Corporate Combination
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                      {(
+                        CORPORATE_THEME_COMBOS.find(
+                          (c) => c.id === normalizeCorporateThemeCombo(corporateTheme),
+                        ) ?? CORPORATE_THEME_COMBOS[0]
+                      ).shortLabel}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                    {CORPORATE_THEME_COMBOS.map((combo) => {
+                      const active = normalizeCorporateThemeCombo(corporateTheme) === combo.id;
+                      return (
+                        <button
+                          key={`topbar-combo-${combo.id}`}
+                          type="button"
+                          onClick={() => onSelectCorporateTheme(combo.id)}
+                          title={combo.description}
+                          aria-label={`Apply ${combo.name}`}
+                          aria-pressed={active}
+                          className={`flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'border-indigo-600 bg-indigo-50/70 text-slate-900 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-white'
+                              : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span className="flex shrink-0 items-center gap-0.5">
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full ${combo.bannerSwatchClass}`}
+                            />
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full ${combo.menuHighlightClass}`}
+                            />
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">
+                            {combo.shortLabel}
+                          </span>
+                          {active && (
+                            <Check className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

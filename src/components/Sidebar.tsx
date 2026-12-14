@@ -29,6 +29,7 @@ import {
 import type { ReactNode } from 'react';
 import {
   CompanyBrandingConfig,
+  CorporateThemeCombo,
   NavSection,
   Role,
   TeamMember,
@@ -79,8 +80,89 @@ interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
   teamChatEnabled?: boolean;
+  corporateTheme?: CorporateThemeCombo;
   viewport?: ViewportInfo;
 }
+
+const SIDEBAR_THEME_MAP: Record<
+  CorporateThemeCombo,
+  {
+    shell: string;
+    border: string;
+    subDivider: string;
+    activeItem: string;
+    activeBadge: string;
+    hoverItem: string;
+    collapsedDot: string;
+    tooltipBox: string;
+    tooltipBadge: string;
+    subActive: string;
+    subHover: string;
+    footerCard: string;
+    roleAccent: string;
+  }
+> = {
+  executive_navy: {
+    shell: 'bg-[#0F172A] text-slate-100',
+    border: 'border-slate-800',
+    subDivider: 'border-slate-800/80',
+    activeItem: 'bg-[#1E3A8A] text-white ring-1 ring-sky-400/25',
+    activeBadge: 'bg-sky-500/25 text-sky-100',
+    hoverItem: 'text-slate-300 hover:bg-slate-800/85 hover:text-white',
+    collapsedDot: 'bg-sky-400',
+    tooltipBox: 'border-slate-700 bg-slate-900',
+    tooltipBadge: 'bg-[#1E3A8A]',
+    subActive: 'bg-slate-800 text-white font-semibold',
+    subHover: 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200',
+    footerCard: 'border-slate-800 bg-slate-800/60',
+    roleAccent: 'text-sky-300',
+  },
+  corporate_charcoal: {
+    shell: 'bg-[#1A1F26] text-slate-100',
+    border: 'border-[#2C3440]',
+    subDivider: 'border-[#2C3440]/85',
+    activeItem: 'bg-[#2B547E] text-white ring-1 ring-sky-300/25',
+    activeBadge: 'bg-sky-300/20 text-sky-100',
+    hoverItem: 'text-slate-300 hover:bg-[#252C36] hover:text-white',
+    collapsedDot: 'bg-[#60A5FA]',
+    tooltipBox: 'border-[#334155] bg-[#1F242D]',
+    tooltipBadge: 'bg-[#2B547E]',
+    subActive: 'bg-[#252C36] text-white font-semibold',
+    subHover: 'text-slate-400 hover:bg-[#252C36]/75 hover:text-slate-200',
+    footerCard: 'border-[#2C3440] bg-[#232933]/80',
+    roleAccent: 'text-[#93C5FD]',
+  },
+  boardroom_indigo: {
+    shell: 'bg-[#151A38] text-slate-100',
+    border: 'border-[#262E5C]',
+    subDivider: 'border-[#262E5C]/85',
+    activeItem: 'bg-[#3730A3] text-white ring-1 ring-indigo-300/30',
+    activeBadge: 'bg-indigo-400/25 text-indigo-100',
+    hoverItem: 'text-slate-300 hover:bg-[#1F2752] hover:text-white',
+    collapsedDot: 'bg-indigo-300',
+    tooltipBox: 'border-[#323A6E] bg-[#1E244D]',
+    tooltipBadge: 'bg-[#3730A3]',
+    subActive: 'bg-[#1F2752] text-white font-semibold',
+    subHover: 'text-slate-400 hover:bg-[#1F2752]/75 hover:text-slate-200',
+    footerCard: 'border-[#262E5C] bg-[#1D234A]/80',
+    roleAccent: 'text-indigo-200',
+  },
+  enterprise_forest: {
+    shell: 'bg-[#11241F] text-slate-100',
+    border: 'border-[#1E3B34]',
+    subDivider: 'border-[#1E3B34]/85',
+    activeItem: 'bg-[#1F5C4E] text-white ring-1 ring-emerald-300/25',
+    activeBadge: 'bg-emerald-300/20 text-emerald-100',
+    hoverItem: 'text-slate-300 hover:bg-[#19332D] hover:text-white',
+    collapsedDot: 'bg-emerald-300',
+    tooltipBox: 'border-[#2B544A] bg-[#152E28]',
+    tooltipBadge: 'bg-[#1F5C4E]',
+    subActive: 'bg-[#19332D] text-white font-semibold',
+    subHover: 'text-slate-400 hover:bg-[#19332D]/75 hover:text-slate-200',
+    footerCard: 'border-[#1E3B34] bg-[#17302A]/80',
+    roleAccent: 'text-emerald-200',
+  },
+};
 
 const WORKSPACE_SUB_TOOLS: {
   id: WorkspaceToolType;
@@ -143,8 +225,10 @@ export function Sidebar({
   mobileOpen,
   onCloseMobile,
   teamChatEnabled = true,
+  corporateTheme = 'executive_navy',
   viewport,
 }: SidebarProps) {
+  const sidebarTheme = SIDEBAR_THEME_MAP[corporateTheme] ?? SIDEBAR_THEME_MAP.executive_navy;
   const showDesktopFixedSidebar = viewport ? viewport.isDesktop : true;
   const showDrawerMode = viewport ? !viewport.isDesktop : true;
   const isSuperAdmin =
@@ -312,8 +396,8 @@ export function Sidebar({
           isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
         } ${
           isActive
-            ? 'bg-indigo-600 text-white'
-            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            ? sidebarTheme.activeItem
+            : sidebarTheme.hoverItem
         }`}
       >
         <span className={`flex items-center ${isCollapsed ? '' : 'gap-3 truncate'}`}>
@@ -332,8 +416,8 @@ export function Sidebar({
           <span
             className={`ml-2 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
               isActive
-                ? 'bg-indigo-500 text-white'
-                : 'bg-slate-800 text-slate-300'
+                ? sidebarTheme.activeBadge
+                : 'bg-slate-800/80 text-slate-300'
             }`}
           >
             {item.badge}
@@ -341,7 +425,7 @@ export function Sidebar({
         )}
 
         {isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
-          <span className="absolute top-1.5 right-2 h-2 w-2 rounded-full bg-indigo-400" />
+          <span className={`absolute top-1.5 right-2 h-2 w-2 rounded-full ${sidebarTheme.collapsedDot}`} />
         )}
 
         {!isCollapsed && item.adminNotice && (
@@ -355,11 +439,11 @@ export function Sidebar({
         {isCollapsed && (
           <span
             role="tooltip"
-            className="pointer-events-none absolute left-full z-50 ml-3 hidden items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex"
+            className={`pointer-events-none absolute left-full z-50 ml-3 hidden items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex ${sidebarTheme.tooltipBox}`}
           >
             <span>{item.label}</span>
             {typeof item.badge === 'number' && item.badge > 0 && (
-              <span className="rounded bg-indigo-600 px-1.5 py-0.5 font-mono text-[10px]">
+              <span className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${sidebarTheme.tooltipBadge}`}>
                 {item.badge}
               </span>
             )}
@@ -370,10 +454,10 @@ export function Sidebar({
   };
 
   const renderSidebarContent = (isCollapsed: boolean) => (
-    <div className="flex h-full flex-col bg-slate-900 text-slate-100">
+    <div className={`flex h-full flex-col transition-colors ${sidebarTheme.shell}`}>
       {/* Brand Lockup & Collapse Toggle */}
       <div
-        className={`flex h-16 shrink-0 items-center border-b border-slate-800 bg-slate-900 ${
+        className={`flex h-16 shrink-0 items-center border-b ${sidebarTheme.border} ${
           isCollapsed ? 'justify-center gap-1 px-2' : 'justify-between gap-2 px-3.5'
         }`}
       >
@@ -440,7 +524,7 @@ export function Sidebar({
         {coreNavItems.map((item) => renderNavButton(item, isCollapsed))}
 
         {/* Dedicated Operations Intelligence Group */}
-        <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+        <div className={`mt-3 border-t pt-3 space-y-0.5 ${sidebarTheme.subDivider}`}>
           {!isCollapsed && (
             <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
               Operations Intelligence
@@ -450,7 +534,7 @@ export function Sidebar({
         </div>
 
         {/* Dedicated Unified Workspace Section (Gmail, Google Docs, Google Sheets, Google Forms) */}
-        <div className="mt-3 border-t border-slate-800/80 pt-3">
+        <div className={`mt-3 border-t pt-3 ${sidebarTheme.subDivider}`}>
           {!isCollapsed ? (
             <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
               Google Workspace
@@ -465,8 +549,8 @@ export function Sidebar({
               isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
             } ${
               activeSection === 'workspace'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                ? sidebarTheme.activeItem
+                : sidebarTheme.hoverItem
             }`}
           >
             <span className={`flex items-center ${isCollapsed ? '' : 'gap-3 truncate'}`}>
@@ -487,8 +571,8 @@ export function Sidebar({
               <span
                 className={`ml-2 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
                   activeSection === 'workspace'
-                    ? 'bg-indigo-500 text-white'
-                    : 'bg-slate-800 text-slate-300'
+                    ? sidebarTheme.activeBadge
+                    : 'bg-slate-800/80 text-slate-300'
                 }`}
               >
                 {workspaceLinksCount}
@@ -498,7 +582,7 @@ export function Sidebar({
             {isCollapsed && (
               <span
                 role="tooltip"
-                className="pointer-events-none absolute left-full z-50 ml-3 hidden rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex"
+                className={`pointer-events-none absolute left-full z-50 ml-3 hidden rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex ${sidebarTheme.tooltipBox}`}
               >
                 Workspace (Gmail, Docs, Sheets, Forms)
               </span>
@@ -520,8 +604,8 @@ export function Sidebar({
                     isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
                   } ${
                     isToolActive
-                      ? 'bg-slate-800 text-white font-semibold'
-                      : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                      ? sidebarTheme.subActive
+                      : sidebarTheme.subHover
                   }`}
                 >
                   <span className="flex h-4 w-4 shrink-0 items-center justify-center">
@@ -532,7 +616,7 @@ export function Sidebar({
                   {isCollapsed && (
                     <span
                       role="tooltip"
-                      className="pointer-events-none absolute left-full z-50 ml-3 hidden rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex"
+                      className={`pointer-events-none absolute left-full z-50 ml-3 hidden rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap shadow-xl group-hover:flex ${sidebarTheme.tooltipBox}`}
                     >
                       {tool.label}
                     </span>
@@ -544,7 +628,7 @@ export function Sidebar({
         </div>
 
         {/* Preferences & Account Settings (Accessible to all roles on Desktop & Mobile Drawer) */}
-        <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+        <div className={`mt-3 border-t pt-3 space-y-0.5 ${sidebarTheme.subDivider}`}>
           {!isCollapsed && (
             <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
               Preferences
@@ -555,7 +639,7 @@ export function Sidebar({
 
         {/* Super Admin Governance Section */}
         {adminNavItems.length > 0 && (
-          <div className="mt-3 border-t border-slate-800/80 pt-3 space-y-0.5">
+          <div className={`mt-3 border-t pt-3 space-y-0.5 ${sidebarTheme.subDivider}`}>
             {!isCollapsed && (
               <p className="px-3 pb-1 text-[11px] font-semibold tracking-wider text-slate-400">
                 Governance &amp; Admin
@@ -567,7 +651,7 @@ export function Sidebar({
       </nav>
 
       {/* Active Role Summary Footer with Profile Avatar */}
-      <div className={`border-t border-slate-800 ${isCollapsed ? 'p-2.5' : 'p-4'}`}>
+      <div className={`border-t ${sidebarTheme.border} ${isCollapsed ? 'p-2.5' : 'p-4'}`}>
         {isCollapsed ? (
           <div className="group relative flex justify-center">
             <UserAvatar
@@ -580,17 +664,17 @@ export function Sidebar({
             />
             <span
               role="tooltip"
-              className="pointer-events-none absolute bottom-1 left-full z-50 ml-3 hidden rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-left text-xs text-white whitespace-nowrap shadow-xl group-hover:block"
+              className={`pointer-events-none absolute bottom-1 left-full z-50 ml-3 hidden rounded-lg border px-3 py-2 text-left text-xs text-white whitespace-nowrap shadow-xl group-hover:block ${sidebarTheme.tooltipBox}`}
             >
               <span className="block font-semibold">{currentUser.name}</span>
-              <span className="block text-[11px] text-indigo-300">
+              <span className={`block text-[11px] ${sidebarTheme.roleAccent}`}>
                 {currentUser.signOffTitle || activeRole}
               </span>
               <span className="block text-[10px] text-slate-400">{activeRole}</span>
             </span>
           </div>
         ) : (
-          <div className="rounded-lg border border-slate-800 bg-slate-800/60 p-3">
+          <div className={`rounded-lg border p-3 ${sidebarTheme.footerCard}`}>
             <div className="flex items-center gap-2.5">
               <UserAvatar
                 name={currentUser.name}
@@ -612,7 +696,7 @@ export function Sidebar({
                 </p>
               </div>
             </div>
-            <p className="mt-2 truncate text-xs text-indigo-300">
+            <p className={`mt-2 truncate text-xs ${sidebarTheme.roleAccent}`}>
               {currentUser.signOffTitle || activeRole}
             </p>
             <p className="mt-0.5 truncate text-[11px] text-slate-400">{activeRole}</p>
@@ -633,7 +717,7 @@ export function Sidebar({
       {/* Desktop Fixed Collapsible Sidebar (>= 1024px) */}
       {showDesktopFixedSidebar && (
         <aside
-          className={`gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r lg:border-slate-800 transition-all duration-200 ease-in-out ${
+          className={`gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r transition-all duration-200 ease-in-out ${sidebarTheme.border} ${
             collapsed ? 'lg:w-20' : 'lg:w-64'
           }`}
         >
@@ -648,7 +732,7 @@ export function Sidebar({
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
           />
-          <aside className="gpu-accelerated fixed inset-y-0 left-0 z-50 w-72 max-w-[calc(100vw-20px)] border-r border-slate-800 shadow-xl">
+          <aside className={`gpu-accelerated fixed inset-y-0 left-0 z-50 w-72 max-w-[calc(100vw-20px)] border-r shadow-xl ${sidebarTheme.border}`}>
             {renderSidebarContent(false)}
           </aside>
         </div>

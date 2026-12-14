@@ -30,6 +30,7 @@ import {
   Monitor,
   Moon,
   MoreVertical,
+  Palette,
   PenTool,
   RefreshCw,
   RotateCcw,
@@ -67,6 +68,7 @@ import {
 } from '../types/nexops';
 import {
   calculateVaultStorageStats,
+  CORPORATE_THEME_COMBOS,
   evaluatePasswordStrength,
   formatDateTime,
   formatOooWindow,
@@ -75,6 +77,7 @@ import {
   isFocusModeCurrentlyActive,
   isMemberOutOfOfficeActive,
   isSuperAdminEmail,
+  normalizeCorporateThemeCombo,
   resolveFontFamilyCss,
   TEN_GB_BYTES,
   validateStrongPassword,
@@ -314,6 +317,14 @@ export function UserSettingsView({
   useEffect(() => {
     setSignOffTitle(currentUser.signOffTitle || currentUser.title);
   }, [currentUser.signOffTitle, currentUser.title]);
+
+  const activeCorporateTheme = normalizeCorporateThemeCombo(preferences.corporateTheme);
+  const activeCorporateComboMeta = useMemo(
+    () =>
+      CORPORATE_THEME_COMBOS.find((combo) => combo.id === activeCorporateTheme) ??
+      CORPORATE_THEME_COMBOS[0],
+    [activeCorporateTheme],
+  );
 
   const departmentOptions = useMemo(
     () =>
@@ -951,6 +962,126 @@ export function UserSettingsView({
                       <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                         {mode.desc}
                       </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 4 Corporate Theme Combinations (Front Name Section + Menu & Cards Only, Steady Page Background) */}
+            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <Palette className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                    <span>Corporate Theme Combinations</span>
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Styles the front-page name banner, sidebar menu, and content cards while keeping the main workspace background steady
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {activeCorporateComboMeta.shortLabel}
+                  </span>
+                  {activeCorporateTheme !== 'executive_navy' && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePreferences({ corporateTheme: 'executive_navy' })}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Default</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {CORPORATE_THEME_COMBOS.map((combo) => {
+                  const active = activeCorporateTheme === combo.id;
+                  const miniCardClass = isDarkMode ? combo.cardDarkClass : combo.cardLightClass;
+                  return (
+                    <button
+                      key={combo.id}
+                      type="button"
+                      onClick={() => onUpdatePreferences({ corporateTheme: combo.id })}
+                      aria-pressed={active}
+                      className={`nexops-theme-preview-card group flex min-w-0 flex-col rounded-xl border p-3 text-left transition-all ${
+                        active
+                          ? 'border-indigo-600 bg-indigo-50/60 ring-1 ring-indigo-600 dark:border-indigo-400 dark:bg-indigo-950/40 dark:ring-indigo-400'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      {/* Miniature Preview: Menu + Front Name Banner + Content Cards on Steady Canvas */}
+                      <div className="flex h-20 w-full overflow-hidden rounded-lg border border-slate-200/80 bg-slate-50 dark:border-slate-700/80 dark:bg-slate-950">
+                        {/* Mini Sidebar Menu */}
+                        <div
+                          className={`flex w-12 shrink-0 flex-col gap-1.5 p-1.5 ${combo.bannerSwatchClass}`}
+                        >
+                          <div className="h-1.5 w-6 rounded-xs bg-white/30" />
+                          <div className={`h-2.5 w-full rounded-xs ${combo.menuHighlightClass}`} />
+                          <div className="h-1.5 w-7 rounded-xs bg-white/20" />
+                          <div className="h-1.5 w-5 rounded-xs bg-white/15" />
+                        </div>
+
+                        {/* Mini Content Workspace on Steady Canvas */}
+                        <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
+                          {/* Mini Front Name Banner */}
+                          <div
+                            className={`flex items-center justify-between rounded-md px-2 py-1.5 ${combo.bannerSwatchClass}`}
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <span className="h-2.5 w-2.5 rounded-full bg-white/80" />
+                              <span className="h-1.5 w-14 rounded-xs bg-white/90" />
+                            </div>
+                            <span className={`h-1.5 w-5 rounded-xs ${combo.menuHighlightClass}`} />
+                          </div>
+
+                          {/* Mini Content Cards */}
+                          <div className="grid flex-1 grid-cols-2 gap-1.5">
+                            <div
+                              className={`relative overflow-hidden rounded-md border p-1.5 ${miniCardClass}`}
+                            >
+                              <div
+                                className={`mb-1 h-0.5 w-6 rounded-full ${combo.accentBarClass}`}
+                              />
+                              <div className="h-1.5 w-8 rounded-xs bg-slate-400/40 dark:bg-slate-500/40" />
+                            </div>
+                            <div
+                              className={`relative overflow-hidden rounded-md border p-1.5 ${miniCardClass}`}
+                            >
+                              <div
+                                className={`mb-1 h-0.5 w-6 rounded-full ${combo.accentBarClass}`}
+                              />
+                              <div className="h-1.5 w-10 rounded-xs bg-slate-400/40 dark:bg-slate-500/40" />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Title & Description */}
+                      <div className="mt-2.5 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${combo.bannerSwatchClass}`}
+                            />
+                            <span
+                              className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${combo.menuHighlightClass}`}
+                            />
+                            <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                              {combo.name}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                            {combo.description}
+                          </p>
+                        </div>
+                        {active && (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                        )}
+                      </div>
                     </button>
                   );
                 })}

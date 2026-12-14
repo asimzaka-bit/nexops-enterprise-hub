@@ -1518,11 +1518,13 @@ export default function App() {
       welcomeStepPending,
   );
 
-  const applyPostLoginDarkTheme =
+  const applyPostLoginWorkspaceTheme =
     !showLoginScreenGate &&
     authSession?.identityVerified !== false &&
-    !showWelcomeScreen &&
-    isDarkMode;
+    isApprovedUser &&
+    !showWelcomeScreen;
+
+  const applyPostLoginDarkTheme = applyPostLoginWorkspaceTheme && isDarkMode;
 
   const loadingOverlay = (
     <NexOpsLoadingOverlay
@@ -1539,12 +1541,16 @@ export default function App() {
   useEffect(() => {
     try {
       document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
+      document.documentElement.dataset.workspaceActive = applyPostLoginWorkspaceTheme
+        ? 'true'
+        : 'false';
+      applyUserPreferencesToDom(userPreferences);
       localStorage.setItem('nexops_theme_preference_v2', themePreference);
       localStorage.setItem('nexops_theme_v1', applyPostLoginDarkTheme ? 'dark' : 'light');
     } catch {
       // Ignore storage restrictions
     }
-  }, [applyPostLoginDarkTheme, themePreference]);
+  }, [applyPostLoginDarkTheme, applyPostLoginWorkspaceTheme, themePreference, userPreferences]);
 
   const pendingUsersCount = useMemo(
     () =>
@@ -11006,7 +11012,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="nexops-workspace-shell min-h-screen w-full max-w-full overflow-x-clip bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Main App Shell (hidden during window.print() when OfficialReportModal or AttendanceSummaryPrint is open) */}
       <div className={reportModalState.open || attendancePrintModal?.open ? 'no-print' : ''}>
         {/* Fixed Left Sidebar (Desktop >= 1024px) & Slide-Over Drawer (Mobile/Tablet < 1024px) */}
@@ -11043,6 +11049,7 @@ export default function App() {
           mobileOpen={mobileMenuOpen}
           onCloseMobile={() => setMobileMenuOpen(false)}
           teamChatEnabled={isTeamChatEnabled}
+          corporateTheme={userPreferences.corporateTheme}
           viewport={viewport}
         />
 
@@ -11120,6 +11127,10 @@ export default function App() {
             themePreference={themePreference}
             onToggleDarkMode={() => setThemePreference(isDarkMode ? 'light' : 'dark')}
             onSetThemePreference={setThemePreference}
+            corporateTheme={userPreferences.corporateTheme}
+            onSelectCorporateTheme={(theme) =>
+              handleUpdateUserPreferences({ corporateTheme: theme })
+            }
             focusMode={userPreferences.focusMode}
             onToggleFocusMode={handleToggleFocusMode}
             onClearFocusCatchUp={handleClearFocusCatchUp}
@@ -11294,6 +11305,7 @@ export default function App() {
                     weatherUnit={userPreferences.weatherUnit}
                     timeFormat={userPreferences.timeFormat}
                     timezone={userPreferences.timezone}
+                    corporateTheme={userPreferences.corporateTheme}
                   />
                 )}
 

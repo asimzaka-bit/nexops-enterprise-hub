@@ -7,6 +7,7 @@ import {
   CompanyAnnouncement,
   CompanyAsset,
   CorporateMailMessage,
+  CorporateThemeCombo,
   CurrencyCode,
   DEFAULT_FOCUS_MODE,
   DEFAULT_SHIFT_CONFIG,
@@ -1504,6 +1505,79 @@ function getUserPreferencesStorageKey(email?: string | null): string {
   return clean ? `${USER_PREFS_STORAGE_PREFIX}:${clean}` : `${USER_PREFS_STORAGE_PREFIX}:default`;
 }
 
+export interface CorporateThemeOptionMeta {
+  id: CorporateThemeCombo;
+  name: string;
+  shortLabel: string;
+  description: string;
+  bannerSwatchClass: string;
+  menuHighlightClass: string;
+  cardLightClass: string;
+  cardDarkClass: string;
+  accentBarClass: string;
+}
+
+export const CORPORATE_THEME_COMBOS: CorporateThemeOptionMeta[] = [
+  {
+    id: 'executive_navy',
+    name: 'Executive Navy & Ice Slate',
+    shortLabel: 'Executive Navy',
+    description: 'Deep navy name section & active menu with crisp cool-slate cards',
+    bannerSwatchClass: 'bg-[#0F172A]',
+    menuHighlightClass: 'bg-[#1E3A8A]',
+    cardLightClass: 'bg-[#F7FAFC] border-[#DCE5F0]',
+    cardDarkClass: 'bg-[#0F172A] border-[#1E293B]',
+    accentBarClass: 'bg-[#0F172A] dark:bg-sky-400',
+  },
+  {
+    id: 'corporate_charcoal',
+    name: 'Corporate Charcoal & Steel Blue',
+    shortLabel: 'Corporate Charcoal',
+    description:
+      'Dark charcoal name section & menu accents with balanced steel-blue card accents and neutral cards',
+    bannerSwatchClass: 'bg-[#1F242D]',
+    menuHighlightClass: 'bg-[#2B547E]',
+    cardLightClass: 'bg-white border-[#C7D6E6]',
+    cardDarkClass: 'bg-[#141820] border-[#2A394C]',
+    accentBarClass: 'bg-[#3B6E9C] dark:bg-[#60A5FA]',
+  },
+  {
+    id: 'boardroom_indigo',
+    name: 'Boardroom Indigo & Frost',
+    shortLabel: 'Boardroom Indigo',
+    description: 'Refined corporate indigo name section & menu highlight with soft frost & neutral cards',
+    bannerSwatchClass: 'bg-[#1E244D]',
+    menuHighlightClass: 'bg-[#3730A3]',
+    cardLightClass: 'bg-[#F8FAFF] border-[#DCE2F5]',
+    cardDarkClass: 'bg-[#11162B] border-[#252D52]',
+    accentBarClass: 'bg-[#4338CA] dark:bg-indigo-400',
+  },
+  {
+    id: 'enterprise_forest',
+    name: 'Enterprise Forest & Warm Stone',
+    shortLabel: 'Enterprise Forest',
+    description:
+      'Deep corporate slate-green name section & menu highlight with warm stone & neutral cards',
+    bannerSwatchClass: 'bg-[#152E28]',
+    menuHighlightClass: 'bg-[#1F5C4E]',
+    cardLightClass: 'bg-[#FAF9F6] border-[#E2DFD7]',
+    cardDarkClass: 'bg-[#121C1A] border-[#233833]',
+    accentBarClass: 'bg-[#1F5C4E] dark:bg-emerald-400',
+  },
+];
+
+export function normalizeCorporateThemeCombo(raw: unknown): CorporateThemeCombo {
+  if (
+    raw === 'executive_navy' ||
+    raw === 'corporate_charcoal' ||
+    raw === 'boardroom_indigo' ||
+    raw === 'enterprise_forest'
+  ) {
+    return raw;
+  }
+  return DEFAULT_USER_PREFERENCES.corporateTheme;
+}
+
 export function normalizeUserPreferences(raw: unknown): UserPreferences {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_USER_PREFERENCES };
@@ -1524,6 +1598,7 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
     obj.textScale === '95' || obj.textScale === '100' || obj.textScale === '105'
       ? obj.textScale
       : DEFAULT_USER_PREFERENCES.textScale;
+  const corporateTheme = normalizeCorporateThemeCombo(obj.corporateTheme);
   const weatherUnit =
     obj.weatherUnit === 'C' || obj.weatherUnit === 'F'
       ? obj.weatherUnit
@@ -1554,6 +1629,7 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
     density,
     fontStyle,
     textScale,
+    corporateTheme,
     teamChatAlerts:
       typeof obj.teamChatAlerts === 'boolean'
         ? obj.teamChatAlerts
@@ -1635,7 +1711,10 @@ export function applyUserPreferencesToDom(prefs: UserPreferences): void {
   const root = document.documentElement;
   root.style.setProperty('--nexops-font-family', resolveFontFamilyCss(prefs.fontStyle));
   root.style.setProperty('--nexops-text-scale', resolveTextScaleValue(prefs.textScale));
+  root.style.removeProperty('--nexops-workspace-bg');
+  root.style.removeProperty('--nexops-workspace-scrim');
   root.dataset.density = prefs.density;
+  root.dataset.corporateTheme = normalizeCorporateThemeCombo(prefs.corporateTheme);
 }
 
 export function formatTemperatureValue(tempC: number, unit: TemperatureUnit): number {
