@@ -1643,16 +1643,29 @@ function getUserPreferencesStorageKey(email?: string | null): string {
   return clean ? `${USER_PREFS_STORAGE_PREFIX}:${clean}` : `${USER_PREFS_STORAGE_PREFIX}:default`;
 }
 
+export type CorporateThemeFilterCategory =
+  | 'navy_indigo'
+  | 'charcoal_steel'
+  | 'forest_stone';
+
 export interface CorporateThemeOptionMeta {
   id: CorporateThemeCombo;
   name: string;
   shortLabel: string;
   description: string;
+  category: CorporateThemeFilterCategory;
+  categoryLabel: string;
   bannerSwatchClass: string;
   menuHighlightClass: string;
   cardLightClass: string;
   cardDarkClass: string;
   accentBarClass: string;
+  bannerHex: string;
+  menuHex: string;
+  surfaceLightHex: string;
+  surfaceDarkHex: string;
+  accentHex: string;
+  tags: string[];
 }
 
 export const CORPORATE_THEME_COMBOS: CorporateThemeOptionMeta[] = [
@@ -1660,47 +1673,81 @@ export const CORPORATE_THEME_COMBOS: CorporateThemeOptionMeta[] = [
     id: 'executive_navy',
     name: 'Executive Navy & Ice Slate',
     shortLabel: 'Executive Navy',
-    description: 'Deep navy name section & active menu with crisp cool-slate cards',
+    description:
+      'Deep #0F172A navy greeting banner and sidebar navigation paired with crisp ice-slate operational cards.',
+    category: 'navy_indigo',
+    categoryLabel: 'Navy & Indigo',
     bannerSwatchClass: 'bg-[#0F172A]',
     menuHighlightClass: 'bg-[#1E3A8A]',
     cardLightClass: 'bg-[#F7FAFC] border-[#DCE5F0]',
     cardDarkClass: 'bg-[#0F172A] border-[#1E293B]',
     accentBarClass: 'bg-[#0F172A] dark:bg-sky-400',
+    bannerHex: '#0F172A',
+    menuHex: '#1E3A8A',
+    surfaceLightHex: '#F7FAFC',
+    surfaceDarkHex: '#0F172A',
+    accentHex: '#38BDF8',
+    tags: ['Deep Navy', 'Ice Slate', 'Default Standard'],
   },
   {
     id: 'corporate_charcoal',
     name: 'Corporate Charcoal & Steel Blue',
     shortLabel: 'Corporate Charcoal',
     description:
-      'Dark charcoal name section & menu accents with balanced steel-blue card accents and neutral cards',
+      'Executive charcoal banner and navigation frame paired with balanced steel-blue card headers and neutral surfaces.',
+    category: 'charcoal_steel',
+    categoryLabel: 'Charcoal & Steel',
     bannerSwatchClass: 'bg-[#1F242D]',
     menuHighlightClass: 'bg-[#2B547E]',
     cardLightClass: 'bg-white border-[#C7D6E6]',
     cardDarkClass: 'bg-[#141820] border-[#2A394C]',
     accentBarClass: 'bg-[#3B6E9C] dark:bg-[#60A5FA]',
+    bannerHex: '#1F242D',
+    menuHex: '#2B547E',
+    surfaceLightHex: '#FFFFFF',
+    surfaceDarkHex: '#141820',
+    accentHex: '#3B6E9C',
+    tags: ['Charcoal', 'Steel Blue', 'Neutral Cards'],
   },
   {
     id: 'boardroom_indigo',
     name: 'Boardroom Indigo & Frost',
     shortLabel: 'Boardroom Indigo',
-    description: 'Refined corporate indigo name section & menu highlight with soft frost & neutral cards',
+    description:
+      'Refined boardroom indigo greeting banner and menu highlight paired with soft frost operational card surfaces.',
+    category: 'navy_indigo',
+    categoryLabel: 'Navy & Indigo',
     bannerSwatchClass: 'bg-[#1E244D]',
     menuHighlightClass: 'bg-[#3730A3]',
     cardLightClass: 'bg-[#F8FAFF] border-[#DCE2F5]',
     cardDarkClass: 'bg-[#11162B] border-[#252D52]',
     accentBarClass: 'bg-[#4338CA] dark:bg-indigo-400',
+    bannerHex: '#1E244D',
+    menuHex: '#3730A3',
+    surfaceLightHex: '#F8FAFF',
+    surfaceDarkHex: '#11162B',
+    accentHex: '#4338CA',
+    tags: ['Boardroom Indigo', 'Frost Surface', 'High Contrast'],
   },
   {
     id: 'enterprise_forest',
     name: 'Enterprise Forest & Warm Stone',
     shortLabel: 'Enterprise Forest',
     description:
-      'Deep corporate slate-green name section & menu highlight with warm stone & neutral cards',
+      'Deep corporate slate-green banner and sidebar navigation paired with warm stone card surfaces for steady operational focus.',
+    category: 'forest_stone',
+    categoryLabel: 'Forest & Stone',
     bannerSwatchClass: 'bg-[#152E28]',
     menuHighlightClass: 'bg-[#1F5C4E]',
     cardLightClass: 'bg-[#FAF9F6] border-[#E2DFD7]',
     cardDarkClass: 'bg-[#121C1A] border-[#233833]',
     accentBarClass: 'bg-[#1F5C4E] dark:bg-emerald-400',
+    bannerHex: '#152E28',
+    menuHex: '#1F5C4E',
+    surfaceLightHex: '#FAF9F6',
+    surfaceDarkHex: '#121C1A',
+    accentHex: '#1F5C4E',
+    tags: ['Slate Forest', 'Warm Stone', 'Calm Focus'],
   },
 ];
 

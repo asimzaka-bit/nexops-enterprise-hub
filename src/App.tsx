@@ -586,10 +586,11 @@ export default function App() {
         return;
       }
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev, { id, title, description, variant }]);
+      const durationMs = 4200;
+      setToasts((prev) => [...prev, { id, title, description, variant, durationMs }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
+      }, durationMs);
     },
     [],
   );
@@ -11134,16 +11135,20 @@ export default function App() {
             slaPolicy={branding.slaPolicy ?? DEFAULT_SLA_POLICY}
             isDarkMode={isDarkMode}
             themePreference={themePreference}
-            onToggleDarkMode={() => setThemePreference(isDarkMode ? 'light' : 'dark')}
-            onSetThemePreference={setThemePreference}
-            corporateTheme={userPreferences.corporateTheme}
-            onSelectCorporateTheme={(theme) =>
-              handleUpdateUserPreferences({ corporateTheme: theme })
-            }
+            onToggleDarkMode={() => {
+              const nextMode = isDarkMode ? 'light' : 'dark';
+              setThemePreference(nextMode);
+              pushToast(
+                'Success!',
+                `${nextMode === 'dark' ? 'Dark Mode' : 'Light Mode'} applied`,
+                'success',
+                true,
+              );
+            }}
             focusMode={userPreferences.focusMode}
             onToggleFocusMode={handleToggleFocusMode}
             onClearFocusCatchUp={handleClearFocusCatchUp}
-            onOpenShortcuts={() => setShortcutsOverlayOpen(true)}
+            onNotify={pushToast}
             teamChatEnabled={isTeamChatEnabled}
             onShareLink={(url, copied, customMessage) => {
               if (customMessage) {
@@ -11587,6 +11592,7 @@ export default function App() {
                       setMailChatRequestedMode({ mode: 'mail', nonce: Date.now() });
                       handleSelectSection('mailchat');
                     }}
+                    onNotify={pushToast}
                   />
                 )}
 
@@ -11705,6 +11711,7 @@ export default function App() {
                     onSignOutAllDevices={handleSignOutAllDevices}
                     teamChatEnabled={isTeamChatEnabled}
                     onToggleTeamChat={isSuperAdminOperator ? handleToggleTeamChat : undefined}
+                    onNotify={pushToast}
                     viewport={viewport}
                   />
                 )}
@@ -11821,6 +11828,7 @@ export default function App() {
             onUpdateDepartment={handleUpdateMemberDepartment}
             onSaveDelegation={handleSaveDelegation}
             onUpdatePassword={handleUpdatePassword}
+            onNotify={pushToast}
           />
         )}
 

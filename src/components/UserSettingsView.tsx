@@ -11,6 +11,7 @@ import {
   ChevronDown,
   Clock,
   Cloud,
+  Copy,
   Eye,
   EyeOff,
   FileText,
@@ -27,8 +28,6 @@ import {
   Mail,
   MapPin,
   MessageSquare,
-  Monitor,
-  Moon,
   MoreVertical,
   Palette,
   PenTool,
@@ -38,7 +37,6 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
-  Sun,
   Tablet,
   Thermometer,
   Trash2,
@@ -57,7 +55,6 @@ import {
   DocumentVaultItem,
   FocusSnoozeDuration,
   FontStyleOption,
-  InterfaceDensity,
   Role,
   TeamMember,
   TemperatureUnit,
@@ -69,6 +66,7 @@ import {
 import {
   calculateFolderStorageStats,
   calculateVaultStorageStats,
+  copyTextToClipboard,
   CORPORATE_THEME_COMBOS,
   evaluatePasswordStrength,
   formatDateTime,
@@ -86,6 +84,7 @@ import {
   validateStrongPassword,
 } from '../utils/storage';
 import { RoleBadge } from './StatusIndicator';
+import { ThemesIdentityPanel } from './ThemesIdentityPanel';
 import { UserAvatar } from './UserAvatar';
 
 export type SettingsTabId =
@@ -108,6 +107,12 @@ type SettingsMenuItemId =
   | 'security'
   | 'notifications'
   | 'regional';
+
+const STANDARD_USER_SETTINGS_SECTIONS: SettingsMenuItemId[] = [
+  'appearance',
+  'storage',
+  'profile',
+];
 
 interface UserSettingsViewProps {
   currentUser: TeamMember;
@@ -146,6 +151,12 @@ interface UserSettingsViewProps {
   onSignOutAllDevices?: () => Promise<void> | void;
   teamChatEnabled?: boolean;
   onToggleTeamChat?: (enabled: boolean) => void;
+  onNotify?: (
+    title: string,
+    description?: string,
+    variant?: 'success' | 'error' | 'warning' | 'info',
+    bypassFocusSuppression?: boolean,
+  ) => void;
   viewport: ViewportInfo;
 }
 
@@ -186,16 +197,6 @@ const TEXT_SCALE_OPTIONS: {
   { id: '95', label: '95%', note: 'Compact reading' },
   { id: '100', label: '100% Default', note: 'Balanced standard' },
   { id: '105', label: '105%', note: 'Enhanced legibility' },
-];
-
-const DENSITY_OPTIONS: {
-  id: InterfaceDensity;
-  label: string;
-  description: string;
-}[] = [
-  { id: 'compact', label: 'Compact', description: 'Tighter table & list rows' },
-  { id: 'standard', label: 'Standard', description: 'Balanced enterprise spacing' },
-  { id: 'comfortable', label: 'Comfortable', description: 'Extra breathing room' },
 ];
 
 const VAULT_CATEGORY_META: {
@@ -272,19 +273,74 @@ export function UserSettingsView({
   onSignOutAllDevices,
   teamChatEnabled = true,
   onToggleTeamChat,
+  onNotify,
   viewport,
 }: UserSettingsViewProps) {
-  const [selectedSection, setSelectedSection] = useState<SettingsMenuItemId | null>('appearance');
+  const [selectedSection, setSelectedSection] = useState<SettingsMenuItemId>('appearance');
   const [menuOpen, setMenuOpen] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const [appearanceExpanded, setAppearanceExpanded] = useState(true);
   const [typographyExpanded, setTypographyExpanded] = useState(true);
   const isSuperAdmin = activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
+  const isAdminOrSuperAdmin =
+    activeRole === 'Admin' || isSuperAdminEmail(currentUser.email);
 
-  // Profile Photo state
+  const effectiveSection: SettingsMenuItemId = useMemo(() => {
+    if (!isAdminOrSuperAdmin && !STANDARD_USER_SETTINGS_SECTIONS.includes(selectedSection)) {
+      return 'appearance';
+    }
+    if (selectedSection === 'team_chat' && !isSuperAdmin) {
+      return 'appearance';
+    }
+    return selectedSection;
+  }, [isAdminOrSuperAdmin, isSuperAdmin, selectedSection]);
+
+  useEffect(() => {
+    if (effectiveSection !== selectedSection) {
+      setSelectedSection(effectiveSection);
+    }
+  }, [effectiveSection, selectedSection]);
+
+  // Profile Photo & Identity Copy state
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [copiedIdentityField, setCopiedIdentityField] = useState<'name' | 'email' | null>(null);
+  const identityCopyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (identityCopyTimerRef.current !== null) {
+        window.clearTimeout(identityCopyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyIdentity = async (field: 'name' | 'email') => {
+    const value = field === 'name' ? currentUser.name : currentUser.email;
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
+      setCopiedIdentityField(field);
+      if (identityCopyTimerRef.current !== null) {
+        window.clearTimeout(identityCopyTimerRef.current);
+      }
+      identityCopyTimerRef.current = window.setTimeout(() => {
+        setCopiedIdentityField((prev) => (prev === field ? null : prev));
+      }, 2200);
+      onNotify?.(
+        'Success!',
+        field === 'name' ? 'Name copied to clipboard' : 'Email copied to clipboard',
+        'success',
+        true,
+      );
+    } else {
+      onNotify?.(
+        'Copy Unavailable',
+        `Select and copy ${field === 'name' ? 'your name' : 'your email'} manually.`,
+        'warning',
+        true,
+      );
+    }
+  };
 
   // Digital Sign-Off Title state
   const [signOffTitle, setSignOffTitle] = useState(currentUser.signOffTitle || currentUser.title);
@@ -403,25 +459,24 @@ export function UserSettingsView({
     }[] = [
       {
         id: 'appearance',
-        label: 'Appearance & Theme',
-        sublabel:
-          themePreference === 'system'
-            ? `Auto (${isDarkMode ? 'Dark' : 'Light'})`
-            : isDarkMode
-              ? 'Dark Mode'
-              : 'Light Mode',
+        label: 'Themes & Identity',
+        sublabel: `${activeCorporateComboMeta.shortLabel} · ${isDarkMode ? 'Dark' : 'Light'}`,
         tab: 'appearance',
         targetId: 'settings-section-appearance',
-        icon: isDarkMode ? Moon : Sun,
+        icon: Palette,
       },
-      {
-        id: 'typography',
-        label: 'Typography & Font Style',
-        sublabel: `${activeFontLabel} · ${preferences.textScale}%`,
-        tab: 'typography',
-        targetId: 'settings-section-typography',
-        icon: Type,
-      },
+      ...(isAdminOrSuperAdmin
+        ? [
+            {
+              id: 'typography' as const,
+              label: 'Typography & Font Style',
+              sublabel: `${activeFontLabel} · ${preferences.textScale}%`,
+              tab: 'typography' as const,
+              targetId: 'settings-section-typography',
+              icon: Type,
+            },
+          ]
+        : []),
       {
         id: 'storage',
         label: 'Cloud Storage & Vault Quota',
@@ -451,7 +506,7 @@ export function UserSettingsView({
             },
           ]
         : []),
-      ...(onSaveDelegation
+      ...(isAdminOrSuperAdmin && onSaveDelegation
         ? [
             {
               id: 'ooo' as const,
@@ -465,42 +520,48 @@ export function UserSettingsView({
             },
           ]
         : []),
-      {
-        id: 'password',
-        label: 'Change Password',
-        sublabel: 'Update security credentials',
-        tab: 'profile',
-        targetId: 'settings-section-password',
-        icon: KeyRound,
-      },
-      {
-        id: 'security',
-        label: 'Security & Session Status',
-        sublabel: 'Idle lock & active sessions',
-        tab: 'profile',
-        targetId: 'settings-section-security',
-        icon: Lock,
-      },
-      {
-        id: 'notifications',
-        label: 'Notifications & Workspace Alerts',
-        sublabel: 'Focus mode & live alerts',
-        tab: 'notifications',
-        targetId: 'settings-section-notifications',
-        icon: Bell,
-      },
-      {
-        id: 'regional',
-        label: 'Regional & Device',
-        sublabel: preferences.weatherCity || 'Timezone & viewport',
-        tab: 'regional',
-        targetId: 'settings-section-regional',
-        icon: Globe,
-      },
+      ...(isAdminOrSuperAdmin
+        ? [
+            {
+              id: 'password' as const,
+              label: 'Change Password',
+              sublabel: 'Update security credentials',
+              tab: 'profile' as const,
+              targetId: 'settings-section-password',
+              icon: KeyRound,
+            },
+            {
+              id: 'security' as const,
+              label: 'Security & Session Status',
+              sublabel: 'Idle lock & active sessions',
+              tab: 'profile' as const,
+              targetId: 'settings-section-security',
+              icon: Lock,
+            },
+            {
+              id: 'notifications' as const,
+              label: 'Notifications & Workspace Alerts',
+              sublabel: 'Focus mode & live alerts',
+              tab: 'notifications' as const,
+              targetId: 'settings-section-notifications',
+              icon: Bell,
+            },
+            {
+              id: 'regional' as const,
+              label: 'Regional & Device',
+              sublabel: preferences.weatherCity || 'Timezone & viewport',
+              tab: 'regional' as const,
+              targetId: 'settings-section-regional',
+              icon: Globe,
+            },
+          ]
+        : []),
     ];
     return items;
   }, [
+    activeCorporateComboMeta.shortLabel,
     currentUser,
+    isAdminOrSuperAdmin,
     isDarkMode,
     isSuperAdmin,
     onSaveDelegation,
@@ -510,15 +571,18 @@ export function UserSettingsView({
     preferences.weatherCity,
     storageStats.usedPercent,
     teamChatEnabled,
-    themePreference,
   ]);
 
   const handleSelectMenuItem = (item: (typeof settingsMenuItems)[number]) => {
+    if (!isAdminOrSuperAdmin && !STANDARD_USER_SETTINGS_SECTIONS.includes(item.id)) {
+      return;
+    }
+    if (item.id === 'team_chat' && !isSuperAdmin) {
+      return;
+    }
     setSelectedSection(item.id);
     setMenuOpen(false);
-    if (item.id === 'appearance') {
-      setAppearanceExpanded(true);
-    } else if (item.id === 'typography') {
+    if (item.id === 'typography') {
       setTypographyExpanded(true);
     }
   };
@@ -663,8 +727,9 @@ export function UserSettingsView({
                 </span>
               </div>
               <p className="mt-1 text-xs leading-relaxed text-slate-300 sm:text-sm">
-                Personalize theme, typography, cloud vault storage visibility, alert preferences,
-                regional weather &amp; security credentials.
+                {isAdminOrSuperAdmin
+                  ? 'Personalize theme, typography, cloud vault storage visibility, alert preferences, regional weather & security credentials.'
+                  : 'Manage your corporate profile, workspace themes, and cloud vault storage usage.'}
               </p>
             </div>
           </div>
@@ -739,7 +804,7 @@ export function UserSettingsView({
                   >
                     {settingsMenuItems.map((item) => {
                       const Icon = item.icon;
-                      const isSelected = selectedSection === item.id;
+                      const isSelected = effectiveSection === item.id;
                       return (
                         <button
                           key={item.id}
@@ -799,15 +864,15 @@ export function UserSettingsView({
         </div>
       </section>
 
-      {/* Responsive Quick-Section Switcher Bar (Always accessible on phones, tablets & desktop) */}
+      {/* Mobile & Tablet Horizontal Settings Sub-Navigation */}
       <nav
         aria-label="Settings Sections"
-        className="w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900"
+        className="w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:hidden"
       >
-        <div className="flex w-max min-w-full items-center gap-1.5 sm:w-full sm:flex-wrap">
+        <div className="flex w-max min-w-full items-center gap-1.5">
           {settingsMenuItems.map((item) => {
             const Icon = item.icon;
-            const isSelected = selectedSection === item.id;
+            const isSelected = effectiveSection === item.id;
             return (
               <button
                 key={`quick-tab-${item.id}`}
@@ -841,307 +906,102 @@ export function UserSettingsView({
         </div>
       </nav>
 
-      {/* Main Settings Content Canvas */}
-      {selectedSection !== null && (
-        <div className="min-w-0 space-y-5 sm:space-y-6">
-        {/* 1. Appearance & Theme */}
-        {selectedSection === 'appearance' && (
-          <section
-            id="settings-section-appearance"
-            aria-label="Appearance and Theme"
-            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
-          >
-            <div
-              className={`flex flex-wrap items-center justify-between gap-2 ${
-                appearanceExpanded ? 'border-b border-slate-100 pb-4 dark:border-slate-800' : ''
-              }`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-400">
-                  {isDarkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-                </div>
-                <div className="min-w-0">
-                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                    Appearance &amp; Theme
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Synced automatically with top-bar toggle &amp; device OS theme
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
-                  {themePreference === 'system'
-                    ? `Auto (${isDarkMode ? 'Dark' : 'Light'})`
-                    : `Manual: ${isDarkMode ? 'Dark' : 'Light'}`}
-                </span>
+      {/* Desktop Left Settings Sub-Navigation + Main Settings Canvas */}
+      <div className="min-w-0 lg:flex lg:items-start lg:gap-5">
+        <aside
+          aria-label="Settings Navigation"
+          className="hidden w-56 shrink-0 rounded-xl border border-slate-200 bg-white p-2.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-20 lg:flex lg:flex-col xl:w-60"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 px-2 pt-1 pb-2.5 dark:border-slate-800">
+            <span className="text-[11px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
+              Settings Menu
+            </span>
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 tabular-nums dark:bg-slate-800 dark:text-slate-300">
+              {settingsMenuItems.length}
+            </span>
+          </div>
+          <nav aria-label="Settings Sub-Navigation" className="mt-2 space-y-1">
+            {settingsMenuItems.map((item) => {
+              const Icon = item.icon;
+              const isSelected = effectiveSection === item.id;
+              return (
                 <button
+                  key={`sidebar-tab-${item.id}`}
                   type="button"
-                  id="settings-appearance-toggle"
-                  aria-expanded={appearanceExpanded}
-                  aria-controls="settings-appearance-panel"
-                  onClick={() => setAppearanceExpanded((prev) => !prev)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
+                  onClick={() => handleSelectMenuItem(item)}
+                  aria-current={isSelected ? 'page' : undefined}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                    isSelected
+                      ? 'bg-[#0F172A] text-white shadow-2xs dark:bg-indigo-600'
+                      : 'text-slate-700 hover:bg-slate-100/90 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+                  }`}
                 >
-                  <span>{appearanceExpanded ? 'Hide Options' : 'Show Options'}</span>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                      appearanceExpanded ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedSection(null)}
-                  aria-label="Close Appearance & Theme"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Close</span>
-                </button>
-              </div>
-            </div>
-
-            {appearanceExpanded && (
-              <div
-                id="settings-appearance-panel"
-                aria-labelledby="settings-appearance-toggle"
-              >
-                {/* Theme Mode Selector */}
-                <div className="mt-4">
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Theme Mode
-                  </p>
-              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {(
-                  [
-                    {
-                      id: 'system',
-                      label: 'System Auto-Detect',
-                      desc: 'Matches device OS setting',
-                      icon: Monitor,
-                    },
-                    {
-                      id: 'light',
-                      label: 'Light Mode',
-                      desc: 'Crisp enterprise daylight',
-                      icon: Sun,
-                    },
-                    {
-                      id: 'dark',
-                      label: 'Dark Mode',
-                      desc: 'Low-glare Deep Navy UI',
-                      icon: Moon,
-                    },
-                  ] as const
-                ).map((mode) => {
-                  const Icon = mode.icon;
-                  const active = themePreference === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => onSetThemePreference(mode.id)}
-                      className={`flex min-w-0 flex-col items-start rounded-xl border p-3 text-left transition-all ${
-                        active
-                          ? 'border-indigo-600 bg-indigo-50/80 ring-1 ring-indigo-600 dark:border-indigo-500 dark:bg-indigo-950/50 dark:ring-indigo-500'
-                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Icon
+                      aria-hidden="true"
+                      className={`h-4 w-4 shrink-0 ${
+                        isSelected
+                          ? 'text-sky-300 dark:text-indigo-100'
+                          : 'text-slate-500 dark:text-slate-400'
                       }`}
-                    >
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <Icon
-                          className={`h-4 w-4 ${
-                            active
-                              ? 'text-indigo-600 dark:text-indigo-400'
-                              : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        />
-                        {active && (
-                          <CheckCircle2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                        )}
-                      </div>
-                      <span className="mt-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {mode.label}
-                      </span>
-                      <span className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        {mode.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 4 Corporate Theme Combinations (Front Name Section + Menu & Cards Only, Steady Page Background) */}
-            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    <Palette className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                    <span>Corporate Theme Combinations</span>
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Styles the front-page name banner, sidebar menu, and content cards while keeping the main workspace background steady
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                    {activeCorporateComboMeta.shortLabel}
-                  </span>
-                  {activeCorporateTheme !== 'executive_navy' && (
-                    <button
-                      type="button"
-                      onClick={() => onUpdatePreferences({ corporateTheme: 'executive_navy' })}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>Default</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {CORPORATE_THEME_COMBOS.map((combo) => {
-                  const active = activeCorporateTheme === combo.id;
-                  const miniCardClass = isDarkMode ? combo.cardDarkClass : combo.cardLightClass;
-                  return (
-                    <button
-                      key={combo.id}
-                      type="button"
-                      onClick={() => onUpdatePreferences({ corporateTheme: combo.id })}
-                      aria-pressed={active}
-                      className={`nexops-theme-preview-card group flex min-w-0 flex-col rounded-xl border p-3 text-left transition-all ${
-                        active
-                          ? 'border-indigo-600 bg-indigo-50/60 ring-1 ring-indigo-600 dark:border-indigo-400 dark:bg-indigo-950/40 dark:ring-indigo-400'
-                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-700 dark:hover:bg-slate-900'
-                      }`}
-                    >
-                      {/* Miniature Preview: Menu + Front Name Banner + Content Cards on Steady Canvas */}
-                      <div className="flex h-20 w-full overflow-hidden rounded-lg border border-slate-200/80 bg-slate-50 dark:border-slate-700/80 dark:bg-slate-950">
-                        {/* Mini Sidebar Menu */}
-                        <div
-                          className={`flex w-12 shrink-0 flex-col gap-1.5 p-1.5 ${combo.bannerSwatchClass}`}
-                        >
-                          <div className="h-1.5 w-6 rounded-xs bg-white/30" />
-                          <div className={`h-2.5 w-full rounded-xs ${combo.menuHighlightClass}`} />
-                          <div className="h-1.5 w-7 rounded-xs bg-white/20" />
-                          <div className="h-1.5 w-5 rounded-xs bg-white/15" />
-                        </div>
-
-                        {/* Mini Content Workspace on Steady Canvas */}
-                        <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2">
-                          {/* Mini Front Name Banner */}
-                          <div
-                            className={`flex items-center justify-between rounded-md px-2 py-1.5 ${combo.bannerSwatchClass}`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <span className="h-2.5 w-2.5 rounded-full bg-white/80" />
-                              <span className="h-1.5 w-14 rounded-xs bg-white/90" />
-                            </div>
-                            <span className={`h-1.5 w-5 rounded-xs ${combo.menuHighlightClass}`} />
-                          </div>
-
-                          {/* Mini Content Cards */}
-                          <div className="grid flex-1 grid-cols-2 gap-1.5">
-                            <div
-                              className={`relative overflow-hidden rounded-md border p-1.5 ${miniCardClass}`}
-                            >
-                              <div
-                                className={`mb-1 h-0.5 w-6 rounded-full ${combo.accentBarClass}`}
-                              />
-                              <div className="h-1.5 w-8 rounded-xs bg-slate-400/40 dark:bg-slate-500/40" />
-                            </div>
-                            <div
-                              className={`relative overflow-hidden rounded-md border p-1.5 ${miniCardClass}`}
-                            >
-                              <div
-                                className={`mb-1 h-0.5 w-6 rounded-full ${combo.accentBarClass}`}
-                              />
-                              <div className="h-1.5 w-10 rounded-xs bg-slate-400/40 dark:bg-slate-500/40" />
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Title & Description */}
-                      <div className="mt-2.5 flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${combo.bannerSwatchClass}`}
-                            />
-                            <span
-                              className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${combo.menuHighlightClass}`}
-                            />
-                            <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                              {combo.name}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                            {combo.description}
-                          </p>
-                        </div>
-                        {active && (
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Interface Density Selector */}
-            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Interface Density
-                </p>
-                <span className="text-[11px] font-medium text-slate-500 capitalize dark:text-slate-400">
-                  Active: {preferences.density}
-                </span>
-              </div>
-              <div className="mt-2 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {DENSITY_OPTIONS.map((opt) => {
-                  const active = preferences.density === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        onUpdatePreferences(
-                          { density: opt.id },
-                          `Interface density set to ${opt.label}`,
-                        )
-                      }
-                      className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
-                        active
-                          ? 'border-slate-900 bg-slate-900 text-white dark:border-indigo-500 dark:bg-indigo-600'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      <span className="block text-xs font-bold">{opt.label}</span>
+                    />
+                    <div className="min-w-0">
+                      <span className="block truncate text-xs font-bold">{item.label}</span>
                       <span
-                        className={`mt-0.5 block text-[11px] ${
-                          active ? 'text-slate-200 dark:text-indigo-100' : 'text-slate-500 dark:text-slate-400'
+                        className={`block truncate text-[10px] ${
+                          isSelected
+                            ? 'text-slate-300 dark:text-indigo-100/90'
+                            : 'text-slate-500 dark:text-slate-400'
                         }`}
                       >
-                        {opt.description}
+                        {item.sublabel}
                       </span>
-                    </button>
-                  );
-                })}
+                    </div>
                   </div>
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+                  {item.statusPill && (
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        isSelected
+                          ? 'bg-white/20 text-white'
+                          : teamChatEnabled
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      {item.statusPill}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Main Settings Content Canvas */}
+        <div className="min-w-0 flex-1 space-y-5 sm:space-y-6">
+          {/* 1. Themes & Identity */}
+          {effectiveSection === 'appearance' && (
+            <ThemesIdentityPanel
+              currentUser={currentUser}
+              activeRole={activeRole}
+              themePreference={themePreference}
+              isDarkMode={isDarkMode}
+              preferences={preferences}
+              vaultUsedPercent={storageStats.usedPercent}
+              activeFontLabel={
+                FONT_STYLE_OPTIONS.find((f) => f.id === preferences.fontStyle)?.label.replace(
+                  ' (Default)',
+                  '',
+                ) ?? 'Calibri'
+              }
+              onSetThemePreference={onSetThemePreference}
+              onUpdatePreferences={onUpdatePreferences}
+              onNotify={onNotify}
+            />
+          )}
 
         {/* 2. Typography & Font Style */}
-        {selectedSection === 'typography' && (
+        {effectiveSection === 'typography' && isAdminOrSuperAdmin && (
           <section
             id="settings-section-typography"
             aria-label="Typography and Font Style"
@@ -1199,7 +1059,7 @@ export function UserSettingsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedSection(null)}
+                  onClick={() => setSelectedSection('appearance')}
                   aria-label="Close Typography & Font Style"
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
@@ -1333,7 +1193,7 @@ export function UserSettingsView({
         )}
 
         {/* 3. Cloud Storage & Vault Quota */}
-        {selectedSection === 'storage' && (
+        {effectiveSection === 'storage' && (
           <section
             id="settings-section-storage"
             aria-label="Cloud Storage and Vault Quota"
@@ -1365,7 +1225,7 @@ export function UserSettingsView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedSection(null)}
+                  onClick={() => setSelectedSection('appearance')}
                   aria-label="Close Cloud Storage & Vault Quota"
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
@@ -1475,7 +1335,7 @@ export function UserSettingsView({
         )}
 
         {/* 4. Profile & Account Security */}
-        {selectedSection === 'profile' && (
+        {effectiveSection === 'profile' && (
           <section
             id="settings-section-profile"
             aria-label="Profile and Account Security"
@@ -1499,7 +1359,7 @@ export function UserSettingsView({
                 <RoleBadge role={activeRole} isSuperAdmin={isSuperAdmin} />
                 <button
                   type="button"
-                  onClick={() => setSelectedSection(null)}
+                  onClick={() => setSelectedSection('appearance')}
                   aria-label="Close Profile & Account Security"
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
@@ -1608,17 +1468,49 @@ export function UserSettingsView({
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   Full Name
                 </p>
-                <p className="mt-0.5 truncate text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {currentUser.name}
-                </p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {currentUser.name}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIdentity('name')}
+                    title="Copy Name"
+                    aria-label="Copy Name"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    {copiedIdentityField === 'name' ? (
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedIdentityField === 'name' ? 'Copied' : 'Copy Name'}</span>
+                  </button>
+                </div>
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   Corporate Email
                 </p>
-                <p className="mt-0.5 truncate font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {currentUser.email}
-                </p>
+                <div className="mt-0.5 flex items-center gap-2">
+                  <p className="min-w-0 truncate font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {currentUser.email}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIdentity('email')}
+                    title="Copy Email"
+                    aria-label="Copy Email"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition-colors hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    {copiedIdentityField === 'email' ? (
+                      <Check className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-2.5 w-2.5" />
+                    )}
+                    <span>{copiedIdentityField === 'email' ? 'Copied' : 'Copy Email'}</span>
+                  </button>
+                </div>
               </div>
               <div className="min-w-0">
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1708,7 +1600,7 @@ export function UserSettingsView({
         )}
 
         {/* Primary Super Admin Only: Team Chat Workspace On/Off Control */}
-        {selectedSection === 'team_chat' && isSuperAdmin && onToggleTeamChat && (
+        {effectiveSection === 'team_chat' && isSuperAdmin && onToggleTeamChat && (
           <section
             id="settings-section-team-chat"
             aria-label="Team Chat Workspace Control"
@@ -1735,7 +1627,7 @@ export function UserSettingsView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedSection(null)}
+                onClick={() => setSelectedSection('appearance')}
                 aria-label="Close Team Chat Settings"
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
               >
@@ -1789,7 +1681,7 @@ export function UserSettingsView({
         )}
 
         {/* Out-of-Office Coverage Mode */}
-        {selectedSection === 'ooo' && onSaveDelegation && (
+        {effectiveSection === 'ooo' && isAdminOrSuperAdmin && onSaveDelegation && (
           <section
             id="settings-section-ooo"
             aria-label="Out-of-Office Coverage"
@@ -1799,13 +1691,13 @@ export function UserSettingsView({
               currentUser={currentUser}
               teamMembers={teamMembers}
               onSaveDelegation={onSaveDelegation}
-              onClose={() => setSelectedSection(null)}
+              onClose={() => setSelectedSection('appearance')}
             />
           </section>
         )}
 
         {/* Change Password */}
-        {selectedSection === 'password' && (
+        {effectiveSection === 'password' && isAdminOrSuperAdmin && (
           <section
             id="settings-section-password"
             aria-label="Change Password"
@@ -1828,7 +1720,7 @@ export function UserSettingsView({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedSection(null)}
+                  onClick={() => setSelectedSection('appearance')}
                   aria-label="Close Change Password"
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
@@ -1993,7 +1885,7 @@ export function UserSettingsView({
         )}
 
         {/* Security & Session Status + Sign Out All Devices */}
-        {selectedSection === 'security' && (
+        {effectiveSection === 'security' && isAdminOrSuperAdmin && (
           <section
             id="settings-section-security"
             aria-label="Security and Session Status"
@@ -2019,7 +1911,7 @@ export function UserSettingsView({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setSelectedSection(null)}
+                  onClick={() => setSelectedSection('appearance')}
                   aria-label="Close Security & Session Status"
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                 >
@@ -2102,7 +1994,7 @@ export function UserSettingsView({
         )}
 
         {/* Notifications & Workspace Alerts */}
-        {selectedSection === 'notifications' && (
+        {effectiveSection === 'notifications' && isAdminOrSuperAdmin && (
           <section
             id="settings-section-notifications"
             aria-label="Notifications and Workspace Alerts"
@@ -2124,7 +2016,7 @@ export function UserSettingsView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedSection(null)}
+                onClick={() => setSelectedSection('appearance')}
                 aria-label="Close Notifications & Workspace Alerts"
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
               >
@@ -2223,7 +2115,7 @@ export function UserSettingsView({
           )}
 
         {/* Regional, Weather & Device Info */}
-        {selectedSection === 'regional' && (
+        {effectiveSection === 'regional' && isAdminOrSuperAdmin && (
           <section
             id="settings-section-regional"
             aria-label="Regional, Weather and Device Info"
@@ -2245,7 +2137,7 @@ export function UserSettingsView({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedSection(null)}
+                onClick={() => setSelectedSection('appearance')}
                 aria-label="Close Regional & Device"
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
               >
@@ -2449,7 +2341,7 @@ export function UserSettingsView({
             </section>
         )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

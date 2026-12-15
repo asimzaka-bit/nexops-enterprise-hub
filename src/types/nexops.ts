@@ -1090,6 +1090,7 @@ export interface ToastMessage {
   title: string;
   description?: string;
   variant: 'success' | 'error' | 'warning' | 'info';
+  durationMs?: number;
 }
 
 export type TripType =

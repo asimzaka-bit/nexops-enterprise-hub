@@ -15,11 +15,11 @@ import {
   ClipboardCheck,
   Clock,
   Cloud,
+  Copy,
   FileSpreadsheet,
   FolderLock,
   HardDrive,
   Info,
-  Keyboard,
   LayoutGrid,
   Link2,
   LogOut,
@@ -27,7 +27,6 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
-  Monitor,
   Moon,
   PenTool,
   Plus,
@@ -49,7 +48,6 @@ import {
   AuditEvent,
   CalendarEvent,
   CompanyAnnouncement,
-  CorporateThemeCombo,
   DEFAULT_SLA_POLICY,
   Department,
   DocumentVaultItem,
@@ -70,7 +68,6 @@ import {
 import {
   buildShareableAppUrl,
   copyTextToClipboard,
-  CORPORATE_THEME_COMBOS,
   formatDateTime,
   formatOooWindow,
   getFocusRemainingLabel,
@@ -82,7 +79,6 @@ import {
   isRequestPendingOver24h,
   isSuperAdminEmail,
   maskSensitiveIdentifiers,
-  normalizeCorporateThemeCombo,
   resolveLivePresenceOverride,
   sanitizeUserFacingErrorText,
 } from '../utils/storage';
@@ -147,14 +143,16 @@ interface TopBarProps {
   isDarkMode: boolean;
   themePreference?: ThemePreference;
   onToggleDarkMode: () => void;
-  onSetThemePreference?: (pref: ThemePreference) => void;
-  corporateTheme?: CorporateThemeCombo;
-  onSelectCorporateTheme?: (theme: CorporateThemeCombo) => void;
   focusMode?: FocusModeState;
   onToggleFocusMode?: (duration: FocusSnoozeDuration | 'off') => void;
   onClearFocusCatchUp?: () => void;
   onShareLink?: (url: string, copied: boolean, customMessage?: string) => void;
-  onOpenShortcuts?: () => void;
+  onNotify?: (
+    title: string,
+    description?: string,
+    variant?: 'success' | 'error' | 'warning' | 'info',
+    bypassFocusSuppression?: boolean,
+  ) => void;
   teamChatEnabled?: boolean;
   viewport?: ViewportInfo;
 }
@@ -372,14 +370,11 @@ export function TopBar({
   isDarkMode,
   themePreference = 'system',
   onToggleDarkMode,
-  onSetThemePreference,
-  corporateTheme = 'executive_navy',
-  onSelectCorporateTheme,
   focusMode,
   onToggleFocusMode,
   onClearFocusCatchUp,
   onShareLink,
-  onOpenShortcuts,
+  onNotify,
   teamChatEnabled = true,
   viewport,
 }: TopBarProps) {
@@ -390,8 +385,10 @@ export function TopBar({
   const [syncWarnOpen, setSyncWarnOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [instagramFeedback, setInstagramFeedback] = useState(false);
+  const [copiedIdentityField, setCopiedIdentityField] = useState<'name' | 'email' | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const copyFeedbackTimerRef = useRef<number | null>(null);
+  const identityCopyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -444,6 +441,33 @@ export function TopBar({
       );
     } else {
       onShareLink?.(shareableUrl, copied);
+    }
+  };
+
+  const handleCopyIdentity = async (field: 'name' | 'email') => {
+    const value = field === 'name' ? currentUser.name : currentUser.email;
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
+      setCopiedIdentityField(field);
+      if (identityCopyTimerRef.current !== null) {
+        window.clearTimeout(identityCopyTimerRef.current);
+      }
+      identityCopyTimerRef.current = window.setTimeout(() => {
+        setCopiedIdentityField((prev) => (prev === field ? null : prev));
+      }, 2200);
+      onNotify?.(
+        'Success!',
+        field === 'name' ? 'Name copied to clipboard' : 'Email copied to clipboard',
+        'success',
+        true,
+      );
+    } else {
+      onNotify?.(
+        'Copy Unavailable',
+        `Select and copy ${field === 'name' ? 'your name' : 'your email'} manually.`,
+        'warning',
+        true,
+      );
     }
   };
 
@@ -2440,9 +2464,25 @@ export function TopBar({
                 roundedClass="rounded-lg"
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {currentUser.name}
-                </p>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {currentUser.name}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyIdentity('name')}
+                    title="Copy Name"
+                    aria-label="Copy Name"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 transition-colors hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    {copiedIdentityField === 'name' ? (
+                      <Check className="h-2.5 w-2.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-2.5 w-2.5" />
+                    )}
+                    <span>{copiedIdentityField === 'name' ? 'Copied' : 'Copy Name'}</span>
+                  </button>
+                </div>
                 <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                   {currentUser.signOffTitle || currentUser.title}
                 </p>
@@ -2455,9 +2495,24 @@ export function TopBar({
 
           {/* Email & Live Online Badge */}
           <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
-            <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {currentUser.email}
-            </p>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <p className="min-w-0 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {currentUser.email}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleCopyIdentity('email')}
+                title="Copy Email"
+                aria-label="Copy Email"
+                className="inline-flex shrink-0 items-center justify-center rounded p-1 text-slate-400 transition-colors hover:bg-slate-100 hover:text-[#0F172A] dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                {copiedIdentityField === 'email' ? (
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </button>
+            </div>
             <div className="shrink-0">
               <PresenceBadge
                 lastActiveAt={currentUser.lastActiveAt || currentUser.lastActive}
@@ -2558,98 +2613,6 @@ export function TopBar({
               </button>
             </div>
           </div>
-
-          {/* Appearance Theme (Single-Line Header + Even 3-Button Grid) */}
-          {onSetThemePreference && (
-            <div className="mt-2.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                <p className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Appearance Theme
-                </p>
-                <span className="shrink-0 text-[10px] font-semibold whitespace-nowrap text-indigo-600 dark:text-indigo-400">
-                  {themePreference === 'system' ? 'Auto (Device)' : 'Manual Override'}
-                </span>
-              </div>
-              <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-950">
-                {(
-                  [
-                    { id: 'system', label: 'System', icon: Monitor },
-                    { id: 'light', label: 'Light', icon: Sun },
-                    { id: 'dark', label: 'Dark', icon: Moon },
-                  ] as const
-                ).map((opt) => {
-                  const Icon = opt.icon;
-                  const active = themePreference === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSetThemePreference(opt.id)}
-                      className={`flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                        active
-                          ? 'bg-slate-900 text-white dark:bg-indigo-600'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {onSelectCorporateTheme && (
-                <div className="mt-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Corporate Combination
-                    </span>
-                    <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                      {(
-                        CORPORATE_THEME_COMBOS.find(
-                          (c) => c.id === normalizeCorporateThemeCombo(corporateTheme),
-                        ) ?? CORPORATE_THEME_COMBOS[0]
-                      ).shortLabel}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                    {CORPORATE_THEME_COMBOS.map((combo) => {
-                      const active = normalizeCorporateThemeCombo(corporateTheme) === combo.id;
-                      return (
-                        <button
-                          key={`topbar-combo-${combo.id}`}
-                          type="button"
-                          onClick={() => onSelectCorporateTheme(combo.id)}
-                          title={combo.description}
-                          aria-label={`Apply ${combo.name}`}
-                          aria-pressed={active}
-                          className={`flex min-w-0 items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                            active
-                              ? 'border-indigo-600 bg-indigo-50/70 text-slate-900 dark:border-indigo-400 dark:bg-indigo-950/50 dark:text-white'
-                              : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <span className="flex shrink-0 items-center gap-0.5">
-                            <span
-                              className={`h-2.5 w-2.5 rounded-full ${combo.bannerSwatchClass}`}
-                            />
-                            <span
-                              className={`h-2.5 w-2.5 rounded-full ${combo.menuHighlightClass}`}
-                            />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-[11px] font-semibold">
-                            {combo.shortLabel}
-                          </span>
-                          {active && (
-                            <Check className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
 
           {/* Profile & Session Actions */}
           <div className="mt-3 space-y-1 border-t border-slate-100 pt-2.5 dark:border-slate-800">
@@ -2767,24 +2730,6 @@ export function TopBar({
               >
                 <Settings className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
                 <span>Settings</span>
-              </button>
-            )}
-            {onOpenShortcuts && (
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileOpen(false);
-                  onOpenShortcuts();
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white"
-              >
-                <span className="flex items-center gap-2">
-                  <Keyboard className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                  <span>Keyboard Shortcuts</span>
-                </span>
-                <span className="font-mono text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                  Shift + /
-                </span>
               </button>
             )}
             <button

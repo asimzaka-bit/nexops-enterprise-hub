@@ -308,6 +308,20 @@ html[data-density='comfortable'] main table td {
   will-change: transform;
 }
 
+@keyframes nexops-toast-progress {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.nexops-toast-progress {
+  transform-origin: left center;
+  will-change: transform;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

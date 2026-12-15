@@ -3,8 +3,10 @@ import {
   Building2,
   CalendarOff,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
+  Copy,
   IdCard,
   KeyRound,
   Loader2,
@@ -18,6 +20,7 @@ import {
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Department, TeamMember } from '../types/nexops';
 import {
+  copyTextToClipboard,
   evaluatePasswordStrength,
   isSuperAdminEmail,
   resolveLivePresenceOverride,
@@ -51,6 +54,12 @@ interface UserProfileModalProps {
     },
   ) => void;
   onUpdatePassword: (newPassword: string, currentPassword?: string) => Promise<void>;
+  onNotify?: (
+    title: string,
+    description?: string,
+    variant?: 'success' | 'error' | 'warning' | 'info',
+    bypassFocusSuppression?: boolean,
+  ) => void;
 }
 
 export function UserProfileModal({
@@ -69,6 +78,7 @@ export function UserProfileModal({
   onUpdateDepartment,
   onSaveDelegation,
   onUpdatePassword,
+  onNotify,
 }: UserProfileModalProps) {
   const isSuperAdmin = isSuperAdminEmail(user.email);
   const departmentOptions = useMemo(
@@ -102,6 +112,43 @@ export function UserProfileModal({
   const [signOffExpanded, setSignOffExpanded] = useState(false);
   const [oooExpanded, setOooExpanded] = useState(false);
   const [passwordExpanded, setPasswordExpanded] = useState(false);
+  const [copiedField, setCopiedField] = useState<'name' | 'email' | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyField = async (field: 'name' | 'email') => {
+    const text = field === 'name' ? user.name : user.email;
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      setCopiedField(field);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedField((prev) => (prev === field ? null : prev));
+      }, 2200);
+      onNotify?.(
+        'Success!',
+        field === 'name' ? 'Name copied to clipboard' : 'Email copied to clipboard',
+        'success',
+        true,
+      );
+    } else {
+      onNotify?.(
+        'Copy Unavailable',
+        `Select and copy ${field === 'name' ? 'your name' : 'your email'} manually.`,
+        'warning',
+        true,
+      );
+    }
+  };
 
   const canDelegateApprovals = true;
   const eligibleDelegates = useMemo(
@@ -274,7 +321,22 @@ export function UserProfileModal({
               >
                 Corporate Profile &amp; Digital Sign-Off
               </h2>
-              <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user.email}</p>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyField('email')}
+                  title="Copy Email"
+                  aria-label="Copy Email"
+                  className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                >
+                  {copiedField === 'email' ? (
+                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
           <button
@@ -390,7 +452,23 @@ export function UserProfileModal({
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Full Name</p>
-                <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-slate-100">{user.name}</p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold text-slate-900 dark:text-slate-100">{user.name}</p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyField('name')}
+                    title="Copy Name"
+                    aria-label="Copy Name"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    {copiedField === 'name' ? (
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedField === 'name' ? 'Copied' : 'Copy Name'}</span>
+                  </button>
+                </div>
               </div>
               <div>
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Employee ID</p>

@@ -25,12 +25,19 @@ import {
   StaffCategory,
 } from '../data/ourPeopleSample';
 import { TeamMember } from '../types/nexops';
+import { copyTextToClipboard } from '../utils/storage';
 import { UserAvatar } from './UserAvatar';
 
 interface OurPeopleViewProps {
   companyName: string;
   currentUser: TeamMember;
   onNavigateToMail?: () => void;
+  onNotify?: (
+    title: string,
+    description?: string,
+    variant?: 'success' | 'error' | 'warning' | 'info',
+    bypassFocusSuppression?: boolean,
+  ) => void;
 }
 
 function formatTenureLabel(sinceIso: string): string {
@@ -61,6 +68,7 @@ export function OurPeopleView({
   companyName,
   currentUser,
   onNavigateToMail,
+  onNotify,
 }: OurPeopleViewProps) {
   // Combine realistic sample directory with the active logged-in user so "Find me" always locates them cleanly
   const directoryPeople: PeopleDirectoryMember[] = useMemo(() => {
@@ -256,16 +264,43 @@ export function OurPeopleView({
     }));
   };
 
+  const [copiedFieldKey, setCopiedFieldKey] = useState<string | null>(null);
+
+  const handleCopyField = async (
+    personId: string,
+    field: 'name' | 'email',
+    value: string,
+  ) => {
+    const copied = await copyTextToClipboard(value);
+    if (copied) {
+      const key = `${personId}:${field}`;
+      setCopiedFieldKey(key);
+      window.setTimeout(() => {
+        setCopiedFieldKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+      onNotify?.(
+        'Success!',
+        field === 'name' ? 'Name copied to clipboard' : 'Email copied to clipboard',
+        'success',
+        true,
+      );
+    }
+  };
+
   const handleCopyInfo = async (person: PeopleDirectoryMember) => {
     const summary = `${person.name} (${person.employeeCode}) — ${person.title}, ${person.department} | ${person.officeLocation} | ${person.email} | ${person.extension}`;
-    try {
-      await navigator.clipboard.writeText(summary);
+    const copied = await copyTextToClipboard(summary);
+    if (copied) {
       setCopiedId(person.id);
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === person.id ? null : prev));
       }, 2000);
-    } catch {
-      // Clipboard unavailable in restricted browser context
+      onNotify?.(
+        'Success!',
+        `${person.name}'s profile info copied to clipboard`,
+        'success',
+        true,
+      );
     }
   };
 
@@ -535,6 +570,24 @@ export function OurPeopleView({
                         <h3 className="font-display text-lg font-bold text-slate-900 sm:text-xl dark:text-slate-100">
                           {selectedPerson.name}
                         </h3>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyField(selectedPerson.id, 'name', selectedPerson.name)
+                          }
+                          title="Copy Name"
+                          aria-label="Copy Name"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-700 dark:hover:text-white"
+                        >
+                          {copiedFieldKey === `${selectedPerson.id}:name` ? (
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          <span>
+                            {copiedFieldKey === `${selectedPerson.id}:name` ? 'Copied' : 'Copy Name'}
+                          </span>
+                        </button>
                         {selectedPerson.isCurrentUser && (
                           <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400">
                             <UserCheck className="h-3.5 w-3.5" />
@@ -643,8 +696,25 @@ export function OurPeopleView({
                       <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Corporate Email</span>
                     </dt>
-                    <dd className="mt-1 truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {selectedPerson.email}
+                    <dd className="mt-1 flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {selectedPerson.email}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyField(selectedPerson.id, 'email', selectedPerson.email)
+                        }
+                        title="Copy Email"
+                        aria-label="Copy Email"
+                        className="inline-flex shrink-0 items-center justify-center rounded p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                      >
+                        {copiedFieldKey === `${selectedPerson.id}:email` ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                      </button>
                     </dd>
                   </div>
 
