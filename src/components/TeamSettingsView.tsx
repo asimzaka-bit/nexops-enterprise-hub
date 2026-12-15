@@ -54,11 +54,13 @@ import {
   TeamMember,
 } from '../types/nexops';
 import {
+  calculateAllFolderStorageStats,
   calculateVaultStorageStats,
   compareTeamMembersStable,
   formatDateTime,
   formatOooWindow,
-  formatStorageSize,
+  formatStorageInGb,
+  formatStorageInMb,
   getRecycleBinDaysLeft,
   isMemberOutOfOfficeActive,
   isSuperAdminEmail,
@@ -453,6 +455,11 @@ export function TeamSettingsView({
 
   const vaultStorageStats = useMemo(
     () => calculateVaultStorageStats(vaultDocuments),
+    [vaultDocuments],
+  );
+
+  const folderStorageList = useMemo(
+    () => calculateAllFolderStorageStats(vaultDocuments),
     [vaultDocuments],
   );
 
@@ -2430,11 +2437,11 @@ export function TeamSettingsView({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                {formatStorageSize(vaultStorageStats.usedBytes)} / 10.0 GB Used (
+                {formatStorageInGb(vaultStorageStats.usedBytes)} stored ({formatStorageInMb(vaultStorageStats.usedBytes)}) / 10.00 GB Used (
                 {vaultStorageStats.usedPercent.toFixed(1)}%)
               </span>
               <span className="rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                {formatStorageSize(vaultStorageStats.remainingBytes)} remaining ·{' '}
+                {formatStorageInGb(vaultStorageStats.remainingBytes)} remaining ·{' '}
                 {vaultStorageStats.fileCount} files
               </span>
             </div>
@@ -2446,7 +2453,7 @@ export function TeamSettingsView({
                   ? 'bg-rose-600'
                   : vaultStorageStats.usedPercent >= 70
                     ? 'bg-amber-500'
-                    : 'bg-indigo-600 dark:bg-indigo-500'
+                    : 'bg-[#0F172A] dark:bg-indigo-500'
               }`}
               style={{
                 width: `${
@@ -2456,6 +2463,30 @@ export function TeamSettingsView({
                 }%`,
               }}
             />
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {folderStorageList.map((fStat) => (
+              <div
+                key={fStat.folder}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-[11px] font-bold text-slate-800 dark:text-slate-200">
+                    {fStat.folder}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {fStat.itemCount} {fStat.itemCount === 1 ? 'item' : 'items'}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-xs font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                  {fStat.gbLabel} stored{' '}
+                  <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                    ({fStat.mbLabel})
+                  </span>
+                </p>
+              </div>
+            ))}
           </div>
         </div>
       </div>

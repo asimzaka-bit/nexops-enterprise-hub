@@ -8991,10 +8991,19 @@ export default function App() {
           ? versionMeta.expiryDate.trim() || undefined
           : target.expiryDate,
       url: safeNextUrl,
-      fileName: versionMeta.fileName ?? target.fileName,
-      fileSize: versionMeta.fileSize ?? target.fileSize,
-      mimeType: versionMeta.mimeType ?? target.mimeType,
-      fileDataUrl: safeNextDataUrl,
+      fileName:
+        versionMeta.sourceType === 'uploaded_file'
+          ? versionMeta.fileName ?? target.fileName
+          : undefined,
+      fileSize:
+        versionMeta.sourceType === 'uploaded_file'
+          ? versionMeta.fileSize ?? target.fileSize
+          : undefined,
+      mimeType:
+        versionMeta.sourceType === 'uploaded_file'
+          ? versionMeta.mimeType ?? target.mimeType
+          : undefined,
+      fileDataUrl: versionMeta.sourceType === 'uploaded_file' ? safeNextDataUrl : undefined,
       storageBucket: versionMeta.storageBucket ?? target.storageBucket,
       storagePath: versionMeta.storagePath ?? target.storagePath,
       storageProvider: versionMeta.storageProvider ?? target.storageProvider,

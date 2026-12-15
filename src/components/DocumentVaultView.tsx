@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   FolderLock,
+  HardDrive,
   History,
   Landmark,
   Link2,
@@ -41,12 +42,16 @@ import {
   WorkflowApprovalStatus,
 } from '../types/nexops';
 import {
+  calculateFolderStorageStats,
   calculateVaultStorageStats,
   formatDateTime,
+  formatStorageInGb,
+  formatStorageInMb,
   formatStorageSize,
   getDocumentExpiryInfo,
   getRecycleBinDaysLeft,
   getTodayDateString,
+  getVaultDocumentByteSize,
   isSuperAdminEmail,
   sanitizeExternalHttpUrl,
   sanitizeSafeUploadDataUrl,
@@ -289,6 +294,7 @@ export function DocumentVaultView({
   }, [pendingEditorChanges, activeRole, currentUser.email, canManageVault]);
 
   const storageStats = useMemo(() => calculateVaultStorageStats(documents), [documents]);
+  const folderStorageStats = useMemo(() => calculateFolderStorageStats(documents), [documents]);
 
   const visibleDocuments = useMemo(() => {
     return documents.filter((doc) => {
@@ -440,9 +446,9 @@ export function DocumentVaultView({
     });
   }, [visibleDocuments, selectedFolder, departmentFilter, expiryFilter, todayStr, currentEmailLower, searchQuery]);
 
-  const resetForm = () => {
+  const resetForm = (targetFolder?: DocumentVaultFolder) => {
     setTitle('');
-    setFolder('HR & Policies');
+    setFolder(targetFolder ?? (selectedFolder !== 'ALL' ? selectedFolder : 'HR & Policies'));
     setDepartment(currentUser.department || departments[0] || 'Operations');
     setAccessTag('All Staff');
     setSourceType('uploaded_file');
@@ -856,43 +862,187 @@ export function DocumentVaultView({
         </div>
       )}
 
+      {/* Live Enterprise Vault Storage Summary */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
+              <HardDrive className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Live Vault &amp; Folder Storage Usage
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Updates immediately whenever files or data are added, revised, or removed across folders
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-right dark:border-slate-700 dark:bg-slate-950">
+              <p className="font-mono text-xs font-bold text-[#0F172A] tabular-nums dark:text-white">
+                {formatStorageInGb(storageStats.usedBytes)} stored
+                <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400">
+                  ({formatStorageInMb(storageStats.usedBytes)})
+                </span>
+              </p>
+              <p className="font-mono text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                {formatStorageInGb(storageStats.remainingBytes)} remaining of 10.00 GB · {documents.length} total items
+              </p>
+            </div>
+            <span
+              className={`rounded-md px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
+                storageStats.usedPercent >= 90
+                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
+                  : storageStats.usedPercent >= 70
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                    : 'bg-[#0F172A] text-white dark:bg-indigo-600'
+              }`}
+            >
+              {storageStats.usedPercent.toFixed(2)}% Used
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              storageStats.usedPercent >= 90
+                ? 'bg-rose-600'
+                : storageStats.usedPercent >= 70
+                  ? 'bg-amber-500'
+                  : 'bg-[#0F172A] dark:bg-indigo-500'
+            }`}
+            style={{
+              width: `${
+                storageStats.usedBytes > 0
+                  ? Math.max(1.5, Math.min(100, storageStats.usedPercent))
+                  : 0
+              }%`,
+            }}
+          />
+        </div>
+      </div>
+
       {/* 4 Structured Vault Folders */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {VAULT_FOLDERS.map((f) => {
           const Icon = f.icon;
           const isActive = selectedFolder === f.id;
           const count = folderCounts[f.id] ?? 0;
+          const fStats = folderStorageStats[f.id];
+          const barWidth =
+            fStats.bytes > 0 ? Math.max(2, Math.min(100, fStats.quotaSharePercent)) : 0;
           return (
             <button
               key={f.id}
               type="button"
               onClick={() => setSelectedFolder(isActive ? 'ALL' : f.id)}
-              className={`rounded-xl border p-4 text-left transition-colors ${
+              aria-pressed={isActive}
+              className={`flex min-w-0 flex-col justify-between rounded-xl border p-4 text-left transition-colors ${
                 isActive
-                  ? 'border-indigo-500 bg-indigo-50/60 dark:border-indigo-500 dark:bg-indigo-950/40'
+                  ? 'border-[#0F172A] bg-slate-100/80 ring-1 ring-[#0F172A] dark:border-indigo-400 dark:bg-indigo-950/40 dark:ring-indigo-400'
                   : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/60'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <div
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
-                    isActive
-                      ? 'border-indigo-200 bg-indigo-600 text-white dark:border-indigo-500'
-                      : 'border-slate-200 bg-slate-50 text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-400'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+                      isActive
+                        ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
+                        : 'border-slate-200 bg-slate-50 text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-400'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <div className="text-right">
+                    <span className="font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                      {count}
+                    </span>
+                    <span className="ml-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {count === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
                 </div>
-                <span className="font-mono text-lg font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                  {count}
-                </span>
+                <p className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">{f.id}</p>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{f.description}</p>
               </div>
-              <p className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">{f.id}</p>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{f.description}</p>
+
+              {/* Live Folder Storage Usage Readout (GB & MB) */}
+              <div className="mt-3 rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-2 dark:border-slate-700/80 dark:bg-slate-950/70">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-xs font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                    {fStats.gbLabel} stored
+                  </span>
+                  <span className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                    {fStats.mbLabel}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      isActive
+                        ? 'bg-[#0F172A] dark:bg-indigo-400'
+                        : 'bg-[#1E3A8A] dark:bg-indigo-500'
+                    }`}
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                  <span>
+                    {fStats.fileCount} {fStats.fileCount === 1 ? 'file' : 'files'}
+                    {fStats.linkCount > 0 ? ` · ${fStats.linkCount} links` : ''}
+                  </span>
+                  <span className="font-mono">{fStats.quotaSharePercent.toFixed(2)}% of 10 GB</span>
+                </div>
+              </div>
             </button>
           );
         })}
       </div>
+
+      {/* Selected Folder Live Storage Banner */}
+      {selectedFolder !== 'ALL' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#0F172A]/20 bg-slate-100/80 px-4 py-3 dark:border-indigo-500/30 dark:bg-indigo-950/30">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <HardDrive className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-300" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                Folder: {selectedFolder}
+              </p>
+              <p className="font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-300">
+                {folderStorageStats[selectedFolder].gbLabel} stored ({folderStorageStats[selectedFolder].mbLabel}) ·{' '}
+                {folderStorageStats[selectedFolder].itemCount}{' '}
+                {folderStorageStats[selectedFolder].itemCount === 1 ? 'item' : 'items'} in folder
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {canManageVault && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm(selectedFolder);
+                  setShowAddModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add to {selectedFolder}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSelectedFolder('ALL')}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Show All Folders
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Expiry & Sign-Off Alerts Strip */}
       {(alertSummary.expired > 0 ||
@@ -1144,11 +1294,17 @@ export function DocumentVaultView({
                               )}
                               {renderVaultWorkflowBadge(getVaultWorkflowStatus(doc))}
                               {pendingVaultEditIds.has(doc.id) && <PendingApprovalBadge compact />}
-                              {isFile && (
-                                <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                  {formatStorageSize(doc.fileSize)}
-                                </span>
-                              )}
+                              {(() => {
+                                const docBytes = getVaultDocumentByteSize(doc);
+                                return (
+                                  <span
+                                    title={`${formatStorageInGb(docBytes)} (${formatStorageInMb(docBytes)})`}
+                                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                                  >
+                                    {formatStorageSize(docBytes)}
+                                  </span>
+                                );
+                              })()}
                             </div>
                             {doc.description && (
                               <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1475,6 +1631,34 @@ export function DocumentVaultView({
                   </select>
                 </div>
               </div>
+
+              {/* Live Folder Capacity & Projected Storage Impact */}
+              {(() => {
+                const currentFolderStats = folderStorageStats[folder];
+                const addedBytes =
+                  sourceType === 'uploaded_file' && selectedFile ? selectedFile.size : 0;
+                const projectedBytes = currentFolderStats.bytes + addedBytes;
+                return (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700 dark:text-slate-300">
+                        Folder Storage ({folder}):
+                      </span>
+                      <span className="font-mono font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                        {currentFolderStats.gbLabel} stored ({currentFolderStats.mbLabel})
+                      </span>
+                    </div>
+                    {addedBytes > 0 && (
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-1 text-emerald-700 dark:border-slate-800 dark:text-emerald-300">
+                        <span className="font-medium">After adding file:</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          {formatStorageInGb(projectedBytes)} stored ({formatStorageInMb(projectedBytes)})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">

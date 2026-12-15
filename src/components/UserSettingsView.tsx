@@ -67,11 +67,14 @@ import {
   UserPreferences,
 } from '../types/nexops';
 import {
+  calculateFolderStorageStats,
   calculateVaultStorageStats,
   CORPORATE_THEME_COMBOS,
   evaluatePasswordStrength,
   formatDateTime,
   formatOooWindow,
+  formatStorageInGb,
+  formatStorageInMb,
   formatStorageSize,
   getFocusRemainingLabel,
   isFocusModeCurrentlyActive,
@@ -347,16 +350,18 @@ export function UserSettingsView({
   );
 
   const categoryBreakdown = useMemo(() => {
+    const byFolder = calculateFolderStorageStats(vaultDocuments);
     return VAULT_CATEGORY_META.map((meta) => {
-      const items = vaultDocuments.filter((d) => d.folder === meta.folder);
-      const bytes = items.reduce(
-        (sum, d) => sum + (typeof d.fileSize === 'number' && d.fileSize > 0 ? d.fileSize : 0),
-        0,
-      );
+      const fStats = byFolder[meta.folder];
       return {
         ...meta,
-        count: items.length,
-        bytes,
+        count: fStats.itemCount,
+        bytes: fStats.bytes,
+        gbLabel: fStats.gbLabel,
+        mbLabel: fStats.mbLabel,
+        fileCount: fStats.fileCount,
+        linkCount: fStats.linkCount,
+        quotaSharePercent: fStats.quotaSharePercent,
       };
     });
   }, [vaultDocuments]);
@@ -1378,9 +1383,12 @@ export function UserSettingsView({
                     Total Enterprise Cloud Storage
                   </p>
                   <p className="mt-0.5 text-lg font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                    {formatStorageSize(storageStats.usedBytes)}{' '}
+                    {formatStorageInGb(storageStats.usedBytes)}{' '}
+                    <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      ({formatStorageInMb(storageStats.usedBytes)})
+                    </span>{' '}
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                      of {formatStorageSize(TEN_GB_BYTES)} used
+                      of {formatStorageSize(TEN_GB_BYTES)} stored
                     </span>
                   </p>
                 </div>
@@ -1397,7 +1405,7 @@ export function UserSettingsView({
                     {storageStats.usedPercent.toFixed(2)}% Used
                   </span>
                   <p className="mt-1 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                    {formatStorageSize(storageStats.remainingBytes)} remaining ·{' '}
+                    {formatStorageInGb(storageStats.remainingBytes)} ({formatStorageInMb(storageStats.remainingBytes)}) remaining ·{' '}
                     {storageStats.fileCount} files · {storageStats.linkCount} external links
                   </p>
                 </div>
@@ -1410,7 +1418,7 @@ export function UserSettingsView({
                       ? 'bg-rose-600'
                       : storageStats.usedPercent >= 70
                         ? 'bg-amber-500'
-                        : 'bg-indigo-600'
+                        : 'bg-[#0F172A] dark:bg-indigo-500'
                   }`}
                   style={{
                     width: `${Math.max(storageStats.usedBytes > 0 ? 1.5 : 0, Math.min(100, storageStats.usedPercent))}%`,
@@ -1423,27 +1431,42 @@ export function UserSettingsView({
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {categoryBreakdown.map((cat) => {
                 const Icon = cat.icon;
+                const barWidth =
+                  cat.bytes > 0 ? Math.max(2, Math.min(100, cat.quotaSharePercent)) : 0;
                 return (
                   <div
                     key={cat.folder}
-                    className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
+                    className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${cat.colorClass}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <span className="font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-slate-100">
-                        {formatStorageSize(cat.bytes)}
-                      </span>
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${cat.colorClass}`}
+                        >
+                          <Icon className="h-4 w-4" />
+                        </span>
+                        <div className="text-right">
+                          <span className="block font-mono text-xs font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                            {cat.gbLabel} stored
+                          </span>
+                          <span className="block font-mono text-[10px] font-medium text-slate-500 tabular-nums dark:text-slate-400">
+                            {cat.mbLabel}
+                          </span>
+                        </div>
+                      </div>
+                      <p className="mt-2.5 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {cat.folder}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                        {cat.count} {cat.count === 1 ? 'item' : 'items'} · {cat.quotaSharePercent.toFixed(2)}% of 10 GB
+                      </p>
                     </div>
-                    <p className="mt-2.5 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                      {cat.folder}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                      {cat.count} {cat.count === 1 ? 'document' : 'documents'}
-                    </p>
+                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full bg-[#0F172A] transition-all duration-300 dark:bg-indigo-500"
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
                   </div>
                 );
               })}

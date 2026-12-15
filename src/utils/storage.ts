@@ -15,6 +15,7 @@ import {
   DEFAULT_USER_PREFERENCES,
   DbAccessRole,
   DepartmentShiftConfig,
+  DocumentVaultFolder,
   DocumentVaultItem,
   FocusModeState,
   FocusSnoozeDuration,
@@ -1433,7 +1434,50 @@ export function exportAttendanceLogsCsv(logs: AttendanceLog[]): void {
   URL.revokeObjectURL(url);
 }
 
-export const TEN_GB_BYTES = 10 * 1024 * 1024 * 1024;
+export const BYTES_PER_MB = 1024 * 1024;
+export const BYTES_PER_GB = 1024 * 1024 * 1024;
+export const TEN_GB_BYTES = 10 * BYTES_PER_GB;
+
+export const DOCUMENT_VAULT_FOLDERS: DocumentVaultFolder[] = [
+  'HR & Policies',
+  'Operations & SOPs',
+  'Accounts & Finance',
+  'Client Contracts',
+];
+
+function getUtf8ByteLength(text: string): number {
+  if (!text) return 0;
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length;
+  }
+  return text.length;
+}
+
+export function getVaultDocumentByteSize(doc: DocumentVaultItem): number {
+  if (typeof doc.fileSize === 'number' && Number.isFinite(doc.fileSize) && doc.fileSize > 0) {
+    return doc.fileSize;
+  }
+  if (typeof doc.fileDataUrl === 'string' && doc.fileDataUrl.length > 0) {
+    const commaIdx = doc.fileDataUrl.indexOf(',');
+    const payload = commaIdx >= 0 ? doc.fileDataUrl.slice(commaIdx + 1) : doc.fileDataUrl;
+    if (commaIdx >= 0 && doc.fileDataUrl.slice(0, commaIdx).includes(';base64')) {
+      const cleanLen = payload.replace(/\s+/g, '').length;
+      const padding = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+      return Math.max(0, Math.floor((cleanLen * 3) / 4) - padding);
+    }
+    return getUtf8ByteLength(payload);
+  }
+  const metadataPayload = JSON.stringify({
+    title: doc.title,
+    folder: doc.folder,
+    department: doc.department,
+    description: doc.description,
+    url: doc.url ?? '',
+    fileName: doc.fileName ?? '',
+    accessTag: doc.accessTag,
+  });
+  return getUtf8ByteLength(metadataPayload);
+}
 
 export function formatStorageSize(bytes?: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -1446,6 +1490,36 @@ export function formatStorageSize(bytes?: number | null): string {
   return `${gb.toFixed(2)} GB`;
 }
 
+export function formatStorageInGb(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0.00 GB';
+  const gb = bytes / BYTES_PER_GB;
+  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  if (gb >= 0.01) return `${gb.toFixed(3)} GB`;
+  return `${gb.toFixed(4)} GB`;
+}
+
+export function formatStorageInMb(bytes?: number | null): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '0.00 MB';
+  const mb = bytes / BYTES_PER_MB;
+  if (mb >= 100) return `${mb.toFixed(1)} MB`;
+  if (mb >= 0.01) return `${mb.toFixed(2)} MB`;
+  return `${mb.toFixed(4)} MB`;
+}
+
+export function formatStorageMbAndGb(bytes?: number | null): {
+  gb: string;
+  mb: string;
+  combined: string;
+} {
+  const gb = formatStorageInGb(bytes);
+  const mb = formatStorageInMb(bytes);
+  return {
+    gb,
+    mb,
+    combined: `${gb} (${mb})`,
+  };
+}
+
 export interface VaultStorageStats {
   usedBytes: number;
   quotaBytes: number;
@@ -1455,22 +1529,32 @@ export interface VaultStorageStats {
   linkCount: number;
 }
 
+export interface FolderStorageStats {
+  folder: DocumentVaultFolder;
+  bytes: number;
+  megabytes: number;
+  gigabytes: number;
+  gbLabel: string;
+  mbLabel: string;
+  combinedLabel: string;
+  fileCount: number;
+  linkCount: number;
+  itemCount: number;
+  quotaSharePercent: number;
+}
+
 export function calculateVaultStorageStats(documents: DocumentVaultItem[]): VaultStorageStats {
   let usedBytes = 0;
   let fileCount = 0;
   let linkCount = 0;
 
   for (const doc of documents) {
+    const docBytes = getVaultDocumentByteSize(doc);
+    usedBytes += docBytes;
     if (doc.sourceType === 'uploaded_file') {
       fileCount += 1;
-      if (typeof doc.fileSize === 'number' && Number.isFinite(doc.fileSize) && doc.fileSize > 0) {
-        usedBytes += doc.fileSize;
-      }
     } else {
       linkCount += 1;
-      if (typeof doc.fileSize === 'number' && Number.isFinite(doc.fileSize) && doc.fileSize > 0) {
-        usedBytes += doc.fileSize;
-      }
     }
   }
 
@@ -1485,6 +1569,60 @@ export function calculateVaultStorageStats(documents: DocumentVaultItem[]): Vaul
     fileCount,
     linkCount,
   };
+}
+
+export function calculateFolderStorageStats(
+  documents: DocumentVaultItem[],
+): Record<DocumentVaultFolder, FolderStorageStats> {
+  const buckets: Record<
+    DocumentVaultFolder,
+    { bytes: number; fileCount: number; linkCount: number; itemCount: number }
+  > = {
+    'HR & Policies': { bytes: 0, fileCount: 0, linkCount: 0, itemCount: 0 },
+    'Operations & SOPs': { bytes: 0, fileCount: 0, linkCount: 0, itemCount: 0 },
+    'Accounts & Finance': { bytes: 0, fileCount: 0, linkCount: 0, itemCount: 0 },
+    'Client Contracts': { bytes: 0, fileCount: 0, linkCount: 0, itemCount: 0 },
+  };
+
+  for (const doc of documents) {
+    const bucket = buckets[doc.folder];
+    if (!bucket) continue;
+    bucket.bytes += getVaultDocumentByteSize(doc);
+    bucket.itemCount += 1;
+    if (doc.sourceType === 'uploaded_file') {
+      bucket.fileCount += 1;
+    } else {
+      bucket.linkCount += 1;
+    }
+  }
+
+  const result = {} as Record<DocumentVaultFolder, FolderStorageStats>;
+  for (const folder of DOCUMENT_VAULT_FOLDERS) {
+    const bucket = buckets[folder];
+    const gbLabel = formatStorageInGb(bucket.bytes);
+    const mbLabel = formatStorageInMb(bucket.bytes);
+    result[folder] = {
+      folder,
+      bytes: bucket.bytes,
+      megabytes: bucket.bytes / BYTES_PER_MB,
+      gigabytes: bucket.bytes / BYTES_PER_GB,
+      gbLabel,
+      mbLabel,
+      combinedLabel: `${gbLabel} (${mbLabel})`,
+      fileCount: bucket.fileCount,
+      linkCount: bucket.linkCount,
+      itemCount: bucket.itemCount,
+      quotaSharePercent: Math.min(100, (bucket.bytes / TEN_GB_BYTES) * 100),
+    };
+  }
+  return result;
+}
+
+export function calculateAllFolderStorageStats(
+  documents: DocumentVaultItem[],
+): FolderStorageStats[] {
+  const byFolder = calculateFolderStorageStats(documents);
+  return DOCUMENT_VAULT_FOLDERS.map((folder) => byFolder[folder]);
 }
 
 export function buildDmRoomId(emailA: string, emailB: string): string {
