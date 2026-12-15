@@ -36,11 +36,11 @@ import {
   TeamMember,
 } from '../types/nexops';
 import {
+  convertCurrency,
   formatCurrency,
   formatDateTime,
   getBudgetHealthTone,
   getBudgetUtilizationPct,
-  toUsdEquivalent,
 } from '../utils/storage';
 import { ContributorAvatar } from './ContributorAvatar';
 import { ProjectVisualAsset } from './ProjectVisualAsset';
@@ -222,21 +222,21 @@ export function ProjectsDirectoryView({
   const droppedCount = displayProjects.filter((p) => getProjectOutcome(p) === 'Dropped').length;
 
   const financialRollup = useMemo(() => {
-    const totalReceivedUsd = displayProjects.reduce(
+    const totalReceivedPkr = displayProjects.reduce(
       (sum, p) =>
-        sum + toUsdEquivalent(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'USD'),
+        sum + convertCurrency(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'PKR', 'PKR'),
       0,
     );
-    const totalInvestedUsd = displayProjects.reduce(
+    const totalInvestedPkr = displayProjects.reduce(
       (sum, p) =>
-        sum + toUsdEquivalent(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'USD'),
+        sum + convertCurrency(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'PKR', 'PKR'),
       0,
     );
-    const utilPct = getBudgetUtilizationPct(totalReceivedUsd, totalInvestedUsd);
+    const utilPct = getBudgetUtilizationPct(totalReceivedPkr, totalInvestedPkr);
     return {
-      totalReceivedUsd,
-      totalInvestedUsd,
-      netBalanceUsd: totalReceivedUsd - totalInvestedUsd,
+      totalReceivedPkr,
+      totalInvestedPkr,
+      netBalancePkr: totalReceivedPkr - totalInvestedPkr,
       utilPct,
     };
   }, [displayProjects]);
@@ -257,8 +257,8 @@ export function ProjectsDirectoryView({
     setDepartment(availableDepartments[0] ?? 'Engineering');
     setStatus('Active');
     setBudgetHours('1200');
-    setCurrency('USD');
-    setEstimatedBudget('500000');
+    setCurrency('PKR');
+    setEstimatedBudget('25000000');
     setActualSpend('0');
     setSummary('');
     setVisualKey('datacenter');
@@ -396,7 +396,7 @@ export function ProjectsDirectoryView({
             </span>
             <FolderKanban className="h-4 w-4 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
             {displayProjects.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
@@ -404,45 +404,45 @@ export function ProjectsDirectoryView({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total Amount Received
             </span>
-            <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <Wallet className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
-            {formatCurrency(financialRollup.totalReceivedUsd, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-emerald-700 tabular-nums sm:text-xl 2xl:text-2xl dark:text-emerald-400">
+            {formatCurrency(financialRollup.totalReceivedPkr, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Approved funding pool across portfolio
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total Amount Invested
             </span>
-            <Coins className="h-4 w-4 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
+            <Coins className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {formatCurrency(financialRollup.totalInvestedUsd, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
+            {formatCurrency(financialRollup.totalInvestedPkr, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
             {financialRollup.utilPct}% of total funding deployed
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Net Unallocated Balance
             </span>
-            <Briefcase className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+            <Briefcase className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {formatCurrency(financialRollup.netBalanceUsd, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
+            {formatCurrency(financialRollup.netBalancePkr, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Includes ring-fenced reserves from dropped initiatives

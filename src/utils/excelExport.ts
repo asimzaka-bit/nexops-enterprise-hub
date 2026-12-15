@@ -11,21 +11,40 @@ export function exportEmployeesToExcel(
       Designation: emp.designation,
       Department: emp.department,
       Region: emp.region,
-      Salary: emp.salary,
-      Bonuses: emp.bonuses,
+      'Salary (PKR)': emp.salary,
+      'Bonuses (PKR)': emp.bonuses,
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(rows, {
-      header: ['Name', 'Designation', 'Department', 'Region', 'Salary', 'Bonuses'],
+      header: [
+        'Name',
+        'Designation',
+        'Department',
+        'Region',
+        'Salary (PKR)',
+        'Bonuses (PKR)',
+      ],
     });
+
+    // Apply native Excel PKR currency formatting to every salary and bonus cell
+    for (let r = 1; r <= rows.length; r++) {
+      const salaryRef = XLSX.utils.encode_cell({ r, c: 4 });
+      const bonusRef = XLSX.utils.encode_cell({ r, c: 5 });
+      if (worksheet[salaryRef]) {
+        worksheet[salaryRef].z = '"PKR "#,##0';
+      }
+      if (worksheet[bonusRef]) {
+        worksheet[bonusRef].z = '"PKR "#,##0';
+      }
+    }
 
     worksheet['!cols'] = [
       { wch: 26 },
       { wch: 32 },
       { wch: 26 },
       { wch: 22 },
-      { wch: 14 },
-      { wch: 14 },
+      { wch: 18 },
+      { wch: 18 },
     ];
 
     const workbook = XLSX.utils.book_new();

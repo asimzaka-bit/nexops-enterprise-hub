@@ -48,6 +48,7 @@ import {
 import {
   buildBottleneckRadarSummary,
   compareTeamMembersStable,
+  convertCurrency,
   DepartmentScorecardRow,
   ExecutiveDepartmentAnalyticsRow,
   exportDepartmentScorecardCsv,
@@ -65,7 +66,6 @@ import {
   isRequestOverdue,
   isSuperAdminEmail,
   resolveLivePresenceOverride,
-  toUsdEquivalent,
 } from '../utils/storage';
 import {
   BudgetHealthBar,
@@ -813,14 +813,14 @@ export function DashboardView({
     return vals.reduce((sum, h) => sum + h, 0) / vals.length;
   }, [requests]);
 
-  const { portfolioBudgetUsd, portfolioSpendUsd, portfolioUtilPct, overBudgetProjectsCount } =
+  const { portfolioBudgetPkr, portfolioSpendPkr, portfolioUtilPct, overBudgetProjectsCount } =
     useMemo(() => {
       const budget = projects.reduce(
-        (sum, p) => sum + toUsdEquivalent(p.estimatedBudget ?? 0, p.currency || 'USD'),
+        (sum, p) => sum + convertCurrency(p.estimatedBudget ?? 0, p.currency || 'PKR', 'PKR'),
         0,
       );
       const spend = projects.reduce(
-        (sum, p) => sum + toUsdEquivalent(p.actualSpend ?? 0, p.currency || 'USD'),
+        (sum, p) => sum + convertCurrency(p.actualSpend ?? 0, p.currency || 'PKR', 'PKR'),
         0,
       );
       const util = getBudgetUtilizationPct(budget, spend);
@@ -828,8 +828,8 @@ export function DashboardView({
         (p) => getBudgetUtilizationPct(p.estimatedBudget ?? 0, p.actualSpend ?? 0) > 100,
       ).length;
       return {
-        portfolioBudgetUsd: budget,
-        portfolioSpendUsd: spend,
+        portfolioBudgetPkr: budget,
+        portfolioSpendPkr: spend,
         portfolioUtilPct: util,
         overBudgetProjectsCount: overCount,
       };
@@ -1474,7 +1474,7 @@ export function DashboardView({
                 Financial Cost-Center &amp; Budget Variance Tracker
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Multi-currency project &amp; vendor budget utilization normalized in USD equivalent
+                Multi-currency project &amp; vendor budget utilization normalized in PKR equivalent
               </p>
             </div>
           </div>
@@ -1494,18 +1494,18 @@ export function DashboardView({
         <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
             <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Portfolio Estimated Budget (USD eq.)
+              Portfolio Estimated Budget (PKR eq.)
             </p>
-            <p className="mt-1 font-display text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-              {formatCurrency(portfolioBudgetUsd, 'USD')}
+            <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl dark:text-slate-100">
+              {formatCurrency(portfolioBudgetPkr, 'PKR')}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
             <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Portfolio Actual Spend (USD eq.)
+              Portfolio Actual Spend (PKR eq.)
             </p>
-            <p className="mt-1 font-display text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-              {formatCurrency(portfolioSpendUsd, 'USD')}
+            <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl dark:text-slate-100">
+              {formatCurrency(portfolioSpendPkr, 'PKR')}
             </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">

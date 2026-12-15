@@ -43,7 +43,7 @@ import {
 } from '../data/ourPeopleSample';
 import { CompanyProject, TeamMember } from '../types/nexops';
 import { exportEmployeesToExcel } from '../utils/excelExport';
-import { copyTextToClipboard, formatCurrency, toUsdEquivalent } from '../utils/storage';
+import { convertCurrency, copyTextToClipboard, formatCurrency } from '../utils/storage';
 import { ProjectVisualAsset } from './ProjectVisualAsset';
 import {
   ProjectContributorsSection,
@@ -123,6 +123,8 @@ export function OurPeopleView({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [copiedFieldKey, setCopiedFieldKey] = useState<string | null>(null);
   const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
+  const [selectedEmployeeRecord, setSelectedEmployeeRecord] =
+    useState<EnterpriseEmployeeRecord | null>(null);
 
   const portfolioProjects = useMemo(
     () => mergeCorporateBaselineProjects(projects),
@@ -153,16 +155,16 @@ export function OurPeopleView({
     ).length;
     const activeProjectsCount = totalProjects - passedProjectsCount - droppedProjectsCount;
 
-    const totalReceivedUsd = portfolioProjects.reduce(
+    const totalReceivedPkr = portfolioProjects.reduce(
       (sum, p) =>
         sum +
-        toUsdEquivalent(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'USD'),
+        convertCurrency(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'PKR', 'PKR'),
       0,
     );
-    const totalInvestedUsd = portfolioProjects.reduce(
+    const totalInvestedPkr = portfolioProjects.reduce(
       (sum, p) =>
         sum +
-        toUsdEquivalent(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'USD'),
+        convertCurrency(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'PKR', 'PKR'),
       0,
     );
 
@@ -185,9 +187,9 @@ export function OurPeopleView({
       passedProjectsCount,
       droppedProjectsCount,
       activeProjectsCount,
-      totalReceivedUsd,
-      totalInvestedUsd,
-      netBalanceUsd: totalReceivedUsd - totalInvestedUsd,
+      totalReceivedPkr,
+      totalInvestedPkr,
+      netBalancePkr: totalReceivedPkr - totalInvestedPkr,
       passedTotalCount: passedProjectsCount + passedEmployeesCount,
       droppedTotalCount: droppedProjectsCount + droppedEmployeesCount,
       deptOptions: Array.from(deptCounts.entries()).sort((a, b) => a[0].localeCompare(b[0])),
@@ -655,20 +657,20 @@ export function OurPeopleView({
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-5 overflow-x-clip sm:space-y-6">
-      {/* Top Balances Summary Cards */}
+      {/* Top Balances Summary Cards (PKR) */}
       <section
         aria-label="Employee & Project Financial Balances"
         className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total Payroll / Salary Pool
             </span>
             <Wallet className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {formatCurrency(ledgerMetrics.totalSalaryPool, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
+            {formatCurrency(ledgerMetrics.totalSalaryPool, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
             {ledgerMetrics.totalEmployees.toLocaleString()} Employees ·{' '}
@@ -676,50 +678,50 @@ export function OurPeopleView({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Total Bonuses Allocated
             </span>
             <Coins className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
-            {formatCurrency(ledgerMetrics.totalBonusesPool, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-emerald-700 tabular-nums sm:text-xl 2xl:text-2xl dark:text-emerald-400">
+            {formatCurrency(ledgerMetrics.totalBonusesPool, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
-            Avg {formatCurrency(Math.round(ledgerMetrics.totalBonusesPool / ledgerMetrics.totalEmployees), 'USD')} / employee
+            Avg {formatCurrency(Math.round(ledgerMetrics.totalBonusesPool / ledgerMetrics.totalEmployees), 'PKR')} / employee
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Project Funding Received
             </span>
             <FolderKanban className="h-4 w-4 shrink-0 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {formatCurrency(ledgerMetrics.totalReceivedUsd, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
+            {formatCurrency(ledgerMetrics.totalReceivedPkr, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
             Across {ledgerMetrics.totalProjects} Enterprise Projects
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+        <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Project Invested &amp; Net Balance
             </span>
             <Building2 className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {formatCurrency(ledgerMetrics.totalInvestedUsd, 'USD')}
+          <p className="mt-2 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl 2xl:text-2xl dark:text-slate-100">
+            {formatCurrency(ledgerMetrics.totalInvestedPkr, 'PKR')}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
             Remaining Balance:{' '}
             <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-              {formatCurrency(ledgerMetrics.netBalanceUsd, 'USD')}
+              {formatCurrency(ledgerMetrics.netBalancePkr, 'PKR')}
             </span>
           </p>
         </div>
@@ -1110,6 +1112,33 @@ export function OurPeopleView({
                           )}
                         </dd>
                       </div>
+
+                      {(() => {
+                        const matchedEmp =
+                          ENTERPRISE_EMPLOYEES.find(
+                            (e) =>
+                              e.name.toLowerCase() === selectedPerson.name.toLowerCase(),
+                          ) ??
+                          ENTERPRISE_EMPLOYEES.find(
+                            (e) => e.staffCategory === selectedPerson.staffCategory,
+                          ) ??
+                          ENTERPRISE_EMPLOYEES[0];
+                        return (
+                          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+                            <dt className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Compensation (PKR)</span>
+                            </dt>
+                            <dd className="mt-1 font-mono text-xs font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                              {formatCurrency(matchedEmp.salary, 'PKR')}{' '}
+                              <span className="font-normal text-slate-400">·</span>{' '}
+                              <span className="text-emerald-700 dark:text-emerald-400">
+                                +{formatCurrency(matchedEmp.bonuses, 'PKR')} bonus
+                              </span>
+                            </dd>
+                          </div>
+                        );
+                      })()}
                     </dl>
                   </section>
 
@@ -1608,16 +1637,119 @@ export function OurPeopleView({
                   </div>
                 ) : (
                   <>
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[880px] border-collapse text-left text-xs">
+                    {/* Mobile Card List (< md) — Zero Horizontal Overflow */}
+                    <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+                      {paginatedEmployees.map((emp: EnterpriseEmployeeRecord) => (
+                        <div
+                          key={emp.id}
+                          className="space-y-3 p-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                        >
+                          <div className="flex items-start justify-between gap-2.5">
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <UserAvatar
+                                name={emp.name}
+                                sizeClass="h-9 w-9"
+                                roundedClass="rounded-full"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedEmployeeRecord(emp)}
+                                    className="truncate text-left text-xs font-bold text-slate-900 hover:text-indigo-700 dark:text-slate-100 dark:hover:text-indigo-400"
+                                  >
+                                    {emp.name}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleCopyField(emp.id, 'name', emp.name)
+                                    }
+                                    title="Copy Name"
+                                    aria-label={`Copy ${emp.name}`}
+                                    className="inline-flex shrink-0 items-center rounded p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-white"
+                                  >
+                                    {copiedFieldKey === `${emp.id}:name` ? (
+                                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                    ) : (
+                                      <Copy className="h-3 w-3" />
+                                    )}
+                                  </button>
+                                </div>
+                                <p className="truncate text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                  {emp.designation}
+                                </p>
+                                <p className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                                  {emp.employeeCode} · {emp.isManager ? 'Manager' : 'Staff'}
+                                </p>
+                              </div>
+                            </div>
+
+                            <span
+                              className={`shrink-0 text-[11px] font-semibold ${
+                                emp.approvalOutcome === 'Passed'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : emp.approvalOutcome === 'Dropped'
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-sky-700 dark:text-sky-400'
+                              }`}
+                            >
+                              {emp.approvalOutcome}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div className="min-w-0">
+                              <span className="text-slate-500 dark:text-slate-400">Department</span>
+                              <p className="truncate font-medium text-slate-800 dark:text-slate-200">
+                                {emp.department}
+                              </p>
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-slate-500 dark:text-slate-400">Region</span>
+                              <p className="truncate font-medium text-slate-800 dark:text-slate-200">
+                                {emp.region}
+                              </p>
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-slate-500 dark:text-slate-400">Salary</span>
+                              <p className="font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                                {formatCurrency(emp.salary, 'PKR')}
+                              </p>
+                            </div>
+                            <div className="min-w-0">
+                              <span className="text-slate-500 dark:text-slate-400">Bonuses</span>
+                              <p className="font-mono font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                                {formatCurrency(emp.bonuses, 'PKR')}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEmployeeRecord(emp)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <span>View Details</span>
+                              <ArrowUpRight className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop High-Density Table (>= md) */}
+                    <div className="hidden overflow-x-auto md:block">
+                      <table className="w-full min-w-[920px] border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50/90 text-[11px] font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
                             <th className="py-3 pr-3 pl-4">Employee</th>
                             <th className="px-3 py-3">Designation</th>
                             <th className="px-3 py-3">Department</th>
                             <th className="px-3 py-3">Region</th>
-                            <th className="px-3 py-3 text-right">Salary</th>
-                            <th className="px-3 py-3 text-right">Bonuses</th>
+                            <th className="px-3 py-3 text-right">Salary (PKR)</th>
+                            <th className="px-3 py-3 text-right">Bonuses (PKR)</th>
                             <th className="py-3 pr-4 pl-3 text-right">Status</th>
                           </tr>
                         </thead>
@@ -1625,7 +1757,8 @@ export function OurPeopleView({
                           {paginatedEmployees.map((emp: EnterpriseEmployeeRecord) => (
                             <tr
                               key={emp.id}
-                              className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/45"
+                              onClick={() => setSelectedEmployeeRecord(emp)}
+                              className="cursor-pointer transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/45"
                             >
                               <td className="py-2.5 pr-3 pl-4">
                                 <div className="flex items-center gap-2.5">
@@ -1641,9 +1774,10 @@ export function OurPeopleView({
                                       </span>
                                       <button
                                         type="button"
-                                        onClick={() =>
-                                          void handleCopyField(emp.id, 'name', emp.name)
-                                        }
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void handleCopyField(emp.id, 'name', emp.name);
+                                        }}
                                         title="Copy Name"
                                         aria-label={`Copy ${emp.name}`}
                                         className="inline-flex shrink-0 items-center rounded p-0.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-[#0F172A] dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-white"
@@ -1674,10 +1808,10 @@ export function OurPeopleView({
                                 </span>
                               </td>
                               <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap dark:text-slate-100">
-                                {formatCurrency(emp.salary, 'USD')}
+                                {formatCurrency(emp.salary, 'PKR')}
                               </td>
                               <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap dark:text-emerald-400">
-                                {formatCurrency(emp.bonuses, 'USD')}
+                                {formatCurrency(emp.bonuses, 'PKR')}
                               </td>
                               <td className="py-2.5 pr-4 pl-3 text-right whitespace-nowrap">
                                 <span
@@ -1742,6 +1876,184 @@ export function OurPeopleView({
         project={historyProject}
         onClose={() => setHistoryProject(null)}
       />
+
+      {selectedEmployeeRecord && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="employee-detail-modal-title"
+          onClick={() => setSelectedEmployeeRecord(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <UserAvatar
+                  name={selectedEmployeeRecord.name}
+                  sizeClass="h-12 w-12"
+                  roundedClass="rounded-full"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      id="employee-detail-modal-title"
+                      className="truncate font-display text-base font-bold text-slate-900 dark:text-slate-100"
+                    >
+                      {selectedEmployeeRecord.name}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyField(
+                          selectedEmployeeRecord.id,
+                          'name',
+                          selectedEmployeeRecord.name,
+                        )
+                      }
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    >
+                      {copiedFieldKey === `${selectedEmployeeRecord.id}:name` ? (
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>
+                        {copiedFieldKey === `${selectedEmployeeRecord.id}:name`
+                          ? 'Copied'
+                          : 'Copy Name'}
+                      </span>
+                    </button>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {selectedEmployeeRecord.designation}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
+                    {selectedEmployeeRecord.employeeCode} ·{' '}
+                    {selectedEmployeeRecord.isManager ? 'Manager' : 'Staff'} ·{' '}
+                    {selectedEmployeeRecord.approvalOutcome}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedEmployeeRecord(null)}
+                aria-label="Close employee details"
+                className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+              {/* PKR Compensation Breakdown */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Monthly Salary (PKR)
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                    {formatCurrency(selectedEmployeeRecord.salary, 'PKR')}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Allocated Bonuses (PKR)
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                    {formatCurrency(selectedEmployeeRecord.bonuses, 'PKR')}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+                  <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Total Compensation
+                  </p>
+                  <p className="mt-1 font-mono text-base font-bold text-[#0F172A] tabular-nums dark:text-indigo-400">
+                    {formatCurrency(
+                      selectedEmployeeRecord.salary + selectedEmployeeRecord.bonuses,
+                      'PKR',
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                  <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Department
+                  </dt>
+                  <dd className="mt-1 text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {selectedEmployeeRecord.department}
+                  </dd>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                  <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Region &amp; Office
+                  </dt>
+                  <dd className="mt-1 text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {selectedEmployeeRecord.region} · {selectedEmployeeRecord.officeLocation}
+                  </dd>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                  <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Corporate Email
+                  </dt>
+                  <dd className="mt-1 flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedEmployeeRecord.email}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyField(
+                          selectedEmployeeRecord.id,
+                          'email',
+                          selectedEmployeeRecord.email,
+                        )
+                      }
+                      aria-label="Copy Email"
+                      className="inline-flex shrink-0 items-center rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                    >
+                      {copiedFieldKey === `${selectedEmployeeRecord.id}:email` ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </dd>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                  <dt className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Tenure &amp; Contact
+                  </dt>
+                  <dd className="mt-1 text-xs font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                    {formatTenureLabel(selectedEmployeeRecord.sinceDate)} ·{' '}
+                    {selectedEmployeeRecord.extension}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="flex items-center justify-end border-t border-slate-200 px-4 py-3 sm:px-6 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedEmployeeRecord(null)}
+                className="rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                Close Details
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
