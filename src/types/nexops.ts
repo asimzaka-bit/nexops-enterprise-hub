@@ -87,6 +87,19 @@ export interface CompanyBrandingConfig {
 export type ProjectStatus = 'Active' | 'On Hold' | 'Completed';
 export type ProjectType = 'Internal Project' | 'Client Engagement' | 'Vendor Program';
 
+export type ProjectOutcomeStatus = 'Passed' | 'Active' | 'Dropped';
+
+export interface ProjectWorkHistoryEntry {
+  id: string;
+  contributorName: string;
+  contributorRole: string;
+  contributorDepartment: string;
+  portraitKey: 'exec_male' | 'exec_female' | 'eng_male' | 'eng_female' | 'ops_male' | 'ops_female';
+  workSummary: string;
+  milestoneTag: string;
+  dateLabel: string;
+}
+
 export interface CompanyProject {
   id: string;
   code: string;
@@ -95,10 +108,16 @@ export interface CompanyProject {
   leadManager: string;
   department: Department;
   status: ProjectStatus;
+  outcomeStatus?: ProjectOutcomeStatus;
   budgetHours: number;
   currency: CurrencyCode;
   estimatedBudget: number;
   actualSpend: number;
+  amountReceived?: number;
+  amountInvested?: number;
+  summary?: string;
+  visualKey?: string;
+  workHistory?: ProjectWorkHistoryEntry[];
   updatedAt: string;
 }
 

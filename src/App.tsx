@@ -48,6 +48,10 @@ import { BottleneckRadarView } from './components/ops/BottleneckRadarView';
 import { FocusModeView } from './components/ops/FocusModeView';
 import { OooCoverageView } from './components/ops/OooCoverageView';
 import { SlaDeadlineTrackerView } from './components/ops/SlaDeadlineTrackerView';
+import {
+  CORPORATE_20_PROJECTS,
+  mergeCorporateBaselineProjects,
+} from './data/enterpriseDataset';
 import { useViewport } from './hooks/useViewport';
 import {
   AnnouncementPriorityTag,
@@ -2649,7 +2653,9 @@ export default function App() {
   );
 
   const activeProjectsCount = useMemo(
-    () => state.projects.filter((p) => p.status === 'Active').length,
+    () =>
+      mergeCorporateBaselineProjects(state.projects).filter((p) => p.status === 'Active')
+        .length,
     [state.projects],
   );
 
@@ -4942,7 +4948,9 @@ export default function App() {
       denyPermission('Update project record', 'Editor or Super Admin');
       return;
     }
-    const target = state.projects.find((p) => p.id === projectId);
+    const target =
+      state.projects.find((p) => p.id === projectId) ??
+      CORPORATE_20_PROJECTS.find((p) => p.id === projectId);
     if (!target) return;
 
     if (currentUser.role === 'Editor') {
@@ -5013,7 +5021,9 @@ export default function App() {
     );
     setState((prev) => ({
       ...prev,
-      projects: prev.projects.map((p) => (p.id === projectId ? updatedProject : p)),
+      projects: prev.projects.some((p) => p.id === projectId)
+        ? prev.projects.map((p) => (p.id === projectId ? updatedProject : p))
+        : [updatedProject, ...prev.projects],
       requests: prev.requests.map((r) =>
         r.projectId === projectId
           ? {
@@ -11588,6 +11598,8 @@ export default function App() {
                   <OurPeopleView
                     companyName={branding.companyName}
                     currentUser={currentUser}
+                    projects={state.projects}
+                    onNavigateToProjects={() => handleSelectSection('projects')}
                     onNavigateToMail={() => {
                       setMailChatRequestedMode({ mode: 'mail', nonce: Date.now() });
                       handleSelectSection('mailchat');

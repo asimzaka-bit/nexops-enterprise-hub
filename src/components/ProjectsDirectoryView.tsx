@@ -1,9 +1,10 @@
 import {
   Briefcase,
   CheckCircle2,
-  Clock,
+  Coins,
   Edit3,
   FolderKanban,
+  History,
   LayoutGrid,
   PauseCircle,
   Plus,
@@ -13,14 +14,21 @@ import {
   Trash2,
   Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
+import {
+  CORPORATE_20_PROJECTS,
+  ENTERPRISE_EMPLOYEES,
+  mergeCorporateBaselineProjects,
+} from '../data/enterpriseDataset';
 import {
   CompanyProject,
   CurrencyCode,
   Department,
   OperationalRequest,
   PendingEditorChange,
+  ProjectOutcomeStatus,
   ProjectStatus,
   ProjectType,
   Role,
@@ -34,6 +42,12 @@ import {
   getBudgetUtilizationPct,
   toUsdEquivalent,
 } from '../utils/storage';
+import { ContributorAvatar } from './ContributorAvatar';
+import { ProjectVisualAsset } from './ProjectVisualAsset';
+import {
+  ProjectContributorsSection,
+  ProjectWorkHistoryModal,
+} from './ProjectWorkHistoryModal';
 import { BudgetHealthBar, PendingApprovalBadge } from './StatusIndicator';
 
 interface ProjectsDirectoryViewProps {
@@ -61,6 +75,23 @@ const PROJECT_TYPES: ProjectType[] = [
 
 const PROJECT_STATUSES: ProjectStatus[] = ['Active', 'On Hold', 'Completed'];
 
+const VISUAL_KEYS: { value: string; label: string }[] = [
+  { value: 'datacenter', label: 'Data Center & Cloud' },
+  { value: 'solar', label: 'Solar & Renewable Grid' },
+  { value: 'port', label: 'Maritime Port & Logistics' },
+  { value: 'campus', label: 'Corporate Smart Campus' },
+  { value: 'medical', label: 'Diagnostic Lab & Health' },
+  { value: 'telecom', label: '5G & Fiber Telecom' },
+  { value: 'cybersec', label: 'Zero-Trust Cybersecurity' },
+  { value: 'erp', label: 'Enterprise ERP & Finance' },
+  { value: 'coldchain', label: 'Cold-Chain Fleet' },
+  { value: 'robotics', label: 'Industrial Robotics' },
+  { value: 'fulfillment', label: 'Automated Fulfillment' },
+  { value: 'rail', label: 'Transit Rail Signaling' },
+  { value: 'battery', label: 'BESS Microgrid Storage' },
+  { value: 'pipeline', label: 'Pipeline Telemetry' },
+];
+
 function generateNextProjectCode(projects: CompanyProject[]): string {
   const maxNum = projects.reduce((max, p) => {
     const match = p.code.match(/^PRJ-(\d+)$/i);
@@ -69,8 +100,15 @@ function generateNextProjectCode(projects: CompanyProject[]): string {
       return n > max ? n : max;
     }
     return max;
-  }, 100);
+  }, 220);
   return `PRJ-${maxNum + 1}`;
+}
+
+function getProjectOutcome(proj: CompanyProject): ProjectOutcomeStatus {
+  if (proj.outcomeStatus) return proj.outcomeStatus;
+  if (proj.status === 'Completed') return 'Passed';
+  if (proj.status === 'On Hold') return 'Dropped';
+  return 'Active';
 }
 
 export function ProjectsDirectoryView({
@@ -87,6 +125,11 @@ export function ProjectsDirectoryView({
   onFilterQueueByProject,
 }: ProjectsDirectoryViewProps) {
   const canManage = activeRole === 'Admin' || activeRole === 'Editor';
+
+  const displayProjects = useMemo(
+    () => mergeCorporateBaselineProjects(projects.length > 0 ? projects : CORPORATE_20_PROJECTS),
+    [projects],
+  );
 
   const pendingProjectEditIds = useMemo(() => {
     const set = new Set<string>();
@@ -112,10 +155,11 @@ export function ProjectsDirectoryView({
 
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ProjectStatus | 'All'>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | 'Passed' | 'Active' | 'Dropped'>('All');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<CompanyProject | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
 
   // Modal Form State
   const [code, setCode] = useState('');
@@ -126,16 +170,19 @@ export function ProjectsDirectoryView({
   const [status, setStatus] = useState<ProjectStatus>('Active');
   const [budgetHours, setBudgetHours] = useState('400');
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
-  const [estimatedBudget, setEstimatedBudget] = useState('50000');
-  const [actualSpend, setActualSpend] = useState('0');
+  const [estimatedBudget, setEstimatedBudget] = useState('500000');
+  const [actualSpend, setActualSpend] = useState('125000');
+  const [summary, setSummary] = useState('');
+  const [visualKey, setVisualKey] = useState('datacenter');
   const [formError, setFormError] = useState<string | null>(null);
 
   const availableManagers = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
     const candidates = [
+      ...ENTERPRISE_EMPLOYEES.filter((m) => m.isManager).slice(0, 30).map((m) => m.name),
       ...teamMembers.filter((m) => m.active).map((m) => m.name),
-      ...projects.map((p) => p.leadManager),
+      ...displayProjects.map((p) => p.leadManager),
     ];
     for (const raw of candidates) {
       const clean = raw.trim();
@@ -146,46 +193,53 @@ export function ProjectsDirectoryView({
       list.push(clean);
     }
     return list;
-  }, [teamMembers, projects]);
+  }, [teamMembers, displayProjects]);
 
   const availableDepartments = useMemo(
-    () => Array.from(new Set([...departments, ...projects.map((p) => p.department)])),
-    [departments, projects],
+    () => Array.from(new Set([...departments, ...displayProjects.map((p) => p.department)])),
+    [departments, displayProjects],
   );
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return projects.filter((p) => {
-      const matchesStatus = statusFilter === 'All' || p.status === statusFilter;
+    return displayProjects.filter((p) => {
+      const outcome = getProjectOutcome(p);
+      const matchesStatus = statusFilter === 'All' || outcome === statusFilter;
       const matchesSearch =
         !q ||
         p.code.toLowerCase().includes(q) ||
         p.name.toLowerCase().includes(q) ||
         p.leadManager.toLowerCase().includes(q) ||
         p.department.toLowerCase().includes(q) ||
-        p.type.toLowerCase().includes(q);
+        p.type.toLowerCase().includes(q) ||
+        (p.summary ?? '').toLowerCase().includes(q);
       return matchesStatus && matchesSearch;
     });
-  }, [projects, searchQuery, statusFilter]);
+  }, [displayProjects, searchQuery, statusFilter]);
 
-  const activeCount = projects.filter((p) => p.status === 'Active').length;
-  const onHoldOrCompletedCount = projects.filter((p) => p.status !== 'Active').length;
+  const passedCount = displayProjects.filter((p) => getProjectOutcome(p) === 'Passed').length;
+  const activeCount = displayProjects.filter((p) => getProjectOutcome(p) === 'Active').length;
+  const droppedCount = displayProjects.filter((p) => getProjectOutcome(p) === 'Dropped').length;
 
   const financialRollup = useMemo(() => {
-    const totalEstUsd = projects.reduce(
-      (sum, p) => sum + toUsdEquivalent(p.estimatedBudget || 0, p.currency || 'USD'),
+    const totalReceivedUsd = displayProjects.reduce(
+      (sum, p) =>
+        sum + toUsdEquivalent(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'USD'),
       0,
     );
-    const totalSpendUsd = projects.reduce(
-      (sum, p) => sum + toUsdEquivalent(p.actualSpend || 0, p.currency || 'USD'),
+    const totalInvestedUsd = displayProjects.reduce(
+      (sum, p) =>
+        sum + toUsdEquivalent(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'USD'),
       0,
     );
-    const utilPct = getBudgetUtilizationPct(totalEstUsd, totalSpendUsd);
-    const overBudgetCount = projects.filter(
-      (p) => getBudgetUtilizationPct(p.estimatedBudget || 0, p.actualSpend || 0) > 100,
-    ).length;
-    return { totalEstUsd, totalSpendUsd, utilPct, overBudgetCount };
-  }, [projects]);
+    const utilPct = getBudgetUtilizationPct(totalReceivedUsd, totalInvestedUsd);
+    return {
+      totalReceivedUsd,
+      totalInvestedUsd,
+      netBalanceUsd: totalReceivedUsd - totalInvestedUsd,
+      utilPct,
+    };
+  }, [displayProjects]);
 
   const getLinkedRequestsCount = (proj: CompanyProject) =>
     requests.filter(
@@ -196,16 +250,18 @@ export function ProjectsDirectoryView({
 
   const openCreateModal = () => {
     setEditingProject(null);
-    setCode(generateNextProjectCode(projects));
+    setCode(generateNextProjectCode(displayProjects));
     setName('');
     setType('Internal Project');
     setLeadManager(availableManagers[0] ?? '');
     setDepartment(availableDepartments[0] ?? 'Engineering');
     setStatus('Active');
-    setBudgetHours('400');
+    setBudgetHours('1200');
     setCurrency('USD');
-    setEstimatedBudget('50000');
+    setEstimatedBudget('500000');
     setActualSpend('0');
+    setSummary('');
+    setVisualKey('datacenter');
     setFormError(null);
     setModalOpen(true);
   };
@@ -220,8 +276,10 @@ export function ProjectsDirectoryView({
     setStatus(proj.status);
     setBudgetHours(String(proj.budgetHours));
     setCurrency(proj.currency || 'USD');
-    setEstimatedBudget(String(proj.estimatedBudget ?? 0));
-    setActualSpend(String(proj.actualSpend ?? 0));
+    setEstimatedBudget(String(proj.amountReceived ?? proj.estimatedBudget ?? 0));
+    setActualSpend(String(proj.amountInvested ?? proj.actualSpend ?? 0));
+    setSummary(proj.summary ?? '');
+    setVisualKey(proj.visualKey ?? 'campus');
     setFormError(null);
     setModalOpen(true);
   };
@@ -231,12 +289,13 @@ export function ProjectsDirectoryView({
     const cleanCode = code.trim().toUpperCase();
     const cleanName = name.trim();
     const cleanLead = leadManager.trim();
+    const cleanSummary = summary.trim();
     const parsedHours = Number(budgetHours);
-    const parsedEstBudget = Number(estimatedBudget);
-    const parsedActualSpend = Number(actualSpend);
+    const parsedReceived = Number(estimatedBudget);
+    const parsedInvested = Number(actualSpend);
 
     if (!cleanCode) {
-      setFormError('Project code is required (e.g. PRJ-106).');
+      setFormError('Project code is required (e.g. PRJ-221).');
       return;
     }
     if (!cleanName) {
@@ -251,16 +310,16 @@ export function ProjectsDirectoryView({
       setFormError('Budget / Target Hours must be a non-negative number.');
       return;
     }
-    if (Number.isNaN(parsedEstBudget) || parsedEstBudget < 0) {
-      setFormError('Estimated Cost / Budget must be a non-negative number.');
+    if (Number.isNaN(parsedReceived) || parsedReceived < 0) {
+      setFormError('Amount Received must be a non-negative number.');
       return;
     }
-    if (Number.isNaN(parsedActualSpend) || parsedActualSpend < 0) {
-      setFormError('Actual Spend must be a non-negative number.');
+    if (Number.isNaN(parsedInvested) || parsedInvested < 0) {
+      setFormError('Amount Invested must be a non-negative number.');
       return;
     }
 
-    const duplicateCode = projects.some(
+    const duplicateCode = displayProjects.some(
       (p) =>
         p.code.toLowerCase() === cleanCode.toLowerCase() &&
         (!editingProject || p.id !== editingProject.id),
@@ -270,120 +329,123 @@ export function ProjectsDirectoryView({
       return;
     }
 
+    const nextOutcome: ProjectOutcomeStatus =
+      status === 'Completed' ? 'Passed' : status === 'On Hold' ? 'Dropped' : 'Active';
+
+    const payload = {
+      code: cleanCode,
+      name: cleanName,
+      type,
+      leadManager: cleanLead,
+      department,
+      status,
+      outcomeStatus: nextOutcome,
+      budgetHours: Math.round(parsedHours),
+      currency,
+      estimatedBudget: Math.round(parsedReceived),
+      actualSpend: Math.round(parsedInvested),
+      amountReceived: Math.round(parsedReceived),
+      amountInvested: Math.round(parsedInvested),
+      summary:
+        cleanSummary ||
+        `${cleanName} led by ${cleanLead} under ${department}. Funding and execution milestones are actively tracked.`,
+      visualKey,
+    };
+
     if (editingProject) {
-      onUpdateProject(editingProject.id, {
-        code: cleanCode,
-        name: cleanName,
-        type,
-        leadManager: cleanLead,
-        department,
-        status,
-        budgetHours: Math.round(parsedHours),
-        currency,
-        estimatedBudget: Math.round(parsedEstBudget),
-        actualSpend: Math.round(parsedActualSpend),
-      });
+      onUpdateProject(editingProject.id, payload);
     } else {
-      onCreateProject({
-        code: cleanCode,
-        name: cleanName,
-        type,
-        leadManager: cleanLead,
-        department,
-        status,
-        budgetHours: Math.round(parsedHours),
-        currency,
-        estimatedBudget: Math.round(parsedEstBudget),
-        actualSpend: Math.round(parsedActualSpend),
-      });
+      onCreateProject(payload);
     }
     setModalOpen(false);
   };
 
-  const renderStatusBadge = (s: ProjectStatus) => {
-    if (s === 'Active') {
+  const renderOutcomeBadge = (outcome: ProjectOutcomeStatus) => {
+    if (outcome === 'Passed') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700 whitespace-nowrap dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
-          <CheckCircle2 className="h-3 w-3 shrink-0" />
-          <span>Active</span>
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 whitespace-nowrap dark:text-emerald-400">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Passed / Completed</span>
         </span>
       );
     }
-    if (s === 'On Hold') {
+    if (outcome === 'Dropped') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 whitespace-nowrap dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300">
-          <PauseCircle className="h-3 w-3 shrink-0" />
-          <span>On Hold</span>
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-700 whitespace-nowrap dark:text-rose-400">
+          <XCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Dropped / On Hold</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-        <Clock className="h-3 w-3 shrink-0" />
-        <span>Completed</span>
+      <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 whitespace-nowrap dark:text-sky-400">
+        <PauseCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Active / In Progress</span>
       </span>
     );
   };
 
   return (
-    <div className="space-y-6">
-      {/* Summary KPI Cards */}
+    <div className="w-full min-w-0 max-w-full space-y-6 overflow-x-clip">
+      {/* Summary Balance KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Registered Engagements</span>
-            <FolderKanban className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {projects.length}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Projects, clients &amp; vendor programs</p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Programs</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
-            {activeCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Available for request linking</p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">On Hold / Completed</span>
-            <Briefcase className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-          </div>
-          <p className="mt-2 font-display text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-            {onHoldOrCompletedCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Paused or archived engagements</p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">Portfolio Budget Utilization</span>
-            <Wallet className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-          </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
-            <p className="font-display text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
-              {financialRollup.utilPct}%
-            </p>
-            <span
-              className={`font-mono text-[11px] font-semibold tabular-nums ${
-                financialRollup.overBudgetCount > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'
-              }`}
-            >
-              {financialRollup.overBudgetCount > 0
-                ? `${financialRollup.overBudgetCount} over budget`
-                : 'Within budget'}
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Enterprise Projects Portfolio
             </span>
+            <FolderKanban className="h-4 w-4 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
           </div>
-          <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-            {formatCurrency(financialRollup.totalSpendUsd, 'USD')} /{' '}
-            {formatCurrency(financialRollup.totalEstUsd, 'USD')} eq.
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {displayProjects.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+            {passedCount} Passed · {activeCount} Active · {droppedCount} Dropped
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Total Amount Received
+            </span>
+            <Wallet className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+            {formatCurrency(financialRollup.totalReceivedUsd, 'USD')}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Approved funding pool across portfolio
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Total Amount Invested
+            </span>
+            <Coins className="h-4 w-4 text-[#0F172A] dark:text-indigo-400" aria-hidden="true" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {formatCurrency(financialRollup.totalInvestedUsd, 'USD')}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums dark:text-slate-400">
+            {financialRollup.utilPct}% of total funding deployed
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Net Unallocated Balance
+            </span>
+            <Briefcase className="h-4 w-4 text-sky-600 dark:text-sky-400" aria-hidden="true" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {formatCurrency(financialRollup.netBalanceUsd, 'USD')}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Includes ring-fenced reserves from dropped initiatives
           </p>
         </div>
       </section>
@@ -393,7 +455,7 @@ export function ProjectsDirectoryView({
         <div className="flex items-center gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
           <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
-            Viewing directory in read-only mode as <strong>{activeRole}</strong>.{' '}
+            Viewing portfolio in read-only mode as <strong>{activeRole}</strong>.{' '}
             <strong>Admin</strong> or <strong>Editor</strong> permissions are required to add,
             edit, or update project statuses.
           </span>
@@ -412,8 +474,8 @@ export function ProjectsDirectoryView({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Project Code (PRJ-101), Client Name, Lead Manager..."
-              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+              placeholder="Search Project Code (PRJ-201), Name, Lead Manager, or Summary..."
+              className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pr-3 pl-9 text-sm text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-[#0F172A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
             />
           </div>
 
@@ -422,26 +484,34 @@ export function ProjectsDirectoryView({
             role="tablist"
             aria-label="Filter projects by status"
           >
-            {(['All', ...PROJECT_STATUSES] as (ProjectStatus | 'All')[]).map((st) => {
-              const active = statusFilter === st;
+            {(
+              [
+                { id: 'All', label: `All (${displayProjects.length})` },
+                { id: 'Passed', label: `Passed (${passedCount})` },
+                { id: 'Active', label: `Active (${activeCount})` },
+                { id: 'Dropped', label: `Dropped (${droppedCount})` },
+              ] as const
+            ).map((st) => {
+              const active = statusFilter === st.id;
               return (
                 <button
-                  key={st}
+                  key={st.id}
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => setStatusFilter(st.id)}
                   className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
                     active
-                      ? 'bg-slate-900 text-white dark:bg-indigo-600'
+                      ? 'bg-[#0F172A] text-white dark:bg-indigo-600'
                       : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
                   }`}
                 >
-                  {st}
+                  {st.label}
                 </button>
               );
             })}
           </div>
+
           <div
             className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-950"
             role="group"
@@ -480,10 +550,10 @@ export function ProjectsDirectoryView({
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-700 whitespace-nowrap"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>Add Project / Client</span>
+            <span>Add Project</span>
           </button>
         )}
       </div>
@@ -494,7 +564,7 @@ export function ProjectsDirectoryView({
           <div className="flex flex-wrap items-center gap-2">
             <PendingApprovalBadge label={`${pendingCreatedProjects.length} Pending Super Admin Approval`} />
             <span className="text-xs font-semibold text-amber-950 dark:text-amber-200">
-              New Project / Client Submissions Awaiting Maker-Checker Review
+              New Project Submissions Awaiting Maker-Checker Review
             </span>
           </div>
           <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -525,129 +595,161 @@ export function ProjectsDirectoryView({
       {filteredProjects.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white px-6 py-16 text-center dark:border-slate-800 dark:bg-slate-900">
           <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-            No projects or clients match your search
+            No projects match your search
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Adjust your status filter or register a new corporate project or vendor program.
+            Adjust your status filter or register a new corporate project.
           </p>
         </div>
       ) : viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProjects.map((proj) => {
             const linkedCount = getLinkedRequestsCount(proj);
             const cur = proj.currency || 'USD';
-            const est = proj.estimatedBudget ?? 0;
-            const spend = proj.actualSpend ?? 0;
-            const utilPct = getBudgetUtilizationPct(est, spend);
+            const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
+            const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
+            const utilPct = getBudgetUtilizationPct(received, invested);
             const tone = getBudgetHealthTone(utilPct);
-            const variance = est - spend;
+            const balance = received - invested;
+            const outcome = getProjectOutcome(proj);
 
             return (
               <article
                 key={proj.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+                className="group flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-indigo-700 tabular-nums dark:text-indigo-400">
-                          {proj.code}
-                        </span>
-                        <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {cur}
-                        </span>
-                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {proj.type}
-                        </span>
-                        {pendingProjectEditIds.has(proj.id) && <PendingApprovalBadge compact />}
+                  <ProjectVisualAsset
+                    visualKey={proj.visualKey}
+                    projectCode={proj.code}
+                    projectName={proj.name}
+                    department={proj.department}
+                    className="h-44 w-full"
+                  />
+
+                  <div className="p-5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          {renderOutcomeBadge(outcome)}
+                          <span aria-hidden="true">·</span>
+                          <span>{proj.type}</span>
+                          {pendingProjectEditIds.has(proj.id) && <PendingApprovalBadge compact />}
+                        </div>
+                        <h3 className="mt-1.5 font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                          {proj.name}
+                        </h3>
                       </div>
-                      <h3 className="mt-1.5 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                        {proj.name}
-                      </h3>
+
+                      {canManage && (
+                        <select
+                          aria-label={`Status for ${proj.code}`}
+                          value={proj.status}
+                          onChange={(e) => {
+                            const nextStatus = e.target.value as ProjectStatus;
+                            onUpdateProject(proj.id, {
+                              status: nextStatus,
+                              outcomeStatus:
+                                nextStatus === 'Completed'
+                                  ? 'Passed'
+                                  : nextStatus === 'On Hold'
+                                    ? 'Dropped'
+                                    : 'Active',
+                            });
+                          }}
+                          className="h-7 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        >
+                          {PROJECT_STATUSES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
 
-                    {canManage ? (
-                      <select
-                        aria-label={`Status for ${proj.code}`}
-                        value={proj.status}
-                        onChange={(e) =>
-                          onUpdateProject(proj.id, {
-                            status: e.target.value as ProjectStatus,
-                          })
-                        }
-                        className="h-7 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                      >
-                        {PROJECT_STATUSES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      renderStatusBadge(proj.status)
-                    )}
-                  </div>
-
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
-                    <div>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500">Lead Manager</span>
-                      <p className="font-semibold text-slate-800 dark:text-slate-200">{proj.leadManager}</p>
-                    </div>
-                    <div>
-                      <span className="text-[11px] text-slate-400 dark:text-slate-500">Department · Hours</span>
-                      <p className="font-semibold text-slate-800 dark:text-slate-200">
-                        {proj.department} ·{' '}
-                        <span className="font-mono tabular-nums">
-                          {proj.budgetHours.toLocaleString()}h
-                        </span>
+                    {/* Project Summary */}
+                    {proj.summary && (
+                      <p className="mt-2.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                        {proj.summary}
                       </p>
-                    </div>
-                  </div>
+                    )}
 
-                  {/* Cost-Center Budget Health Box */}
-                  <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">
-                        Cost-Center Budget Utilization
-                      </span>
-                      <span
-                        className={`font-mono font-bold tabular-nums ${
-                          tone === 'rose'
-                            ? 'text-rose-700 dark:text-rose-400'
-                            : tone === 'amber'
-                              ? 'text-amber-800 dark:text-amber-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                        }`}
-                      >
-                        {variance >= 0
-                          ? `${formatCurrency(variance, cur)} remaining`
-                          : `${formatCurrency(Math.abs(variance), cur)} over`}
-                      </span>
-                    </div>
-
-                    <div className="mt-2">
-                      <BudgetHealthBar utilizationPct={utilPct} />
+                    <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
+                      <div className="min-w-0">
+                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                          Lead Manager
+                        </span>
+                        <p className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                          {proj.leadManager}
+                        </p>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                          Department · Hours
+                        </span>
+                        <p className="truncate font-semibold text-slate-800 dark:text-slate-200">
+                          {proj.department} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {proj.budgetHours.toLocaleString()}h
+                          </span>
+                        </p>
+                      </div>
                     </div>
 
-                    <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-                      <span>
-                        Actual:{' '}
-                        <strong className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
-                          {formatCurrency(spend, cur)}
-                        </strong>
-                      </span>
-                      <span>
-                        Budget:{' '}
-                        <strong className="font-mono text-slate-900 tabular-nums dark:text-slate-100">
-                          {formatCurrency(est, cur)}
-                        </strong>
-                      </span>
+                    {/* Received vs Invested Balance Strip */}
+                    <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/50">
+                      <div className="grid grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Amount Received
+                          </span>
+                          <p className="mt-0.5 font-mono font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                            {formatCurrency(received, cur)}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Amount Invested
+                          </span>
+                          <p className="mt-0.5 font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                            {formatCurrency(invested, cur)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5">
+                        <BudgetHealthBar utilizationPct={utilPct} />
+                      </div>
+
+                      <div className="mt-2 flex items-center justify-between text-[11px]">
+                        <span className="text-slate-500 dark:text-slate-400">
+                          {utilPct}% invested
+                        </span>
+                        <span
+                          className={`font-mono font-bold tabular-nums ${
+                            tone === 'rose'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : tone === 'amber'
+                                ? 'text-amber-800 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {balance >= 0
+                            ? `${formatCurrency(balance, cur)} remaining`
+                            : `${formatCurrency(Math.abs(balance), cur)} over`}
+                        </span>
+                      </div>
                     </div>
+
+                    <ProjectContributorsSection
+                      project={proj}
+                      onOpenFullHistory={setHistoryProject}
+                    />
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 dark:border-slate-800">
                   <div>
                     {linkedCount > 0 && onFilterQueueByProject ? (
                       <button
@@ -714,91 +816,79 @@ export function ProjectsDirectoryView({
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[1120px] border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-                  <th className="py-3 pr-3 pl-5">Project Code</th>
-                  <th className="px-3 py-3">Project / Client / Vendor</th>
+                  <th className="py-3 pr-3 pl-5">Code</th>
+                  <th className="px-3 py-3">Project &amp; Summary</th>
                   <th className="px-3 py-3">Lead &amp; Dept</th>
                   <th className="px-3 py-3">Status</th>
-                  <th className="px-3 py-3">Cost-Center Spend / Budget</th>
-                  <th className="px-3 py-3 w-40">Budget Health</th>
-                  <th className="px-3 py-3 text-right">Target Hours</th>
-                  <th className="px-3 py-3 text-right">Linked Requests</th>
+                  <th className="px-3 py-3 text-right">Amount Received</th>
+                  <th className="px-3 py-3 text-right">Amount Invested</th>
+                  <th className="px-3 py-3 w-36">Deployment</th>
+                  <th className="px-3 py-3">Work History</th>
                   {canManage && <th className="py-3 pr-5 pl-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredProjects.map((proj) => {
-                  const linkedCount = getLinkedRequestsCount(proj);
                   const cur = proj.currency || 'USD';
-                  const est = proj.estimatedBudget ?? 0;
-                  const spend = proj.actualSpend ?? 0;
-                  const utilPct = getBudgetUtilizationPct(est, spend);
+                  const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
+                  const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
+                  const utilPct = getBudgetUtilizationPct(received, invested);
+                  const outcome = getProjectOutcome(proj);
                   return (
                     <tr key={proj.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
-                      <td className="py-3.5 pr-3 pl-5 font-mono text-xs font-bold text-indigo-700 tabular-nums whitespace-nowrap dark:text-indigo-400">
+                      <td className="py-3.5 pr-3 pl-5 font-mono text-xs font-bold text-[#0F172A] tabular-nums whitespace-nowrap dark:text-indigo-400">
                         {proj.code}
                       </td>
-                      <td className="px-3 py-3.5">
+                      <td className="max-w-md px-3 py-3.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="font-semibold text-slate-900 dark:text-slate-100">{proj.name}</p>
                           {pendingProjectEditIds.has(proj.id) && <PendingApprovalBadge compact />}
                         </div>
-                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {proj.type} · Updated {formatDateTime(proj.updatedAt)}
-                        </p>
+                        {proj.summary && (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                            {proj.summary}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-3.5 whitespace-nowrap">
                         <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{proj.leadManager}</p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">{proj.department}</p>
                       </td>
-                      <td className="px-3 py-3.5">
-                        {canManage ? (
-                          <select
-                            aria-label={`Status for ${proj.code}`}
-                            value={proj.status}
-                            onChange={(e) =>
-                              onUpdateProject(proj.id, {
-                                status: e.target.value as ProjectStatus,
-                              })
-                            }
-                            className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-                          >
-                            {PROJECT_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          renderStatusBadge(proj.status)
-                        )}
+                      <td className="px-3 py-3.5 whitespace-nowrap">
+                        {renderOutcomeBadge(outcome)}
                       </td>
-                      <td className="px-3 py-3.5 font-mono text-xs text-slate-800 tabular-nums whitespace-nowrap dark:text-slate-200">
-                        <span className="font-semibold">{formatCurrency(spend, cur)}</span>
-                        <span className="text-slate-400 dark:text-slate-500"> / {formatCurrency(est, cur)}</span>
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-emerald-700 tabular-nums whitespace-nowrap dark:text-emerald-400">
+                        {formatCurrency(received, cur)}
+                      </td>
+                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap dark:text-slate-100">
+                        {formatCurrency(invested, cur)}
                       </td>
                       <td className="px-3 py-3.5">
                         <BudgetHealthBar utilizationPct={utilPct} />
                       </td>
-                      <td className="px-3 py-3.5 text-right font-mono text-xs font-semibold text-slate-700 tabular-nums whitespace-nowrap dark:text-slate-300">
-                        {proj.budgetHours.toLocaleString()}h
-                      </td>
-                      <td className="px-3 py-3.5 text-right whitespace-nowrap">
-                        {linkedCount > 0 && onFilterQueueByProject ? (
-                          <button
-                            type="button"
-                            onClick={() => onFilterQueueByProject(proj.code)}
-                            className="inline-flex items-center rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-xs font-semibold text-indigo-700 tabular-nums hover:bg-indigo-100 dark:border-indigo-900/60 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
-                          >
-                            {linkedCount} req{linkedCount > 1 ? 's' : ''}
-                          </button>
-                        ) : (
-                          <span className="font-mono text-xs text-slate-400 tabular-nums dark:text-slate-500">
-                            {linkedCount}
+                      <td className="px-3 py-3.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryProject(proj)}
+                          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <span className="flex -space-x-1.5">
+                            {(proj.workHistory ?? []).slice(0, 3).map((entry) => (
+                              <ContributorAvatar
+                                key={entry.id}
+                                name={entry.contributorName}
+                                portraitKey={entry.portraitKey}
+                                sizeClass="h-5 w-5"
+                                className="ring-1 ring-white dark:ring-slate-800"
+                              />
+                            ))}
                           </span>
-                        )}
+                          <History className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>History ({proj.workHistory?.length ?? 0})</span>
+                        </button>
                       </td>
                       {canManage && (
                         <td className="py-3.5 pr-5 pl-3 text-right whitespace-nowrap">
@@ -868,10 +958,10 @@ export function ProjectsDirectoryView({
                   id="project-modal-title"
                   className="font-display text-base font-bold text-slate-900 dark:text-slate-100"
                 >
-                  {editingProject ? `Edit ${editingProject.code}` : 'Register Project / Client'}
+                  {editingProject ? `Edit ${editingProject.code}` : 'Register Project'}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Associate operational requests and QA audits with active engagements
+                  Track received funding, invested capital, visual identity, and progress summary
                 </p>
               </div>
               <button
@@ -907,14 +997,14 @@ export function ProjectsDirectoryView({
                       setCode(e.target.value);
                       setFormError(null);
                     }}
-                    placeholder="PRJ-106"
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    placeholder="PRJ-221"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
                 </div>
 
                 <div className="sm:col-span-2">
                   <label htmlFor="prj-name" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Project / Client / Vendor Name <span className="text-rose-600 dark:text-rose-400">*</span>
+                    Project Name <span className="text-rose-600 dark:text-rose-400">*</span>
                   </label>
                   <input
                     id="prj-name"
@@ -924,8 +1014,8 @@ export function ProjectsDirectoryView({
                       setName(e.target.value);
                       setFormError(null);
                     }}
-                    placeholder="e.g. Northstar Enterprise Cloud Migration"
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    placeholder="e.g. Regional Fiber Grid Expansion"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
                 </div>
               </div>
@@ -939,7 +1029,7 @@ export function ProjectsDirectoryView({
                     id="prj-type"
                     value={type}
                     onChange={(e) => setType(e.target.value as ProjectType)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     {PROJECT_TYPES.map((t) => (
                       <option key={t} value={t}>
@@ -957,7 +1047,7 @@ export function ProjectsDirectoryView({
                     id="prj-dept"
                     value={department}
                     onChange={(e) => setDepartment(e.target.value as Department)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     {availableDepartments.map((d) => (
                       <option key={d} value={d}>
@@ -981,7 +1071,7 @@ export function ProjectsDirectoryView({
                       setFormError(null);
                     }}
                     placeholder="Select or enter lead manager name"
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                   />
                   <datalist id="nexops-lead-managers">
                     {availableManagers.map((m, idx) => (
@@ -998,11 +1088,11 @@ export function ProjectsDirectoryView({
                     id="prj-status"
                     value={status}
                     onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     {PROJECT_STATUSES.map((st) => (
                       <option key={st} value={st}>
-                        {st}
+                        {st === 'Completed' ? 'Passed / Completed' : st === 'On Hold' ? 'Dropped / On Hold' : 'Active'}
                       </option>
                     ))}
                   </select>
@@ -1012,13 +1102,13 @@ export function ProjectsDirectoryView({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <label htmlFor="prj-currency" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Cost-Center Currency
+                    Currency
                   </label>
                   <select
                     id="prj-currency"
                     value={currency}
                     onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm font-semibold text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
                     {SUPPORTED_CURRENCIES.map((cur) => (
                       <option key={cur} value={cur}>
@@ -1030,7 +1120,7 @@ export function ProjectsDirectoryView({
 
                 <div>
                   <label htmlFor="prj-budget" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Estimated Budget ({currency})
+                    Amount Received ({currency})
                   </label>
                   <input
                     id="prj-budget"
@@ -1042,13 +1132,13 @@ export function ProjectsDirectoryView({
                       setEstimatedBudget(e.target.value);
                       setFormError(null);
                     }}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
 
                 <div>
                   <label htmlFor="prj-spend" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Actual Spend ({currency})
+                    Amount Invested ({currency})
                   </label>
                   <input
                     id="prj-spend"
@@ -1060,26 +1150,60 @@ export function ProjectsDirectoryView({
                       setActualSpend(e.target.value);
                       setFormError(null);
                     }}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="prj-hours" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Allocated Target Hours
+                  </label>
+                  <input
+                    id="prj-hours"
+                    type="number"
+                    min={0}
+                    step={10}
+                    value={budgetHours}
+                    onChange={(e) => {
+                      setBudgetHours(e.target.value);
+                      setFormError(null);
+                    }}
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="prj-visual" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Project Visual Theme
+                  </label>
+                  <select
+                    id="prj-visual"
+                    value={visualKey}
+                    onChange={(e) => setVisualKey(e.target.value)}
+                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {VISUAL_KEYS.map((vk) => (
+                      <option key={vk.value} value={vk.value}>
+                        {vk.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               <div>
-                <label htmlFor="prj-hours" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Allocated Target Hours
+                <label htmlFor="prj-summary" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Progress Summary / Milestones
                 </label>
-                <input
-                  id="prj-hours"
-                  type="number"
-                  min={0}
-                  step={10}
-                  value={budgetHours}
-                  onChange={(e) => {
-                    setBudgetHours(e.target.value);
-                    setFormError(null);
-                  }}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                <textarea
+                  id="prj-summary"
+                  rows={3}
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  placeholder="Describe completed milestones, work happened so far, or hold reason..."
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-xs text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
               </div>
 
@@ -1093,7 +1217,7 @@ export function ProjectsDirectoryView({
                 </button>
                 <button
                   type="submit"
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  className="rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
                   {activeRole === 'Editor'
                     ? 'Submit for Approval'
@@ -1106,6 +1230,11 @@ export function ProjectsDirectoryView({
           </div>
         </div>
       )}
+
+      <ProjectWorkHistoryModal
+        project={historyProject}
+        onClose={() => setHistoryProject(null)}
+      />
     </div>
   );
 }
