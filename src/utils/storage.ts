@@ -2092,12 +2092,34 @@ export function isStrictChatParticipant(
   return false;
 }
 
+export function isMailTrashedByUser(
+  mail: Pick<CorporateMailMessage, 'trashedBy'>,
+  userEmail?: string | null,
+): boolean {
+  const selfLower = (userEmail ?? '').trim().toLowerCase();
+  if (!selfLower || !Array.isArray(mail.trashedBy)) return false;
+  return mail.trashedBy.some((e) => e.trim().toLowerCase() === selfLower);
+}
+
+export function isMailDeletedByUser(
+  mail: Pick<CorporateMailMessage, 'deletedBy'>,
+  userEmail?: string | null,
+): boolean {
+  const selfLower = (userEmail ?? '').trim().toLowerCase();
+  if (!selfLower || !Array.isArray(mail.deletedBy)) return false;
+  return mail.deletedBy.some((e) => e.trim().toLowerCase() === selfLower);
+}
+
 export function isStrictMailParticipant(
-  mail: Pick<CorporateMailMessage, 'fromEmail' | 'receiverEmail' | 'toEmails' | 'ccEmails' | 'status'>,
+  mail: Pick<
+    CorporateMailMessage,
+    'fromEmail' | 'receiverEmail' | 'toEmails' | 'ccEmails' | 'status' | 'deletedBy'
+  >,
   userEmail?: string | null,
 ): boolean {
   const selfLower = (userEmail ?? '').trim().toLowerCase();
   if (!selfLower) return false;
+  if (isMailDeletedByUser(mail, selfLower)) return false;
   const fromLower = (mail.fromEmail ?? '').trim().toLowerCase();
   if (mail.status === 'draft') {
     return fromLower === selfLower;
@@ -2115,11 +2137,17 @@ export function isStrictMailParticipant(
 }
 
 export function isStrictMailRecipient(
-  mail: Pick<CorporateMailMessage, 'receiverEmail' | 'toEmails' | 'ccEmails' | 'status'>,
+  mail: Pick<
+    CorporateMailMessage,
+    'receiverEmail' | 'toEmails' | 'ccEmails' | 'status' | 'trashedBy' | 'deletedBy'
+  >,
   userEmail?: string | null,
 ): boolean {
   const selfLower = (userEmail ?? '').trim().toLowerCase();
   if (!selfLower || mail.status !== 'sent') return false;
+  if (isMailTrashedByUser(mail, selfLower) || isMailDeletedByUser(mail, selfLower)) {
+    return false;
+  }
   const directReceiver = (mail.receiverEmail ?? '').trim().toLowerCase();
   if (directReceiver && directReceiver === selfLower) return true;
   const toList = Array.isArray(mail.toEmails)

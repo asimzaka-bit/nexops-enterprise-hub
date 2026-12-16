@@ -749,6 +749,8 @@ export interface CorporateMailMessage {
   status: 'sent' | 'draft';
   readBy: string[];
   starredBy?: string[];
+  trashedBy?: string[];
+  deletedBy?: string[];
   meetInvite?: MeetInviteCardData;
   deliveryMethod: 'NexOps Mail' | 'Gmail API' | 'Mail Client (mailto)';
   createdAt: string;

@@ -8364,7 +8364,141 @@ export default function App() {
         }
       })
       .catch(handleCloudWriteError);
-    pushToast('Draft Deleted', 'Removed draft from Mail & Chat Hub.', 'info');
+    pushToast('Success!', 'Draft permanently deleted.', 'success');
+  };
+
+  const handleMoveMailsToTrash = (mailIds: string[]) => {
+    if (!isApprovedUser || mailIds.length === 0) return;
+    const selfLower = currentUser.email.trim().toLowerCase();
+    if (!selfLower) return;
+    const idSet = new Set(mailIds);
+    const now = new Date().toISOString();
+    const changedMails: CorporateMailMessage[] = [];
+    const nextMails = state.corporateMails.map((m) => {
+      if (!idSet.has(m.id) || !isStrictMailParticipant(m, selfLower)) return m;
+      const existingTrashed = Array.isArray(m.trashedBy) ? m.trashedBy : [];
+      if (existingTrashed.some((e) => e.trim().toLowerCase() === selfLower)) return m;
+      const updated: CorporateMailMessage = {
+        ...m,
+        trashedBy: [...existingTrashed, selfLower],
+        updatedAt: now,
+      };
+      changedMails.push(updated);
+      return updated;
+    });
+    if (changedMails.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      corporateMails: nextMails,
+    }));
+    void dataService.comms
+      .saveCorporateMails(
+        changedMails,
+        currentUser.name,
+        undefined,
+        Array.from(deletedMailIdsRef.current),
+        currentUser.email,
+        false,
+      )
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) {
+          setDbConnected(true);
+          setLastSyncError(null);
+        }
+      })
+      .catch(handleCloudWriteError);
+    pushToast(
+      'Success!',
+      `${changedMails.length} email${changedMails.length === 1 ? '' : 's'} moved to Deleted.`,
+      'success',
+    );
+  };
+
+  const handleRestoreMailsFromTrash = (mailIds: string[]) => {
+    if (!isApprovedUser || mailIds.length === 0) return;
+    const selfLower = currentUser.email.trim().toLowerCase();
+    if (!selfLower) return;
+    const idSet = new Set(mailIds);
+    const now = new Date().toISOString();
+    const changedMails: CorporateMailMessage[] = [];
+    const nextMails = state.corporateMails.map((m) => {
+      if (!idSet.has(m.id) || !isStrictMailParticipant(m, selfLower)) return m;
+      const existingTrashed = Array.isArray(m.trashedBy) ? m.trashedBy : [];
+      if (!existingTrashed.some((e) => e.trim().toLowerCase() === selfLower)) return m;
+      const updated: CorporateMailMessage = {
+        ...m,
+        trashedBy: existingTrashed.filter((e) => e.trim().toLowerCase() !== selfLower),
+        updatedAt: now,
+      };
+      changedMails.push(updated);
+      return updated;
+    });
+    if (changedMails.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      corporateMails: nextMails,
+    }));
+    void dataService.comms
+      .saveCorporateMails(
+        changedMails,
+        currentUser.name,
+        undefined,
+        Array.from(deletedMailIdsRef.current),
+        currentUser.email,
+        false,
+      )
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) {
+          setDbConnected(true);
+          setLastSyncError(null);
+        }
+      })
+      .catch(handleCloudWriteError);
+    pushToast(
+      'Success!',
+      `${changedMails.length} email${changedMails.length === 1 ? '' : 's'} restored from Deleted.`,
+      'success',
+    );
+  };
+
+  const handleDeleteMailsPermanently = (mailIds: string[]) => {
+    if (!isApprovedUser || mailIds.length === 0) return;
+    const selfLower = currentUser.email.trim().toLowerCase();
+    if (!selfLower) return;
+    const idSet = new Set(mailIds);
+    const removableIds = state.corporateMails
+      .filter((m) => idSet.has(m.id) && isStrictMailParticipant(m, selfLower))
+      .map((m) => m.id);
+    if (removableIds.length === 0) return;
+    const removeSet = new Set(removableIds);
+    for (const id of removableIds) {
+      deletedMailIdsRef.current.add(id);
+    }
+    setState((prev) => ({
+      ...prev,
+      corporateMails: prev.corporateMails.filter((m) => !removeSet.has(m.id)),
+    }));
+    void dataService.comms
+      .saveCorporateMails(
+        [],
+        currentUser.name,
+        undefined,
+        Array.from(deletedMailIdsRef.current),
+        currentUser.email,
+        false,
+      )
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) {
+          setDbConnected(true);
+          setLastSyncError(null);
+        }
+      })
+      .catch(handleCloudWriteError);
+    pushToast(
+      'Success!',
+      `${removableIds.length} email${removableIds.length === 1 ? '' : 's'} permanently deleted.`,
+      'success',
+    );
   };
 
   const handleMarkMailRead = useCallback(
@@ -11658,6 +11792,9 @@ export default function App() {
                     onSendMail={handleSendCorporateMail}
                     onSaveDraft={handleSaveCorporateDraft}
                     onDeleteDraft={handleDeleteCorporateDraft}
+                    onMoveMailsToTrash={handleMoveMailsToTrash}
+                    onRestoreMailsFromTrash={handleRestoreMailsFromTrash}
+                    onDeleteMailsPermanently={handleDeleteMailsPermanently}
                     onMarkMailRead={handleMarkMailRead}
                     onSendChatMessage={handleSendChatMessage}
                     onMarkChatRoomRead={handleMarkChatRoomRead}

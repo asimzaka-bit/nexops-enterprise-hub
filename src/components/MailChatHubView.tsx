@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Reply,
   ReplyAll,
+  RotateCcw,
   Search,
   Send,
   Sparkles,
@@ -45,6 +46,8 @@ import {
   formatOooWindow,
   formatPresenceStatus,
   isDmParticipant,
+  isMailDeletedByUser,
+  isMailTrashedByUser,
   isMemberOutOfOfficeActive,
   isStrictChatParticipant,
   isStrictMailParticipant,
@@ -110,6 +113,9 @@ interface MailChatHubViewProps {
   onSendMail: (payload: SendCorporateMailPayload) => void;
   onSaveDraft: (payload: SaveCorporateDraftPayload) => void;
   onDeleteDraft: (draftId: string) => void;
+  onMoveMailsToTrash: (mailIds: string[]) => void;
+  onRestoreMailsFromTrash: (mailIds: string[]) => void;
+  onDeleteMailsPermanently: (mailIds: string[]) => void;
   onMarkMailRead: (mailId: string) => void;
   onSendChatMessage: (payload: SendChatMessagePayload) => void;
   onMarkChatRoomRead: (roomId: string) => void;
@@ -124,7 +130,7 @@ interface MailChatHubViewProps {
 }
 
 type HubViewMode = 'mail' | 'chat' | 'split';
-type MailFolder = 'inbox' | 'sent' | 'drafts' | 'gmail';
+type MailFolder = 'inbox' | 'sent' | 'drafts' | 'trash' | 'gmail';
 
 function openExternalUrlSafely(url: string) {
   const safeUrl = sanitizeExternalHttpUrl(url);
@@ -296,7 +302,9 @@ export function MailChatHubView({
   onGoogleSignIn,
   onSendMail,
   onSaveDraft,
-  onDeleteDraft,
+  onMoveMailsToTrash,
+  onRestoreMailsFromTrash,
+  onDeleteMailsPermanently,
   onMarkMailRead,
   onSendChatMessage,
   onMarkChatRoomRead,
@@ -340,6 +348,8 @@ export function MailChatHubView({
   const [mailFolder, setMailFolder] = useState<MailFolder>('inbox');
   const [mailSearch, setMailSearch] = useState('');
   const [selectedMailId, setSelectedMailId] = useState<string | null>(null);
+  const [checkedMailIds, setCheckedMailIds] = useState<string[]>([]);
+  const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
 
   // Compose / Reply / Forward Modal State
   const [composeOpen, setComposeOpen] = useState(false);
@@ -416,7 +426,9 @@ export function MailChatHubView({
           (m) =>
             m.status === 'sent' &&
             m.fromEmail.trim().toLowerCase() === selfEmail &&
-            isStrictMailParticipant(m, selfEmail),
+            isStrictMailParticipant(m, selfEmail) &&
+            !isMailTrashedByUser(m, selfEmail) &&
+            !isMailDeletedByUser(m, selfEmail),
         )
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     [corporateMails, selfEmail],
@@ -425,8 +437,31 @@ export function MailChatHubView({
   const draftMails = useMemo(
     () =>
       corporateMails
-        .filter((m) => m.status === 'draft' && m.fromEmail.trim().toLowerCase() === selfEmail)
+        .filter(
+          (m) =>
+            m.status === 'draft' &&
+            m.fromEmail.trim().toLowerCase() === selfEmail &&
+            !isMailTrashedByUser(m, selfEmail) &&
+            !isMailDeletedByUser(m, selfEmail),
+        )
         .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()),
+    [corporateMails, selfEmail],
+  );
+
+  const deletedMails = useMemo(
+    () =>
+      corporateMails
+        .filter(
+          (m) =>
+            isStrictMailParticipant(m, selfEmail) &&
+            isMailTrashedByUser(m, selfEmail) &&
+            !isMailDeletedByUser(m, selfEmail),
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.updatedAt || b.createdAt).getTime() -
+            new Date(a.updatedAt || a.createdAt).getTime(),
+        ),
     [corporateMails, selfEmail],
   );
 
@@ -440,7 +475,15 @@ export function MailChatHubView({
 
   const filteredMails = useMemo(() => {
     const base =
-      mailFolder === 'inbox' ? inboxMails : mailFolder === 'sent' ? sentMails : draftMails;
+      mailFolder === 'inbox'
+        ? inboxMails
+        : mailFolder === 'sent'
+          ? sentMails
+          : mailFolder === 'drafts'
+            ? draftMails
+            : mailFolder === 'trash'
+              ? deletedMails
+              : [];
     const q = mailSearch.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
@@ -451,7 +494,65 @@ export function MailChatHubView({
         m.toEmails.some((e) => e.toLowerCase().includes(q)) ||
         m.body.toLowerCase().includes(q),
     );
-  }, [mailFolder, inboxMails, sentMails, draftMails, mailSearch]);
+  }, [mailFolder, inboxMails, sentMails, draftMails, deletedMails, mailSearch]);
+
+  const visibleMailIdSet = useMemo(
+    () => new Set(filteredMails.map((m) => m.id)),
+    [filteredMails],
+  );
+
+  const validCheckedIds = useMemo(
+    () => checkedMailIds.filter((id) => visibleMailIdSet.has(id)),
+    [checkedMailIds, visibleMailIdSet],
+  );
+
+  const allVisibleSelected =
+    filteredMails.length > 0 && validCheckedIds.length === filteredMails.length;
+  const someVisibleSelected =
+    validCheckedIds.length > 0 && validCheckedIds.length < filteredMails.length;
+
+  useEffect(() => {
+    if (selectAllCheckboxRef.current) {
+      selectAllCheckboxRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  const toggleCheckMail = (mailId: string) => {
+    setCheckedMailIds((prev) =>
+      prev.includes(mailId) ? prev.filter((id) => id !== mailId) : [...prev, mailId],
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (filteredMails.length === 0) return;
+    if (allVisibleSelected) {
+      setCheckedMailIds([]);
+    } else {
+      setCheckedMailIds(filteredMails.map((m) => m.id));
+    }
+  };
+
+  const handleDeleteSelectedMails = (idsToDelete: string[]) => {
+    if (idsToDelete.length === 0) return;
+    if (mailFolder === 'trash') {
+      onDeleteMailsPermanently(idsToDelete);
+    } else {
+      onMoveMailsToTrash(idsToDelete);
+    }
+    setCheckedMailIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
+    if (selectedMailId && idsToDelete.includes(selectedMailId)) {
+      setSelectedMailId(null);
+    }
+  };
+
+  const handleRestoreSelectedMails = (idsToRestore: string[]) => {
+    if (idsToRestore.length === 0) return;
+    onRestoreMailsFromTrash(idsToRestore);
+    setCheckedMailIds((prev) => prev.filter((id) => !idsToRestore.includes(id)));
+    if (selectedMailId && idsToRestore.includes(selectedMailId)) {
+      setSelectedMailId(null);
+    }
+  };
 
   const selectedMail = useMemo(() => {
     if (mailFolder === 'gmail') return null;
@@ -464,15 +565,18 @@ export function MailChatHubView({
 
   const selectedThreadMessages = useMemo(() => {
     if (!selectedMail) return [];
+    if (mailFolder === 'trash') return [selectedMail];
     return corporateMails
       .filter(
         (m) =>
           m.status === 'sent' &&
           m.threadId === selectedMail.threadId &&
-          isStrictMailParticipant(m, selfEmail),
+          isStrictMailParticipant(m, selfEmail) &&
+          !isMailTrashedByUser(m, selfEmail) &&
+          !isMailDeletedByUser(m, selfEmail),
       )
       .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-  }, [corporateMails, selectedMail, selfEmail]);
+  }, [corporateMails, selectedMail, selfEmail, mailFolder]);
 
   useEffect(() => {
     if (
@@ -937,6 +1041,7 @@ export function MailChatHubView({
               onClick={() => {
                 setMailFolder('inbox');
                 setSelectedMailId(null);
+                setCheckedMailIds([]);
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                 mailFolder === 'inbox'
@@ -964,6 +1069,7 @@ export function MailChatHubView({
               onClick={() => {
                 setMailFolder('sent');
                 setSelectedMailId(null);
+                setCheckedMailIds([]);
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                 mailFolder === 'sent'
@@ -983,6 +1089,7 @@ export function MailChatHubView({
               onClick={() => {
                 setMailFolder('drafts');
                 setSelectedMailId(null);
+                setCheckedMailIds([]);
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                 mailFolder === 'drafts'
@@ -999,10 +1106,41 @@ export function MailChatHubView({
               )}
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setMailFolder('trash');
+                setSelectedMailId(null);
+                setCheckedMailIds([]);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                mailFolder === 'trash'
+                  ? 'bg-rose-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Deleted</span>
+              {deletedMails.length > 0 && (
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                    mailFolder === 'trash'
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300'
+                  }`}
+                >
+                  {deletedMails.length}
+                </span>
+              )}
+            </button>
+
             {googleToken && (
               <button
                 type="button"
-                onClick={() => setMailFolder('gmail')}
+                onClick={() => {
+                  setMailFolder('gmail');
+                  setCheckedMailIds([]);
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                   mailFolder === 'gmail'
                     ? 'bg-indigo-600 text-white'
@@ -1111,110 +1249,203 @@ export function MailChatHubView({
       ) : (
         <div className="grid flex-1 grid-cols-1 divide-y divide-slate-200 lg:grid-cols-12 lg:divide-x lg:divide-y-0 dark:divide-slate-800">
           {/* Mail List Column */}
-          <div className="max-h-[340px] overflow-y-auto lg:col-span-5 lg:max-h-[600px]">
-            {filteredMails.length === 0 ? (
-              <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-6 text-center">
-                <Mail className="h-8 w-8 text-slate-300 dark:text-slate-600" />
-                <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  {mailFolder === 'inbox'
-                    ? 'Your Corporate Inbox is Clear'
-                    : mailFolder === 'sent'
-                      ? 'No Sent Emails Yet'
-                      : 'No Saved Drafts'}
-                </p>
-                <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-                  Compose an internal email, invite teammates to a Google Meet call, or send via
-                  your connected Gmail account.
-                </p>
-                <button
-                  type="button"
-                  onClick={openBlankCompose}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Compose Email</span>
-                </button>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredMails.map((mail) => {
-                  const isSelected = selectedMail?.id === mail.id;
-                  const isUnread =
-                    mail.status === 'sent' &&
-                    mailFolder === 'inbox' &&
-                    !mail.readBy.some((e) => e.trim().toLowerCase() === selfEmail);
-                  return (
+          <div className="flex max-h-[380px] flex-col overflow-hidden lg:col-span-5 lg:max-h-[600px]">
+            {/* Bulk Selection & Delete Action Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/70">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 select-none dark:text-slate-200">
+                <input
+                  ref={selectAllCheckboxRef}
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  disabled={filteredMails.length === 0}
+                  onChange={toggleSelectAllVisible}
+                  aria-label="Select all visible emails"
+                  className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-40 dark:border-slate-600 dark:bg-slate-800"
+                />
+                <span>
+                  {validCheckedIds.length > 0
+                    ? `${validCheckedIds.length} selected`
+                    : 'Select All'}
+                </span>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {mailFolder === 'trash' ? (
+                  validCheckedIds.length > 0 ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreSelectedMails(validCheckedIds)}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 transition-colors hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Restore ({validCheckedIds.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSelectedMails(validCheckedIds)}
+                        className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white transition-colors hover:bg-rose-700"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete Forever ({validCheckedIds.length})</span>
+                      </button>
+                    </>
+                  ) : (
+                    deletedMails.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSelectedMails(deletedMails.map((m) => m.id))}
+                        className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Empty Deleted</span>
+                      </button>
+                    )
+                  )
+                ) : (
+                  validCheckedIds.length > 0 && (
                     <button
-                      key={mail.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedMailId(mail.id);
-                        if (mail.status === 'sent' && isUnread) {
-                          onMarkMailRead(mail.id);
-                        }
-                      }}
-                      className={`flex w-full items-start gap-2.5 px-4 py-3 text-left transition-colors ${
-                        isSelected
-                          ? 'bg-indigo-50/80 dark:bg-indigo-950/40'
-                          : isUnread
-                            ? 'bg-slate-50/80 hover:bg-slate-100/80 dark:bg-slate-800/40 dark:hover:bg-slate-800/70'
-                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                      }`}
+                      onClick={() => handleDeleteSelectedMails(validCheckedIds)}
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white transition-colors hover:bg-rose-700"
                     >
-                      <UserAvatar
-                        name={mail.fromName}
-                        sizeClass="h-8 w-8"
-                        textClass="text-xs"
-                        roundedClass="rounded-lg"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`truncate text-xs ${
-                              isUnread
-                                ? 'font-bold text-slate-950 dark:text-white'
-                                : 'font-semibold text-slate-800 dark:text-slate-200'
-                            }`}
-                          >
-                            {mailFolder === 'sent'
-                              ? `To: ${mail.toEmails.join(', ')}`
-                              : mail.fromName}
-                          </span>
-                          <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums dark:text-slate-500">
-                            {formatShortTime(mail.updatedAt || mail.createdAt)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5">
-                          {isUnread && (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
-                          )}
-                          <p
-                            className={`truncate text-xs ${
-                              isUnread
-                                ? 'font-bold text-slate-900 dark:text-slate-100'
-                                : 'font-medium text-slate-700 dark:text-slate-300'
-                            }`}
-                          >
-                            {mail.subject}
-                          </p>
-                        </div>
-                        <div className="mt-0.5 flex items-center justify-between gap-2">
-                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                            {mail.body.replace(/\s+/g, ' ').slice(0, 90) || 'Google Meet Invitation'}
-                          </p>
-                          {mail.meetInvite && (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                              <Video className="h-2.5 w-2.5" />
-                              <span>Meet</span>
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                      <Trash2 className="h-3 w-3" />
+                      <span>Delete ({validCheckedIds.length})</span>
                     </button>
-                  );
-                })}
+                  )
+                )}
               </div>
-            )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {filteredMails.length === 0 ? (
+                <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-6 text-center">
+                  {mailFolder === 'trash' ? (
+                    <Trash2 className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+                  ) : (
+                    <Mail className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+                  )}
+                  <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                    {mailFolder === 'inbox'
+                      ? 'Your Corporate Inbox is Clear'
+                      : mailFolder === 'sent'
+                        ? 'No Sent Emails Yet'
+                        : mailFolder === 'trash'
+                          ? 'Deleted Folder is Empty'
+                          : 'No Saved Drafts'}
+                  </p>
+                  <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
+                    {mailFolder === 'trash'
+                      ? 'Emails you delete from Inbox, Sent, or Drafts appear here so you can restore or permanently remove them.'
+                      : 'Compose an internal email, invite teammates to a Google Meet call, or send via your connected Gmail account.'}
+                  </p>
+                  {mailFolder !== 'trash' && (
+                    <button
+                      type="button"
+                      onClick={openBlankCompose}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Compose Email</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredMails.map((mail) => {
+                    const isSelected = selectedMail?.id === mail.id;
+                    const isChecked = checkedMailIds.includes(mail.id);
+                    const isUnread =
+                      mail.status === 'sent' &&
+                      mailFolder === 'inbox' &&
+                      !mail.readBy.some((e) => e.trim().toLowerCase() === selfEmail);
+                    return (
+                      <div
+                        key={mail.id}
+                        className={`flex w-full items-start gap-2.5 px-3 py-3 transition-colors ${
+                          isChecked
+                            ? 'bg-indigo-50/90 dark:bg-indigo-950/55'
+                            : isSelected
+                              ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
+                              : isUnread
+                                ? 'bg-slate-50/80 hover:bg-slate-100/80 dark:bg-slate-800/40 dark:hover:bg-slate-800/70'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleCheckMail(mail.id)}
+                          aria-label={`Select email ${mail.subject || 'Untitled'}`}
+                          className="mt-1.5 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedMailId(mail.id);
+                            if (mail.status === 'sent' && isUnread) {
+                              onMarkMailRead(mail.id);
+                            }
+                          }}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                        >
+                          <UserAvatar
+                            name={mail.fromName}
+                            sizeClass="h-8 w-8"
+                            textClass="text-xs"
+                            roundedClass="rounded-lg"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`truncate text-xs ${
+                                  isUnread
+                                    ? 'font-bold text-slate-950 dark:text-white'
+                                    : 'font-semibold text-slate-800 dark:text-slate-200'
+                                }`}
+                              >
+                                {mailFolder === 'sent'
+                                  ? `To: ${mail.toEmails.join(', ')}`
+                                  : mail.fromName}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums dark:text-slate-500">
+                                {formatShortTime(mail.updatedAt || mail.createdAt)}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              {isUnread && (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                              )}
+                              <p
+                                className={`truncate text-xs ${
+                                  isUnread
+                                    ? 'font-bold text-slate-900 dark:text-slate-100'
+                                    : 'font-medium text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {mail.subject}
+                              </p>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2">
+                              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                                {mail.body.replace(/\s+/g, ' ').slice(0, 90) ||
+                                  'Google Meet Invitation'}
+                              </p>
+                              {mail.meetInvite && (
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                  <Video className="h-2.5 w-2.5" />
+                                  <span>Meet</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Thread Reader Column */}
@@ -1223,7 +1454,9 @@ export function MailChatHubView({
               <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-8 text-center">
                 <Sparkles className="h-8 w-8 text-slate-300 dark:text-slate-600" />
                 <p className="mt-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                  Select an email thread to read or reply
+                  {mailFolder === 'trash'
+                    ? 'Select a deleted email to review, restore, or delete forever'
+                    : 'Select an email thread to read or reply'}
                 </p>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Every signed-in user ({activeRole}) can compose, reply, forward, and schedule
@@ -1232,7 +1465,7 @@ export function MailChatHubView({
               </div>
             ) : (
               <div className="flex flex-1 flex-col p-4 sm:p-5">
-                {/* Thread Header & Direct Reply / Forward Actions */}
+                {/* Thread Header & Direct Reply / Forward / Delete Actions */}
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -1240,7 +1473,11 @@ export function MailChatHubView({
                         {selectedMail.subject}
                       </h2>
                       <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {selectedMail.status === 'draft' ? 'Draft' : selectedMail.deliveryMethod}
+                        {mailFolder === 'trash'
+                          ? 'Deleted'
+                          : selectedMail.status === 'draft'
+                            ? 'Draft'
+                            : selectedMail.deliveryMethod}
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1250,7 +1487,26 @@ export function MailChatHubView({
                     </p>
                   </div>
 
-                  {selectedMail.status === 'draft' ? (
+                  {mailFolder === 'trash' ? (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRestoreSelectedMails([selectedMail.id])}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Restore</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSelectedMails([selectedMail.id])}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete Forever</span>
+                      </button>
+                    </div>
+                  ) : selectedMail.status === 'draft' ? (
                     <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
@@ -1262,10 +1518,7 @@ export function MailChatHubView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          onDeleteDraft(selectedMail.id);
-                          setSelectedMailId(null);
-                        }}
+                        onClick={() => handleDeleteSelectedMails([selectedMail.id])}
                         className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -1297,6 +1550,14 @@ export function MailChatHubView({
                       >
                         <Forward className="h-3.5 w-3.5" />
                         <span>Forward</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSelectedMails([selectedMail.id])}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
                       </button>
                     </div>
                   )}

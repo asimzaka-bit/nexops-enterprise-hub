@@ -327,6 +327,7 @@ export type GmailFolderKey =
   | 'snoozed'
   | 'sent'
   | 'drafts'
+  | 'trash'
   | 'label';
 
 function decodeBase64UrlUtf8(encoded: string): string {

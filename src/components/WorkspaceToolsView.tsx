@@ -19,6 +19,7 @@ import {
   Plus,
   RefreshCw,
   Reply,
+  RotateCcw,
   Search,
   Send,
   Star,
@@ -387,8 +388,67 @@ export function WorkspaceToolsView({
 
   const [starredIds, setStarredIds] = useState<Record<string, boolean>>({});
   const [snoozedMap, setSnoozedMap] = useState<Record<string, UnifiedMailRow>>({});
+  const selfMailKeySuffix = currentUser.email.trim().toLowerCase() || 'guest';
+  const trashedStorageKey = `nexops_workspace_mail_trashed_${selfMailKeySuffix}`;
+  const purgedStorageKey = `nexops_workspace_mail_purged_${selfMailKeySuffix}`;
+  const [trashedMailMap, setTrashedMailMap] = useState<Record<string, UnifiedMailRow>>(() => {
+    try {
+      const raw = localStorage.getItem(trashedStorageKey);
+      return raw ? (JSON.parse(raw) as Record<string, UnifiedMailRow>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [purgedMailIds, setPurgedMailIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(purgedStorageKey);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [checkedRowIds, setCheckedRowIds] = useState<string[]>([]);
+  const gmailSelectAllRef = useRef<HTMLInputElement | null>(null);
   const [openedMessage, setOpenedMessage] = useState<UnifiedMailRow | null>(null);
   const [loadingMessageBody, setLoadingMessageBody] = useState(false);
+
+  useEffect(() => {
+    try {
+      const rawTrashed = localStorage.getItem(trashedStorageKey);
+      setTrashedMailMap(rawTrashed ? (JSON.parse(rawTrashed) as Record<string, UnifiedMailRow>) : {});
+    } catch {
+      setTrashedMailMap({});
+    }
+    try {
+      const rawPurged = localStorage.getItem(purgedStorageKey);
+      setPurgedMailIds(rawPurged ? (JSON.parse(rawPurged) as Record<string, boolean>) : {});
+    } catch {
+      setPurgedMailIds({});
+    }
+    setCheckedRowIds([]);
+  }, [trashedStorageKey, purgedStorageKey]);
+
+  const persistTrashedMap = useCallback(
+    (next: Record<string, UnifiedMailRow>) => {
+      try {
+        localStorage.setItem(trashedStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota restrictions
+      }
+    },
+    [trashedStorageKey],
+  );
+
+  const persistPurgedIds = useCallback(
+    (next: Record<string, boolean>) => {
+      try {
+        localStorage.setItem(purgedStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota restrictions
+      }
+    },
+    [purgedStorageKey],
+  );
 
   // Floating Bottom-Right Gmail Compose Window State
   const [composeOpen, setComposeOpen] = useState(false);
@@ -474,6 +534,8 @@ export function WorkspaceToolsView({
           labelIds = ['SENT'];
         } else if (folder === 'drafts') {
           labelIds = ['DRAFT'];
+        } else if (folder === 'trash') {
+          labelIds = ['TRASH'];
         } else if (folder === 'label' && labelId) {
           labelIds = [labelId];
         }
@@ -520,8 +582,51 @@ export function WorkspaceToolsView({
   const displayedMailRows = useMemo<UnifiedMailRow[]>(() => {
     const q = gmailSearchSubmitted.trim().toLowerCase();
 
+    if (gmailFolder === 'trash') {
+      const byId = new Map<string, UnifiedMailRow>();
+      for (const row of Object.values(trashedMailMap)) {
+        if (!purgedMailIds[row.id]) {
+          byId.set(row.id, row);
+        }
+      }
+      if (googleToken) {
+        for (const msg of gmailMessages) {
+          if (purgedMailIds[msg.id] || byId.has(msg.id)) continue;
+          const parsedFrom = parseSenderParts(msg.from);
+          byId.set(msg.id, {
+            id: msg.id,
+            source: 'gmail',
+            threadId: msg.threadId,
+            senderDisplay: parsedFrom.name,
+            senderEmail: parsedFrom.email,
+            to: msg.to,
+            cc: msg.cc,
+            subject: msg.subject,
+            snippet: msg.snippet,
+            bodyText: msg.bodyText,
+            dateRaw: msg.date,
+            isUnread: msg.isUnread,
+            isStarred: starredIds[msg.id] ?? msg.isStarred,
+            labels: msg.labelIds.filter((l) => !['UNREAD', 'STARRED', 'CATEGORY_PERSONAL'].includes(l)),
+          });
+        }
+      }
+      return Array.from(byId.values()).filter((row) => {
+        if (unreadOnly && !row.isUnread) return false;
+        if (!q) return true;
+        return (
+          row.subject.toLowerCase().includes(q) ||
+          row.senderDisplay.toLowerCase().includes(q) ||
+          row.to.toLowerCase().includes(q) ||
+          row.snippet.toLowerCase().includes(q)
+        );
+      });
+    }
+
     if (gmailFolder === 'snoozed') {
-      const snoozedList = Object.values(snoozedMap);
+      const snoozedList = Object.values(snoozedMap).filter(
+        (row) => !trashedMailMap[row.id] && !purgedMailIds[row.id],
+      );
       return snoozedList.filter((row) => {
         if (unreadOnly && !row.isUnread) return false;
         if (!q) return true;
@@ -533,38 +638,45 @@ export function WorkspaceToolsView({
       });
     }
 
-    const mappedGmail: UnifiedMailRow[] = gmailMessages.map((msg) => {
-      const parsedFrom = parseSenderParts(msg.from);
-      const effectiveStarred = starredIds[msg.id] ?? msg.isStarred;
-      return {
-        id: msg.id,
-        source: 'gmail',
-        threadId: msg.threadId,
-        senderDisplay:
-          gmailFolder === 'sent'
-            ? msg.to
-              ? `To: ${parseSenderParts(msg.to).name}`
-              : parsedFrom.name
-            : parsedFrom.name,
-        senderEmail: parsedFrom.email,
-        to: msg.to,
-        cc: msg.cc,
-        subject: msg.subject,
-        snippet: msg.snippet,
-        bodyText: msg.bodyText,
-        dateRaw: msg.date,
-        isUnread: msg.isUnread,
-        isStarred: effectiveStarred,
-        labels: msg.labelIds.filter((l) => !['UNREAD', 'STARRED', 'CATEGORY_PERSONAL'].includes(l)),
-      };
-    });
+    const mappedGmail: UnifiedMailRow[] = gmailMessages
+      .filter((msg) => !trashedMailMap[msg.id] && !purgedMailIds[msg.id])
+      .map((msg) => {
+        const parsedFrom = parseSenderParts(msg.from);
+        const effectiveStarred = starredIds[msg.id] ?? msg.isStarred;
+        return {
+          id: msg.id,
+          source: 'gmail',
+          threadId: msg.threadId,
+          senderDisplay:
+            gmailFolder === 'sent'
+              ? msg.to
+                ? `To: ${parseSenderParts(msg.to).name}`
+                : parsedFrom.name
+              : parsedFrom.name,
+          senderEmail: parsedFrom.email,
+          to: msg.to,
+          cc: msg.cc,
+          subject: msg.subject,
+          snippet: msg.snippet,
+          bodyText: msg.bodyText,
+          dateRaw: msg.date,
+          isUnread: msg.isUnread,
+          isStarred: effectiveStarred,
+          labels: msg.labelIds.filter((l) => !['UNREAD', 'STARRED', 'CATEGORY_PERSONAL'].includes(l)),
+        };
+      });
 
     if (gmailFolder === 'sent') {
       const seenSubjects = new Set(
         mappedGmail.map((m) => `${m.subject}::${m.to}`.toLowerCase()),
       );
       const nexopsSent: UnifiedMailRow[] = scopedEmails
-        .filter((e) => !seenSubjects.has(`${e.subject}::${e.toRecipients}`.toLowerCase()))
+        .filter(
+          (e) =>
+            !trashedMailMap[e.id] &&
+            !purgedMailIds[e.id] &&
+            !seenSubjects.has(`${e.subject}::${e.toRecipients}`.toLowerCase()),
+        )
         .map((e) => ({
           id: e.id,
           source: 'nexops_log',
@@ -600,7 +712,134 @@ export function WorkspaceToolsView({
       if (unreadOnly && !row.isUnread) return false;
       return true;
     });
-  }, [gmailFolder, gmailMessages, scopedEmails, starredIds, snoozedMap, gmailSearchSubmitted, unreadOnly]);
+  }, [
+    gmailFolder,
+    gmailMessages,
+    scopedEmails,
+    starredIds,
+    snoozedMap,
+    trashedMailMap,
+    purgedMailIds,
+    googleToken,
+    gmailSearchSubmitted,
+    unreadOnly,
+  ]);
+
+  const validCheckedRowIds = useMemo(() => {
+    const visibleSet = new Set(displayedMailRows.map((r) => r.id));
+    return checkedRowIds.filter((id) => visibleSet.has(id));
+  }, [checkedRowIds, displayedMailRows]);
+
+  const allGmailRowsSelected =
+    displayedMailRows.length > 0 && validCheckedRowIds.length === displayedMailRows.length;
+  const someGmailRowsSelected =
+    validCheckedRowIds.length > 0 && validCheckedRowIds.length < displayedMailRows.length;
+
+  useEffect(() => {
+    if (gmailSelectAllRef.current) {
+      gmailSelectAllRef.current.indeterminate = someGmailRowsSelected;
+    }
+  }, [someGmailRowsSelected]);
+
+  const toggleCheckWorkspaceRow = (rowId: string) => {
+    setCheckedRowIds((prev) =>
+      prev.includes(rowId) ? prev.filter((id) => id !== rowId) : [...prev, rowId],
+    );
+  };
+
+  const toggleSelectAllWorkspaceRows = () => {
+    if (displayedMailRows.length === 0) return;
+    if (allGmailRowsSelected) {
+      setCheckedRowIds([]);
+    } else {
+      setCheckedRowIds(displayedMailRows.map((r) => r.id));
+    }
+  };
+
+  const handleMoveWorkspaceRowsToTrash = (rows: UnifiedMailRow[]) => {
+    if (rows.length === 0) return;
+    setTrashedMailMap((prev) => {
+      const next = { ...prev };
+      for (const row of rows) {
+        next[row.id] = row;
+      }
+      persistTrashedMap(next);
+      return next;
+    });
+    const rowIdSet = new Set(rows.map((r) => r.id));
+    setSnoozedMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of rowIdSet) {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setCheckedRowIds((prev) => prev.filter((id) => !rowIdSet.has(id)));
+    if (openedMessage && rowIdSet.has(openedMessage.id)) {
+      setOpenedMessage(null);
+    }
+    onNotify(
+      'Success!',
+      `${rows.length} email${rows.length === 1 ? '' : 's'} moved to Deleted.`,
+      'success',
+    );
+  };
+
+  const handleRestoreWorkspaceRows = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setTrashedMailMap((prev) => {
+      const next = { ...prev };
+      for (const id of idSet) {
+        delete next[id];
+      }
+      persistTrashedMap(next);
+      return next;
+    });
+    setCheckedRowIds((prev) => prev.filter((id) => !idSet.has(id)));
+    if (openedMessage && idSet.has(openedMessage.id)) {
+      setOpenedMessage(null);
+    }
+    onNotify(
+      'Success!',
+      `${ids.length} email${ids.length === 1 ? '' : 's'} restored from Deleted.`,
+      'success',
+    );
+  };
+
+  const handlePermanentDeleteWorkspaceRows = (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setTrashedMailMap((prev) => {
+      const next = { ...prev };
+      for (const id of idSet) {
+        delete next[id];
+      }
+      persistTrashedMap(next);
+      return next;
+    });
+    setPurgedMailIds((prev) => {
+      const next = { ...prev };
+      for (const id of idSet) {
+        next[id] = true;
+      }
+      persistPurgedIds(next);
+      return next;
+    });
+    setCheckedRowIds((prev) => prev.filter((id) => !idSet.has(id)));
+    if (openedMessage && idSet.has(openedMessage.id)) {
+      setOpenedMessage(null);
+    }
+    onNotify(
+      'Success!',
+      `${ids.length} email${ids.length === 1 ? '' : 's'} permanently deleted.`,
+      'success',
+    );
+  };
 
   const handleOpenEmailRow = async (row: UnifiedMailRow) => {
     setOpenedMessage(row);
@@ -651,6 +890,7 @@ export function WorkspaceToolsView({
     setGmailFolder(folder);
     setSelectedLabelId(labelId);
     setOpenedMessage(null);
+    setCheckedRowIds([]);
   };
 
   const handleGmailSearchSubmit = (e: FormEvent) => {
@@ -1414,12 +1654,27 @@ export function WorkspaceToolsView({
                     id: 'sent' as const,
                     label: 'Sent',
                     icon: Send,
-                    badge: !googleToken && scopedEmails.length > 0 ? scopedEmails.length : undefined,
+                    badge:
+                      !googleToken &&
+                      scopedEmails.filter((e) => !trashedMailMap[e.id] && !purgedMailIds[e.id])
+                        .length > 0
+                        ? scopedEmails.filter((e) => !trashedMailMap[e.id] && !purgedMailIds[e.id])
+                            .length
+                        : undefined,
                   },
                   {
                     id: 'drafts' as const,
                     label: 'Drafts',
                     icon: FileEdit,
+                  },
+                  {
+                    id: 'trash' as const,
+                    label: 'Deleted',
+                    icon: Trash2,
+                    badge:
+                      Object.keys(trashedMailMap).length > 0
+                        ? Object.keys(trashedMailMap).length
+                        : undefined,
                   },
                 ].map((folder) => {
                   const Icon = folder.icon;
@@ -1587,42 +1842,73 @@ export function WorkspaceToolsView({
                       )}
                     </div>
 
-                    {!isViewer && (
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isViewer && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenCompose({
+                                to: openedMessage.senderEmail || openedMessage.to,
+                                subject: openedMessage.subject.startsWith('Re:')
+                                  ? openedMessage.subject
+                                  : `Re: ${openedMessage.subject}`,
+                                body: `\n\n--- Original Message ---\nFrom: ${openedMessage.senderDisplay}\nDate: ${openedMessage.dateRaw}\n\n${openedMessage.bodyText || openedMessage.snippet}`,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#444746] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                            <span>Reply</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenCompose({
+                                to: '',
+                                subject: openedMessage.subject.startsWith('Fwd:')
+                                  ? openedMessage.subject
+                                  : `Fwd: ${openedMessage.subject}`,
+                                body: `\n\n--- Forwarded Message ---\nFrom: ${openedMessage.senderDisplay}\nSubject: ${openedMessage.subject}\n\n${openedMessage.bodyText || openedMessage.snippet}`,
+                              })
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#444746] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <Forward className="h-3.5 w-3.5" />
+                            <span>Forward</span>
+                          </button>
+                        </>
+                      )}
+                      {gmailFolder === 'trash' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleRestoreWorkspaceRows([openedMessage.id])}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Restore</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePermanentDeleteWorkspaceRows([openedMessage.id])}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-full bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Delete Forever</span>
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() =>
-                            handleOpenCompose({
-                              to: openedMessage.senderEmail || openedMessage.to,
-                              subject: openedMessage.subject.startsWith('Re:')
-                                ? openedMessage.subject
-                                : `Re: ${openedMessage.subject}`,
-                              body: `\n\n--- Original Message ---\nFrom: ${openedMessage.senderDisplay}\nDate: ${openedMessage.dateRaw}\n\n${openedMessage.bodyText || openedMessage.snippet}`,
-                            })
-                          }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#444746] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                          onClick={() => handleMoveWorkspaceRowsToTrash([openedMessage])}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
                         >
-                          <Reply className="h-3.5 w-3.5" />
-                          <span>Reply</span>
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Delete</span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleOpenCompose({
-                              to: '',
-                              subject: openedMessage.subject.startsWith('Fwd:')
-                                ? openedMessage.subject
-                                : `Fwd: ${openedMessage.subject}`,
-                              body: `\n\n--- Forwarded Message ---\nFrom: ${openedMessage.senderDisplay}\nSubject: ${openedMessage.subject}\n\n${openedMessage.bodyText || openedMessage.snippet}`,
-                            })
-                          }
-                          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#444746] hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          <Forward className="h-3.5 w-3.5" />
-                          <span>Forward</span>
-                        </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   {/* Full Email Subject + Sender Metadata + Body */}
@@ -1718,14 +2004,84 @@ export function WorkspaceToolsView({
                 <>
                   {/* List Sub-Toolbar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5 dark:border-slate-800">
-                    <div className="flex items-center gap-2.5">
-                      <h3 className="text-xs font-bold capitalize text-[#1F1F1F] dark:text-slate-100">
-                        {gmailFolder === 'label'
-                          ? gmailLabels.find((l) => l.id === selectedLabelId)?.name ||
-                            selectedLabelId ||
-                            'Label'
-                          : gmailFolder}
-                      </h3>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-[#1F1F1F] select-none dark:text-slate-200">
+                        <input
+                          ref={gmailSelectAllRef}
+                          type="checkbox"
+                          checked={allGmailRowsSelected}
+                          disabled={displayedMailRows.length === 0}
+                          onChange={toggleSelectAllWorkspaceRows}
+                          aria-label="Select all visible emails"
+                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-40 dark:border-slate-600 dark:bg-slate-800"
+                        />
+                        <span className="capitalize">
+                          {validCheckedRowIds.length > 0
+                            ? `${validCheckedRowIds.length} selected`
+                            : gmailFolder === 'trash'
+                              ? 'Deleted'
+                              : gmailFolder === 'label'
+                                ? gmailLabels.find((l) => l.id === selectedLabelId)?.name ||
+                                  selectedLabelId ||
+                                  'Label'
+                                : gmailFolder}
+                        </span>
+                      </label>
+
+                      {gmailFolder === 'trash' ? (
+                        validCheckedRowIds.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleRestoreWorkspaceRows(validCheckedRowIds)}
+                              className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Restore ({validCheckedRowIds.length})</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handlePermanentDeleteWorkspaceRows(validCheckedRowIds)}
+                              className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Delete Forever ({validCheckedRowIds.length})</span>
+                            </button>
+                          </div>
+                        ) : (
+                          displayedMailRows.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handlePermanentDeleteWorkspaceRows(
+                                  displayedMailRows.map((r) => r.id),
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Empty Deleted</span>
+                            </button>
+                          )
+                        )
+                      ) : (
+                        validCheckedRowIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const selectedSet = new Set(validCheckedRowIds);
+                              handleMoveWorkspaceRowsToTrash(
+                                displayedMailRows.filter((r) => selectedSet.has(r.id)),
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Delete ({validCheckedRowIds.length})</span>
+                          </button>
+                        )
+                      )}
+
                       <button
                         type="button"
                         onClick={() => setUnreadOnly((prev) => !prev)}
@@ -1766,33 +2122,52 @@ export function WorkspaceToolsView({
                     </div>
                   ) : displayedMailRows.length === 0 ? (
                     <div className="flex flex-1 flex-col items-center justify-center px-6 py-20 text-center">
-                      <GmailColorIcon className="h-10 w-10 opacity-85" />
+                      {gmailFolder === 'trash' ? (
+                        <Trash2 className="h-10 w-10 text-slate-300 dark:text-slate-600" />
+                      ) : (
+                        <GmailColorIcon className="h-10 w-10 opacity-85" />
+                      )}
                       <p className="mt-3 text-sm font-semibold text-[#1F1F1F] dark:text-slate-100">
-                        {!googleToken && gmailFolder !== 'sent'
-                          ? 'Verify your Google account to view this folder'
-                          : `No messages in ${gmailFolder}`}
+                        {gmailFolder === 'trash'
+                          ? 'Deleted Folder is Empty'
+                          : !googleToken && gmailFolder !== 'sent'
+                            ? 'Verify your Google account to view this folder'
+                            : `No messages in ${gmailFolder}`}
                       </p>
                       <p className="mt-1 max-w-md text-xs text-[#444746] dark:text-slate-400">
-                        {!googleToken && gmailFolder !== 'sent'
-                          ? 'Click "Sign in with Google / Verify Gmail Account" above to connect your real Gmail inbox, starred mail, drafts, and labels.'
-                          : gmailSearchSubmitted
-                            ? `No messages matched "${gmailSearchSubmitted}".`
-                            : isViewer
-                              ? 'This folder is currently empty (Viewer read-only access).'
-                              : 'Use Compose on the left to send a corporate email directly via Gmail.'}
+                        {gmailFolder === 'trash'
+                          ? 'Deleted emails appear here until you restore them or remove them permanently.'
+                          : !googleToken && gmailFolder !== 'sent'
+                            ? 'Click "Sign in with Google / Verify Gmail Account" above to connect your real Gmail inbox, starred mail, drafts, and labels.'
+                            : gmailSearchSubmitted
+                              ? `No messages matched "${gmailSearchSubmitted}".`
+                              : isViewer
+                                ? 'This folder is currently empty (Viewer read-only access).'
+                                : 'Use Compose on the left to send a corporate email directly via Gmail.'}
                       </p>
                     </div>
                   ) : (
                     <div className="flex-1 divide-y divide-slate-100 overflow-y-auto max-h-[540px] dark:divide-slate-800">
-                      {displayedMailRows.map((row) => (
+                      {displayedMailRows.map((row) => {
+                        const isRowChecked = checkedRowIds.includes(row.id);
+                        return (
                         <div
                           key={row.id}
                           className={`group flex items-center gap-2 px-3 py-2.5 text-xs transition-all hover:bg-[#F2F6FC] hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0] dark:hover:bg-slate-800/80 dark:hover:shadow-[inset_1px_0_0_#334155,inset_-1px_0_0_#334155] ${
-                            row.isUnread
-                              ? 'bg-white font-semibold dark:bg-slate-900'
-                              : 'bg-[#F8FAFD]/60 dark:bg-slate-950/60'
+                            isRowChecked
+                              ? 'bg-[#E8F0FE]/70 font-semibold dark:bg-indigo-950/50'
+                              : row.isUnread
+                                ? 'bg-white font-semibold dark:bg-slate-900'
+                                : 'bg-[#F8FAFD]/60 dark:bg-slate-950/60'
                           }`}
                         >
+                          <input
+                            type="checkbox"
+                            checked={isRowChecked}
+                            onChange={() => toggleCheckWorkspaceRow(row.id)}
+                            aria-label={`Select email ${row.subject || 'Untitled'}`}
+                            className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 dark:border-slate-600 dark:bg-slate-800"
+                          />
                           {/* Star Toggle */}
                           {!isViewer && (
                             <button
@@ -1874,7 +2249,8 @@ export function WorkspaceToolsView({
                             </span>
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </>

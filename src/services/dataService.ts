@@ -2453,6 +2453,8 @@ export function mergeCorporateMails(
       byId.set(item.id, {
         ...item,
         readBy: unionEmailsCaseInsensitive(item.readBy),
+        trashedBy: unionEmailsCaseInsensitive(item.trashedBy),
+        deletedBy: unionEmailsCaseInsensitive(item.deletedBy),
       });
       continue;
     }
@@ -2462,6 +2464,8 @@ export function mergeCorporateMails(
     byId.set(item.id, {
       ...winner,
       readBy: unionEmailsCaseInsensitive(prev.readBy, item.readBy),
+      trashedBy: unionEmailsCaseInsensitive(winner.trashedBy),
+      deletedBy: unionEmailsCaseInsensitive(winner.deletedBy),
     });
   }
 
