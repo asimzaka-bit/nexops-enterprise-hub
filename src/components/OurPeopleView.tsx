@@ -1550,7 +1550,7 @@ export function OurPeopleView({
                     const outcome = resolveProjectOutcome(proj);
                     const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
                     const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
-                    const cur = proj.currency || 'USD';
+                    const cur = proj.currency || 'PKR';
                     return (
                       <article
                         key={proj.id}
@@ -1561,7 +1561,8 @@ export function OurPeopleView({
                           projectCode={proj.code}
                           projectName={proj.name}
                           department={proj.department}
-                          className="h-40 w-full shrink-0"
+                          onClick={() => setHistoryProject(proj)}
+                          className="aspect-[16/9] w-full shrink-0"
                         />
                         <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
                           <div>
@@ -1572,9 +1573,20 @@ export function OurPeopleView({
                               </span>
                             </div>
 
-                            <h3 className="mt-2 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                              {proj.name}
-                            </h3>
+                            <div className="mt-2.5 flex items-center gap-2.5">
+                              <ProjectVisualAsset
+                                variant="thumbnail"
+                                visualKey={proj.visualKey}
+                                projectCode={proj.code}
+                                projectName={proj.name}
+                                department={proj.department}
+                                onClick={() => setHistoryProject(proj)}
+                                className="h-10 w-14 rounded-lg"
+                              />
+                              <h3 className="min-w-0 font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                                {proj.name}
+                              </h3>
+                            </div>
 
                             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                               {proj.summary}

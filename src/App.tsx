@@ -11330,6 +11330,7 @@ export default function App() {
                     timeFormat={userPreferences.timeFormat}
                     timezone={userPreferences.timezone}
                     corporateTheme={userPreferences.corporateTheme}
+                    onNotify={pushToast}
                   />
                 )}
 

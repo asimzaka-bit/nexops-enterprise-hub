@@ -20,13 +20,27 @@ import {
   Warehouse,
   Zap,
 } from 'lucide-react';
-import { useState } from 'react';
-import campusImg from '../assets/images/project_smart_campus_1797359712451.jpg';
+import { ReactNode, useState } from 'react';
+import aviationImg from '../assets/images/project_aviation_hangar_1797409291498.jpg';
+import batteryImg from '../assets/images/project_battery_microgrid_1797409289923.jpg';
+import cleanroomImg from '../assets/images/project_cleanroom_api_1797409309210.jpg';
 import datacenterImg from '../assets/images/project_cloud_datacenter_1797359710681.jpg';
+import coldchainImg from '../assets/images/project_coldchain_fleet_1797409306947.jpg';
+import cybersecImg from '../assets/images/project_cybersec_soc_1797409289947.jpg';
+import erpImg from '../assets/images/project_erp_finance_1797409289839.jpg';
+import hydroImg from '../assets/images/project_hydro_irrigation_1797409308022.jpg';
 import medicalImg from '../assets/images/project_medical_facility_1797359711537.jpg';
+import ocrImg from '../assets/images/project_ocr_vault_1797409309473.jpg';
+import pipelineImg from '../assets/images/project_pipeline_integrity_1797409308399.jpg';
 import portImg from '../assets/images/project_port_logistics_1797359711001.jpg';
+import railImg from '../assets/images/project_rail_transit_1797409290712.jpg';
+import roboticsImg from '../assets/images/project_robotics_automation_1797409290242.jpg';
+import campusImg from '../assets/images/project_smart_campus_1797359712451.jpg';
+import streetlightImg from '../assets/images/project_smart_streetlight_1797409309282.jpg';
 import solarImg from '../assets/images/project_solar_microgrid_1797359710414.jpg';
 import telecomImg from '../assets/images/project_telecom_fiber_1797359712596.jpg';
+import fulfillmentImg from '../assets/images/project_warehouse_fulfillment_1797409291052.jpg';
+import desalinationImg from '../assets/images/project_water_hydro_1797409290270.jpg';
 
 const PHOTO_ASSET_BY_KEY: Record<string, { src: string; alt: string }> = {
   datacenter: {
@@ -52,6 +66,62 @@ const PHOTO_ASSET_BY_KEY: Record<string, { src: string; alt: string }> = {
   telecom: {
     src: telecomImg,
     alt: 'Telecommunications network operations center and transmission tower',
+  },
+  cybersec: {
+    src: cybersecImg,
+    alt: '24/7 enterprise cybersecurity operations center with network threat displays',
+  },
+  erp: {
+    src: erpImg,
+    alt: 'Corporate finance and ERP ledger governance boardroom with analytics screens',
+  },
+  coldchain: {
+    src: coldchainImg,
+    alt: 'Pharmaceutical refrigerated cold-chain transport fleet at distribution dock',
+  },
+  desalination: {
+    src: desalinationImg,
+    alt: 'Coastal reverse-osmosis water desalination plant and filtration manifolds',
+  },
+  robotics: {
+    src: roboticsImg,
+    alt: 'Precision industrial robotics assembly line inside automated cleanroom',
+  },
+  aviation: {
+    src: aviationImg,
+    alt: 'Commercial aviation MRO maintenance hangar with inspection gantry',
+  },
+  fulfillment: {
+    src: fulfillmentImg,
+    alt: 'Automated omnichannel warehouse fulfillment center with conveyor sorting',
+  },
+  hydro: {
+    src: hydroImg,
+    alt: 'Smart canal hydro-irrigation sluice gate and solar telemetry tower',
+  },
+  rail: {
+    src: railImg,
+    alt: 'Metropolitan transit commuter rail at modern architectural station',
+  },
+  ocr: {
+    src: ocrImg,
+    alt: 'Enterprise document digitization center with high-speed archival scanners',
+  },
+  battery: {
+    src: batteryImg,
+    alt: 'Utility-scale containerized BESS lithium battery microgrid storage facility',
+  },
+  cleanroom: {
+    src: cleanroomImg,
+    alt: 'Cleanroom API gateway cabinets with brushed steel enclosures',
+  },
+  pipeline: {
+    src: pipelineImg,
+    alt: 'Cross-border energy pipeline valve station and acoustic telemetry mast',
+  },
+  streetlight: {
+    src: streetlightImg,
+    alt: 'Municipal smart LED boulevard lighting and environmental urban corridor',
   },
 };
 
@@ -212,135 +282,10 @@ interface ProjectVisualAssetProps {
   projectCode: string;
   projectName: string;
   department: string;
+  variant?: 'banner' | 'thumbnail';
   className?: string;
-}
-
-function renderCustomDomainVector(visualKey: string, accentHex: string, secondaryHex: string) {
-  switch (visualKey) {
-    case 'cybersec':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <defs>
-            <pattern id="grid-cyber" width="24" height="24" patternUnits="userSpaceOnUse">
-              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="360" height="180" fill="url(#grid-cyber)" />
-          <circle cx="180" cy="86" r="56" fill="none" stroke={accentHex} strokeOpacity="0.28" strokeWidth="1.5" strokeDasharray="4 4" />
-          <circle cx="180" cy="86" r="38" fill="none" stroke={secondaryHex} strokeOpacity="0.4" strokeWidth="1.5" />
-          <path d="M180 46 L212 60 V90 C212 110 198 124 180 130 C162 124 148 110 148 90 V60 Z" fill="rgba(15,23,42,0.75)" stroke={accentHex} strokeWidth="2" />
-          <path d="M169 88 L177 96 L193 78" fill="none" stroke={secondaryHex} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <line x1="48" y1="86" x2="124" y2="86" stroke={accentHex} strokeOpacity="0.35" strokeWidth="1.5" />
-          <line x1="236" y1="86" x2="312" y2="86" stroke={accentHex} strokeOpacity="0.35" strokeWidth="1.5" />
-          <rect x="34" y="70" width="44" height="32" rx="4" fill="rgba(15,23,42,0.85)" stroke="rgba(148,163,184,0.35)" />
-          <rect x="282" y="70" width="44" height="32" rx="4" fill="rgba(15,23,42,0.85)" stroke="rgba(148,163,184,0.35)" />
-        </svg>
-      );
-    case 'erp':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <rect x="44" y="34" width="272" height="114" rx="8" fill="rgba(15,23,42,0.7)" stroke="rgba(148,163,184,0.28)" />
-          <rect x="60" y="52" width="76" height="44" rx="5" fill="rgba(30,58,138,0.45)" stroke={accentHex} strokeOpacity="0.6" />
-          <rect x="148" y="52" width="152" height="14" rx="3" fill={accentHex} fillOpacity="0.3" />
-          <rect x="148" y="74" width="112" height="10" rx="3" fill={secondaryHex} fillOpacity="0.22" />
-          <path d="M64 128 L108 110 L152 118 L198 96 L248 104 L296 80" fill="none" stroke={accentHex} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="198" cy="96" r="4" fill={secondaryHex} />
-          <circle cx="296" cy="80" r="4" fill={accentHex} />
-        </svg>
-      );
-    case 'coldchain':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <line x1="28" y1="132" x2="332" y2="132" stroke="rgba(148,163,184,0.35)" strokeWidth="2" />
-          <rect x="68" y="56" width="144" height="64" rx="6" fill="rgba(15,23,42,0.8)" stroke={accentHex} strokeWidth="2" />
-          <path d="M212 72 H256 L278 92 V120 H212 Z" fill="rgba(30,58,138,0.65)" stroke={secondaryHex} strokeWidth="1.8" />
-          <circle cx="106" cy="126" r="11" fill="#0F172A" stroke={accentHex} strokeWidth="2.5" />
-          <circle cx="176" cy="126" r="11" fill="#0F172A" stroke={accentHex} strokeWidth="2.5" />
-          <circle cx="248" cy="126" r="11" fill="#0F172A" stroke={accentHex} strokeWidth="2.5" />
-          <path d="M114 88 H168 M141 72 V104" stroke={accentHex} strokeWidth="2" strokeLinecap="round" />
-          <path d="M90 40 C138 28 214 28 272 44" fill="none" stroke={secondaryHex} strokeDasharray="5 4" strokeOpacity="0.6" />
-        </svg>
-      );
-    case 'robotics':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <rect x="40" y="130" width="280" height="12" rx="3" fill="rgba(148,163,184,0.22)" />
-          <rect x="96" y="112" width="44" height="18" rx="4" fill="rgba(15,23,42,0.9)" stroke={accentHex} strokeWidth="1.8" />
-          <path d="M118 112 L148 64 L212 74 L228 96" fill="none" stroke={accentHex} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="148" cy="64" r="8" fill="#0F172A" stroke={secondaryHex} strokeWidth="2.5" />
-          <circle cx="212" cy="74" r="7" fill="#0F172A" stroke={secondaryHex} strokeWidth="2.5" />
-          <rect x="218" y="98" width="26" height="22" rx="3" fill="rgba(56,189,248,0.25)" stroke={secondaryHex} strokeWidth="1.5" />
-          <circle cx="272" cy="62" r="22" fill="none" stroke={secondaryHex} strokeOpacity="0.4" strokeDasharray="3 3" />
-          <line x1="252" y1="62" x2="292" y2="62" stroke={secondaryHex} strokeOpacity="0.65" strokeWidth="1.5" />
-        </svg>
-      );
-    case 'rail':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <line x1="24" y1="126" x2="336" y2="126" stroke={accentHex} strokeOpacity="0.45" strokeWidth="3" />
-          <line x1="24" y1="134" x2="336" y2="134" stroke="rgba(148,163,184,0.3)" strokeWidth="2" />
-          <path d="M72 68 H246 C268 68 286 84 294 114 H66 C66 86 68 68 72 68 Z" fill="rgba(15,23,42,0.85)" stroke={accentHex} strokeWidth="2" />
-          <rect x="86" y="80" width="38" height="16" rx="3" fill={accentHex} fillOpacity="0.35" />
-          <rect x="134" y="80" width="38" height="16" rx="3" fill={accentHex} fillOpacity="0.35" />
-          <rect x="182" y="80" width="38" height="16" rx="3" fill={accentHex} fillOpacity="0.35" />
-          <path d="M234 80 H262 L274 96 H234 Z" fill={secondaryHex} fillOpacity="0.45" />
-          <circle cx="312" cy="54" r="9" fill={secondaryHex} fillOpacity="0.85" />
-          <line x1="312" y1="63" x2="312" y2="126" stroke="rgba(148,163,184,0.5)" strokeWidth="2" />
-        </svg>
-      );
-    case 'battery':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <rect x="64" y="54" width="68" height="80" rx="6" fill="rgba(15,23,42,0.85)" stroke={accentHex} strokeWidth="2" />
-          <rect x="146" y="54" width="68" height="80" rx="6" fill="rgba(15,23,42,0.85)" stroke={accentHex} strokeWidth="2" />
-          <rect x="228" y="54" width="68" height="80" rx="6" fill="rgba(15,23,42,0.85)" stroke={accentHex} strokeWidth="2" />
-          <rect x="76" y="70" width="44" height="12" rx="2" fill={accentHex} fillOpacity="0.55" />
-          <rect x="76" y="88" width="44" height="12" rx="2" fill={accentHex} fillOpacity="0.4" />
-          <rect x="158" y="70" width="44" height="12" rx="2" fill={accentHex} fillOpacity="0.55" />
-          <rect x="158" y="88" width="44" height="12" rx="2" fill={accentHex} fillOpacity="0.4" />
-          <path d="M264 66 L252 90 H266 L258 116 L278 86 H262 Z" fill={secondaryHex} />
-        </svg>
-      );
-    case 'fulfillment':
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <path d="M48 76 L180 34 L312 76 V136 H48 Z" fill="rgba(15,23,42,0.75)" stroke={accentHex} strokeWidth="2" />
-          <rect x="84" y="88" width="38" height="36" rx="3" fill="rgba(52,211,153,0.22)" stroke={accentHex} strokeWidth="1.4" />
-          <rect x="134" y="88" width="38" height="36" rx="3" fill="rgba(52,211,153,0.22)" stroke={accentHex} strokeWidth="1.4" />
-          <rect x="184" y="88" width="38" height="36" rx="3" fill="rgba(52,211,153,0.22)" stroke={accentHex} strokeWidth="1.4" />
-          <rect x="234" y="88" width="42" height="48" rx="3" fill="rgba(147,197,253,0.2)" stroke={secondaryHex} strokeWidth="1.4" />
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 360 180" className="h-full w-full" aria-hidden="true">
-          <defs>
-            <pattern id={`grid-${visualKey}`} width="28" height="28" patternUnits="userSpaceOnUse">
-              <path d="M 28 0 L 0 0 0 28" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width="360" height="180" fill={`url(#grid-${visualKey})`} />
-          <circle cx="285" cy="52" r="64" fill={accentHex} fillOpacity="0.1" />
-          <circle cx="88" cy="128" r="54" fill={secondaryHex} fillOpacity="0.08" />
-          <path
-            d="M36 122 C88 86 138 112 184 74 C228 38 278 78 326 48"
-            fill="none"
-            stroke={accentHex}
-            strokeWidth="2.5"
-            strokeLinecap="round"
-          />
-          <path
-            d="M36 138 C98 116 154 134 216 98 C258 74 294 96 326 84"
-            fill="none"
-            stroke={secondaryHex}
-            strokeOpacity="0.55"
-            strokeWidth="1.8"
-            strokeDasharray="5 4"
-          />
-          <rect x="136" y="48" width="88" height="62" rx="10" fill="rgba(15,23,42,0.82)" stroke={accentHex} strokeOpacity="0.55" strokeWidth="1.5" />
-        </svg>
-      );
-  }
+  onClick?: () => void;
+  interactiveLabel?: string;
 }
 
 export function ProjectVisualAsset({
@@ -348,54 +293,99 @@ export function ProjectVisualAsset({
   projectCode,
   projectName,
   department,
-  className = 'h-40 w-full',
+  variant = 'banner',
+  className,
+  onClick,
+  interactiveLabel,
 }: ProjectVisualAssetProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const photo = PHOTO_ASSET_BY_KEY[visualKey];
+  const photo = PHOTO_ASSET_BY_KEY[visualKey] ?? PHOTO_ASSET_BY_KEY.campus;
   const themeMeta = VISUAL_THEME_META[visualKey] ?? VISUAL_THEME_META.campus;
   const Icon = themeMeta.Icon;
 
-  if (photo && !imgFailed) {
+  const resolvedClass =
+    className ?? (variant === 'thumbnail' ? 'h-11 w-16 rounded-lg' : 'h-40 w-full');
+
+  const wrapInteractive = (content: ReactNode, extraClasses: string) => {
+    if (!onClick) {
+      return <div className={extraClasses}>{content}</div>;
+    }
+    const label =
+      interactiveLabel ?? `Open full picture and contributor work history for ${projectCode} ${projectName}`;
     return (
-      <div className={`relative overflow-hidden bg-slate-900 ${className}`}>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        title={`View ${projectCode} full picture & contributor history`}
+        className={`group/thumb block cursor-pointer text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${extraClasses}`}
+      >
+        {content}
+      </button>
+    );
+  };
+
+  if (variant === 'thumbnail') {
+    if (photo && !imgFailed) {
+      return wrapInteractive(
+        <img
+          src={photo.src}
+          alt={`${projectCode} ${projectName} thumbnail`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04] group-hover/thumb:scale-[1.06]"
+        />,
+        `relative shrink-0 overflow-hidden border border-slate-200 bg-slate-900 dark:border-slate-700 ${
+          onClick ? 'hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/25 dark:hover:border-indigo-400' : ''
+        } ${resolvedClass}`,
+      );
+    }
+
+    return wrapInteractive(
+      <Icon className="h-4 w-4 text-slate-100" aria-hidden="true" />,
+      `relative flex shrink-0 items-center justify-center overflow-hidden border border-slate-200 bg-gradient-to-br dark:border-slate-700 ${themeMeta.bgClass} ${
+        onClick ? 'hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/25 dark:hover:border-indigo-400' : ''
+      } ${resolvedClass}`,
+    );
+  }
+
+  if (photo && !imgFailed) {
+    return wrapInteractive(
+      <>
         <img
           src={photo.src}
           alt={`${projectName} — ${photo.alt}`}
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.02] group-hover/thumb:scale-[1.03]"
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
         <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">
           <span className="truncate font-mono tracking-wide">{projectCode}</span>
-          <span className="truncate text-slate-200">{themeMeta.categoryLabel}</span>
+          <span className="truncate text-slate-200">
+            {onClick ? `${themeMeta.categoryLabel} · View Details` : themeMeta.categoryLabel}
+          </span>
         </div>
-      </div>
+      </>,
+      `relative overflow-hidden bg-slate-900 ${resolvedClass}`,
     );
   }
 
-  return (
-    <div
-      className={`relative overflow-hidden bg-gradient-to-br ${themeMeta.bgClass} ${className}`}
-      role="img"
-      aria-label={`${projectName} architectural visual (${department})`}
-    >
-      <div className="absolute inset-0">
-        {renderCustomDomainVector(visualKey, themeMeta.accentHex, themeMeta.secondaryHex)}
+  return wrapInteractive(
+    <>
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-3">
+        <Icon className="h-8 w-8 text-slate-100" aria-hidden="true" />
       </div>
-      {!['cybersec', 'erp', 'coldchain', 'robotics', 'rail', 'battery', 'fulfillment'].includes(
-        visualKey,
-      ) && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-3">
-          <Icon className="h-8 w-8 text-slate-100" aria-hidden="true" />
-        </div>
-      )}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
       <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">
         <span className="truncate font-mono tracking-wide">{projectCode}</span>
-        <span className="truncate text-slate-200">{themeMeta.categoryLabel}</span>
+        <span className="truncate text-slate-200">
+          {onClick ? `${themeMeta.categoryLabel} · View Details` : themeMeta.categoryLabel}
+        </span>
       </div>
-    </div>
+    </>,
+    `relative overflow-hidden bg-gradient-to-br ${themeMeta.bgClass} ${resolvedClass}`,
   );
 }

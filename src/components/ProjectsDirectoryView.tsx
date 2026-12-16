@@ -85,11 +85,17 @@ const VISUAL_KEYS: { value: string; label: string }[] = [
   { value: 'cybersec', label: 'Zero-Trust Cybersecurity' },
   { value: 'erp', label: 'Enterprise ERP & Finance' },
   { value: 'coldchain', label: 'Cold-Chain Fleet' },
+  { value: 'desalination', label: 'Coastal Water Desalination' },
   { value: 'robotics', label: 'Industrial Robotics' },
+  { value: 'aviation', label: 'Aviation Hangar MRO' },
   { value: 'fulfillment', label: 'Automated Fulfillment' },
+  { value: 'hydro', label: 'Hydro Irrigation Network' },
   { value: 'rail', label: 'Transit Rail Signaling' },
+  { value: 'ocr', label: 'Document Digitization Vault' },
   { value: 'battery', label: 'BESS Microgrid Storage' },
+  { value: 'cleanroom', label: 'Cleanroom API Gateway' },
   { value: 'pipeline', label: 'Pipeline Telemetry' },
+  { value: 'streetlight', label: 'Smart Municipal Grid' },
 ];
 
 function generateNextProjectCode(projects: CompanyProject[]): string {
@@ -169,7 +175,7 @@ export function ProjectsDirectoryView({
   const [department, setDepartment] = useState<Department>(departments[0] ?? 'Engineering');
   const [status, setStatus] = useState<ProjectStatus>('Active');
   const [budgetHours, setBudgetHours] = useState('400');
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
+  const [currency, setCurrency] = useState<CurrencyCode>('PKR');
   const [estimatedBudget, setEstimatedBudget] = useState('500000');
   const [actualSpend, setActualSpend] = useState('125000');
   const [summary, setSummary] = useState('');
@@ -275,7 +281,7 @@ export function ProjectsDirectoryView({
     setDepartment(proj.department);
     setStatus(proj.status);
     setBudgetHours(String(proj.budgetHours));
-    setCurrency(proj.currency || 'USD');
+    setCurrency(proj.currency || 'PKR');
     setEstimatedBudget(String(proj.amountReceived ?? proj.estimatedBudget ?? 0));
     setActualSpend(String(proj.amountInvested ?? proj.actualSpend ?? 0));
     setSummary(proj.summary ?? '');
@@ -605,7 +611,7 @@ export function ProjectsDirectoryView({
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
           {filteredProjects.map((proj) => {
             const linkedCount = getLinkedRequestsCount(proj);
-            const cur = proj.currency || 'USD';
+            const cur = proj.currency || 'PKR';
             const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
             const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
             const utilPct = getBudgetUtilizationPct(received, invested);
@@ -624,12 +630,23 @@ export function ProjectsDirectoryView({
                     projectCode={proj.code}
                     projectName={proj.name}
                     department={proj.department}
-                    className="h-44 w-full"
+                    onClick={() => setHistoryProject(proj)}
+                    className="aspect-[16/9] w-full"
                   />
 
                   <div className="p-5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <ProjectVisualAsset
+                          variant="thumbnail"
+                          visualKey={proj.visualKey}
+                          projectCode={proj.code}
+                          projectName={proj.name}
+                          department={proj.department}
+                          onClick={() => setHistoryProject(proj)}
+                          className="mt-0.5 h-10 w-14 rounded-lg"
+                        />
+                        <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
                           {renderOutcomeBadge(outcome)}
                           <span aria-hidden="true">·</span>
@@ -639,6 +656,7 @@ export function ProjectsDirectoryView({
                         <h3 className="mt-1.5 font-display text-base font-bold text-slate-900 dark:text-slate-100">
                           {proj.name}
                         </h3>
+                      </div>
                       </div>
 
                       {canManage && (
@@ -832,7 +850,7 @@ export function ProjectsDirectoryView({
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredProjects.map((proj) => {
-                  const cur = proj.currency || 'USD';
+                  const cur = proj.currency || 'PKR';
                   const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
                   const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
                   const utilPct = getBudgetUtilizationPct(received, invested);
@@ -843,15 +861,28 @@ export function ProjectsDirectoryView({
                         {proj.code}
                       </td>
                       <td className="max-w-md px-3 py-3.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="font-semibold text-slate-900 dark:text-slate-100">{proj.name}</p>
-                          {pendingProjectEditIds.has(proj.id) && <PendingApprovalBadge compact />}
+                        <div className="flex items-start gap-3">
+                          <ProjectVisualAsset
+                            variant="thumbnail"
+                            visualKey={proj.visualKey}
+                            projectCode={proj.code}
+                            projectName={proj.name}
+                            department={proj.department}
+                            onClick={() => setHistoryProject(proj)}
+                            className="h-11 w-16 rounded-lg"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-semibold text-slate-900 dark:text-slate-100">{proj.name}</p>
+                              {pendingProjectEditIds.has(proj.id) && <PendingApprovalBadge compact />}
+                            </div>
+                            {proj.summary && (
+                              <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                                {proj.summary}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        {proj.summary && (
-                          <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            {proj.summary}
-                          </p>
-                        )}
                       </td>
                       <td className="px-3 py-3.5 whitespace-nowrap">
                         <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{proj.leadManager}</p>
@@ -1176,20 +1207,30 @@ export function ProjectsDirectoryView({
 
                 <div>
                   <label htmlFor="prj-visual" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    Project Visual Theme
+                    Project Visual Thumbnail
                   </label>
-                  <select
-                    id="prj-visual"
-                    value={visualKey}
-                    onChange={(e) => setVisualKey(e.target.value)}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  >
-                    {VISUAL_KEYS.map((vk) => (
-                      <option key={vk.value} value={vk.value}>
-                        {vk.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mt-1.5 flex items-center gap-2.5">
+                    <ProjectVisualAsset
+                      variant="thumbnail"
+                      visualKey={visualKey}
+                      projectCode={code || 'PRJ'}
+                      projectName={name || 'Project Preview'}
+                      department={department}
+                      className="h-10 w-16 rounded-lg"
+                    />
+                    <select
+                      id="prj-visual"
+                      value={visualKey}
+                      onChange={(e) => setVisualKey(e.target.value)}
+                      className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    >
+                      {VISUAL_KEYS.map((vk) => (
+                        <option key={vk.value} value={vk.value}>
+                          {vk.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
               </div>
 

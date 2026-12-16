@@ -6,11 +6,10 @@ import {
   ChevronUp,
   History,
   PauseCircle,
-  Users,
   X,
   XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CompanyProject,
   ProjectOutcomeStatus,
@@ -139,10 +138,21 @@ export function ProjectWorkHistoryModal({
   project,
   onClose,
 }: ProjectWorkHistoryModalProps) {
+  useEffect(() => {
+    if (!project) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [project, onClose]);
+
   if (!project) return null;
 
   const outcome = resolveOutcome(project);
-  const cur = project.currency || 'USD';
+  const cur = project.currency || 'PKR';
   const received = project.amountReceived ?? project.estimatedBudget ?? 0;
   const invested = project.amountInvested ?? project.actualSpend ?? 0;
   const balance = received - invested;
@@ -162,10 +172,15 @@ export function ProjectWorkHistoryModal({
       >
         {/* Header Bar */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-6 dark:border-slate-800">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
-              <Users className="h-4 w-4" aria-hidden="true" />
-            </div>
+          <div className="flex min-w-0 items-center gap-3">
+            <ProjectVisualAsset
+              variant="thumbnail"
+              visualKey={project.visualKey}
+              projectCode={project.code}
+              projectName={project.name}
+              department={project.department}
+              className="h-10 w-16 rounded-lg"
+            />
             <div className="min-w-0">
               <h2
                 id="project-history-modal-title"
@@ -197,7 +212,7 @@ export function ProjectWorkHistoryModal({
             projectCode={project.code}
             projectName={project.name}
             department={project.department}
-            className="h-48 w-full rounded-xl sm:h-56"
+            className="aspect-[16/9] max-h-72 w-full rounded-xl"
           />
 
           {/* Status & Financial Summary Strip */}

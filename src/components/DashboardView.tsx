@@ -80,7 +80,20 @@ import { NexOpsLogo } from './NexOpsLogo';
 import { QuickLaunchBar } from './QuickLaunchBar';
 import { PinnedAnnouncementsCard } from './PinnedAnnouncementsCard';
 import { WeatherAndMapSection } from './WeatherLocationWidgets';
+import {
+  CORPORATE_20_PROJECTS,
+  mergeCorporateBaselineProjects,
+} from '../data/enterpriseDataset';
 import { ExecutiveAnalyticsCharts } from './ExecutiveAnalyticsCharts';
+import { ExecutiveEmployeesSection } from './ExecutiveEmployeesSection';
+import {
+  buildUnifiedExecutiveEmployees,
+  computeDepartmentAttendanceSummary,
+  doesDepartmentMatch,
+  resolveExecutiveDepartments,
+} from '../utils/executiveEmployees';
+import { ProjectVisualAsset } from './ProjectVisualAsset';
+import { ProjectWorkHistoryModal } from './ProjectWorkHistoryModal';
 import { TeamFeedbackPollsCard } from './TeamFeedbackPollsCard';
 
 interface DashboardViewProps {
@@ -139,6 +152,11 @@ interface DashboardViewProps {
   timeFormat?: '12h' | '24h';
   timezone?: string;
   corporateTheme?: CorporateThemeCombo;
+  onNotify?: (
+    title: string,
+    description?: string,
+    variant?: 'success' | 'error' | 'warning' | 'info',
+  ) => void;
 }
 
 function LiveClockLabel({
@@ -345,14 +363,18 @@ export function DashboardView({
   timeFormat = '12h',
   timezone,
   corporateTheme = 'executive_navy',
+  onNotify,
 }: DashboardViewProps) {
   const dashTheme = DASHBOARD_THEME_MAP[corporateTheme] ?? DASHBOARD_THEME_MAP.executive_navy;
   const isAdmin = activeRole === 'Admin';
   const isNoticeAdmin = isAdmin && isSuperAdminEmail(currentUser.email);
   const todayStr = getTodayDateString();
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [dashboardTab, setDashboardTab] = useState<'overview' | 'analytics'>('overview');
+  const [dashboardTab, setDashboardTab] = useState<'overview' | 'analytics' | 'employees'>(
+    'overview',
+  );
   const [teamPresenceExpanded, setTeamPresenceExpanded] = useState(false);
+  const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
 
   const bottleneckRadar = useMemo(() => {
     if (!isNoticeAdmin) return null;
@@ -593,16 +615,81 @@ export function DashboardView({
     approvalRate,
   } = requestMetrics;
 
+  const portfolioProjects = useMemo(
+    () => mergeCorporateBaselineProjects(projects.length > 0 ? projects : CORPORATE_20_PROJECTS),
+    [projects],
+  );
+
+  const unifiedEmployees = useMemo(
+    () =>
+      buildUnifiedExecutiveEmployees({
+        teamMembers,
+        currentUser,
+        onlinePresenceKeys,
+        recentlyOfflineKeys,
+        nowMs,
+      }),
+    [teamMembers, currentUser, onlinePresenceKeys, recentlyOfflineKeys, nowMs],
+  );
+
+  const workforceSummary = useMemo(() => {
+    let workspaceCount = 0;
+    let managersCount = 0;
+    let clearedCount = 0;
+    let pendingCount = 0;
+    let droppedCount = 0;
+    let salaryPoolPkr = 0;
+    let bonusPoolPkr = 0;
+
+    for (const emp of unifiedEmployees) {
+      if (emp.source === 'Test & Workspace') workspaceCount += 1;
+      if (emp.isManager) managersCount += 1;
+      if (emp.approvalOutcome === 'Passed' || emp.approvalOutcome === 'Active') clearedCount += 1;
+      else if (emp.approvalOutcome === 'Pending') pendingCount += 1;
+      else droppedCount += 1;
+      salaryPoolPkr += emp.salary;
+      bonusPoolPkr += emp.bonuses;
+    }
+
+    const passedProjectsCount = portfolioProjects.filter(
+      (p) => (p.outcomeStatus ?? (p.status === 'Completed' ? 'Passed' : 'Active')) === 'Passed',
+    ).length;
+    const activeProjectsCount = portfolioProjects.filter(
+      (p) =>
+        (p.outcomeStatus ??
+          (p.status === 'Completed' ? 'Passed' : p.status === 'On Hold' ? 'Dropped' : 'Active')) ===
+        'Active',
+    ).length;
+    const droppedProjectsCount = portfolioProjects.filter(
+      (p) => (p.outcomeStatus ?? (p.status === 'On Hold' ? 'Dropped' : 'Active')) === 'Dropped',
+    ).length;
+
+    return {
+      totalEmployeesCount: unifiedEmployees.length,
+      workspaceCount,
+      managersCount,
+      clearedCount,
+      pendingEmployeesCount: pendingCount,
+      droppedEmployeesCount: droppedCount,
+      salaryPoolPkr,
+      bonusPoolPkr,
+      totalCompensationPoolPkr: salaryPoolPkr + bonusPoolPkr,
+      passedProjectsCount,
+      activeProjectsCount,
+      droppedProjectsCount,
+    };
+  }, [unifiedEmployees, portfolioProjects]);
+
   const displayDepartments = useMemo(
     () =>
-      Array.from(
-        new Set([
-          ...departments,
-          ...requests.map((r) => r.department).filter(Boolean),
-          ...attendanceLogs.map((a) => a.department).filter(Boolean),
-        ]),
-      ),
-    [departments, requests, attendanceLogs],
+      resolveExecutiveDepartments({
+        configuredDepartments: departments,
+        employees: unifiedEmployees,
+        requestDepartments: requests.map((r) => r.department),
+        attendanceDepartments: attendanceLogs.map((a) => a.department),
+        projectDepartments: portfolioProjects.map((p) => p.department),
+      }),
+    [departments, unifiedEmployees, requests, attendanceLogs, portfolioProjects],
   );
 
   const todayAttendanceLogs = useMemo(
@@ -613,24 +700,97 @@ export function DashboardView({
   const departmentAnalyticsRows: ExecutiveDepartmentAnalyticsRow[] = useMemo(
     () =>
       displayDepartments.map((dept) => {
-        const deptReqs = requests.filter((r) => r.department === dept);
-        const deptAttToday = todayAttendanceLogs.filter((a) => a.department === dept);
+        const deptReqs = requests.filter((r) => doesDepartmentMatch(r.department, dept));
+        const deptAttToday = todayAttendanceLogs.filter((a) =>
+          doesDepartmentMatch(a.department, dept),
+        );
+        const deptProjects = portfolioProjects.filter((p) =>
+          doesDepartmentMatch(p.department, dept),
+        );
+        const deptEmployees = unifiedEmployees.filter((e) =>
+          doesDepartmentMatch(e.department, dept),
+        );
+        const uniqueAttEmails = new Set(
+          deptAttToday.map((a) => a.userEmail.trim().toLowerCase()).filter(Boolean),
+        );
+        const liveAttCount =
+          uniqueAttEmails.size > 0 ? uniqueAttEmails.size : deptAttToday.length;
+        const attSummary = computeDepartmentAttendanceSummary({
+          department: dept,
+          employees: unifiedEmployees,
+          todayLogsCount: liveAttCount,
+        });
+
+        const lateToday = deptAttToday.filter((a) => a.status === 'Late').length;
+        const completedShiftToday = deptAttToday.filter((a) => a.status === 'Completed').length;
+        const presentToday = Math.max(0, attSummary.presentCount - lateToday - completedShiftToday);
+
+        if (deptReqs.length > 0) {
+          return {
+            department: dept,
+            totalTasks: deptReqs.length,
+            pendingCount: deptReqs.filter((r) => r.status === 'Draft' || r.status === 'Submitted')
+              .length,
+            inProgressCount: deptReqs.filter(
+              (r) => r.status === 'Under QA Review' || r.status === 'Revision Required',
+            ).length,
+            completedCount: deptReqs.filter((r) => r.status === 'Approved').length,
+            rejectedCount: deptReqs.filter((r) => r.status === 'Rejected').length,
+            presentToday,
+            lateToday,
+            completedShiftToday,
+          };
+        }
+
+        const passedInDept =
+          deptEmployees.filter((e) => e.approvalOutcome === 'Passed').length +
+          deptProjects.filter(
+            (p) =>
+              (p.outcomeStatus ?? (p.status === 'Completed' ? 'Passed' : 'Active')) === 'Passed',
+          ).length;
+        const activeInDept =
+          deptEmployees.filter((e) => e.approvalOutcome === 'Active').length +
+          deptProjects.filter(
+            (p) =>
+              (p.outcomeStatus ??
+                (p.status === 'Completed'
+                  ? 'Passed'
+                  : p.status === 'On Hold'
+                    ? 'Dropped'
+                    : 'Active')) === 'Active',
+          ).length;
+        const pendingInDept = deptEmployees.filter((e) => e.approvalOutcome === 'Pending').length;
+        const droppedInDept =
+          deptEmployees.filter(
+            (e) => e.approvalOutcome === 'Dropped' || e.approvalOutcome === 'Deactivated',
+          ).length +
+          deptProjects.filter(
+            (p) =>
+              (p.outcomeStatus ?? (p.status === 'On Hold' ? 'Dropped' : 'Active')) === 'Dropped',
+          ).length;
+
         return {
           department: dept,
-          totalTasks: deptReqs.length,
-          pendingCount: deptReqs.filter((r) => r.status === 'Draft' || r.status === 'Submitted')
-            .length,
-          inProgressCount: deptReqs.filter(
-            (r) => r.status === 'Under QA Review' || r.status === 'Revision Required',
-          ).length,
-          completedCount: deptReqs.filter((r) => r.status === 'Approved').length,
-          rejectedCount: deptReqs.filter((r) => r.status === 'Rejected').length,
-          presentToday: deptAttToday.filter((a) => a.status === 'Present').length,
-          lateToday: deptAttToday.filter((a) => a.status === 'Late').length,
-          completedShiftToday: deptAttToday.filter((a) => a.status === 'Completed').length,
+          totalTasks: passedInDept + activeInDept + pendingInDept + droppedInDept,
+          pendingCount: pendingInDept,
+          inProgressCount: activeInDept,
+          completedCount: passedInDept,
+          rejectedCount: droppedInDept,
+          presentToday,
+          lateToday,
+          completedShiftToday,
         };
       }),
-    [displayDepartments, requests, todayAttendanceLogs],
+    [displayDepartments, requests, todayAttendanceLogs, portfolioProjects, unifiedEmployees],
+  );
+
+  const totalStaffPresentToday = useMemo(
+    () =>
+      departmentAnalyticsRows.reduce(
+        (sum, row) => sum + row.presentToday + row.lateToday + row.completedShiftToday,
+        0,
+      ),
+    [departmentAnalyticsRows],
   );
 
   const maxDeptCount = useMemo(
@@ -641,40 +801,63 @@ export function DashboardView({
   // SVG Donut chart geometry (r = 52, circumference = 2 * pi * 52 = 326.7256)
   const donutRadius = 52;
   const donutCircumference = 2 * Math.PI * donutRadius;
+  const hasLiveRequests = totalRequests > 0;
+  const donutTotalCount = hasLiveRequests
+    ? totalRequests
+    : workforceSummary.totalEmployeesCount + portfolioProjects.length;
+  const donutCompletedCount = hasLiveRequests
+    ? completedCount
+    : workforceSummary.clearedCount + workforceSummary.passedProjectsCount;
+  const donutInProgressCount = hasLiveRequests
+    ? inProgressCount
+    : workforceSummary.activeProjectsCount;
+  const donutPendingCount = hasLiveRequests
+    ? pendingCount
+    : workforceSummary.pendingEmployeesCount;
+  const donutRejectedCount = hasLiveRequests
+    ? rejectedCount
+    : workforceSummary.droppedEmployeesCount + workforceSummary.droppedProjectsCount;
   const completionPct =
-    totalRequests > 0 ? Math.round((completedCount / totalRequests) * 100) : 0;
+    donutTotalCount > 0 ? Math.round((donutCompletedCount / donutTotalCount) * 100) : 0;
+
   const donutSegments = useMemo(
     () => [
       {
-        label: 'Completed',
-        count: completedCount,
+        label: hasLiveRequests ? 'Completed' : 'Passed / Cleared',
+        count: donutCompletedCount,
         stroke: '#059669',
         dotClass: 'bg-emerald-600',
         queueFilter: 'Approved' as const,
       },
       {
-        label: 'In Progress',
-        count: inProgressCount,
+        label: hasLiveRequests ? 'In Progress' : 'Active Projects',
+        count: donutInProgressCount,
         stroke: '#d97706',
         dotClass: 'bg-amber-600',
         queueFilter: 'Under QA Review' as const,
       },
       {
-        label: 'Pending',
-        count: pendingCount,
+        label: hasLiveRequests ? 'Pending' : 'Pending Review',
+        count: donutPendingCount,
         stroke: '#4f46e5',
         dotClass: 'bg-indigo-600',
         queueFilter: 'Submitted' as const,
       },
       {
-        label: 'Rejected',
-        count: rejectedCount,
+        label: hasLiveRequests ? 'Rejected' : 'Dropped / Inactive',
+        count: donutRejectedCount,
         stroke: '#be123c',
         dotClass: 'bg-rose-700',
         queueFilter: 'Rejected' as const,
       },
     ],
-    [completedCount, inProgressCount, pendingCount, rejectedCount],
+    [
+      hasLiveRequests,
+      donutCompletedCount,
+      donutInProgressCount,
+      donutPendingCount,
+      donutRejectedCount,
+    ],
   );
 
   const approvedActiveMembers = useMemo(
@@ -690,15 +873,37 @@ export function DashboardView({
   const scorecardRows: DepartmentScorecardRow[] = useMemo(
     () =>
       displayDepartments.map((dept) => {
-        const deptRequests = requests.filter((r) => r.department === dept);
-        const total = deptRequests.length;
-        const approved = deptRequests.filter((r) => r.status === 'Approved').length;
-        const decided = deptRequests.filter(
-          (r) =>
-            r.status === 'Approved' ||
-            r.status === 'Rejected' ||
-            r.status === 'Revision Required',
-        ).length;
+        const deptRequests = requests.filter((r) => doesDepartmentMatch(r.department, dept));
+        const deptProjects = portfolioProjects.filter((p) =>
+          doesDepartmentMatch(p.department, dept),
+        );
+        const deptEmployees = unifiedEmployees.filter((e) =>
+          doesDepartmentMatch(e.department, dept),
+        );
+
+        const total =
+          deptRequests.length > 0
+            ? deptRequests.length
+            : deptEmployees.length + deptProjects.length;
+        const approved =
+          deptRequests.length > 0
+            ? deptRequests.filter((r) => r.status === 'Approved').length
+            : deptEmployees.filter((e) => e.approvalOutcome === 'Passed' || e.approvalOutcome === 'Active')
+                .length +
+              deptProjects.filter(
+                (p) =>
+                  (p.outcomeStatus ?? (p.status === 'Completed' ? 'Passed' : 'Active')) ===
+                  'Passed',
+              ).length;
+        const decided =
+          deptRequests.length > 0
+            ? deptRequests.filter(
+                (r) =>
+                  r.status === 'Approved' ||
+                  r.status === 'Rejected' ||
+                  r.status === 'Revision Required',
+              ).length
+            : total;
         const approvalRatePct = decided > 0 ? Math.round((approved / decided) * 100) : 0;
         const overdue = deptRequests.filter((r) => isRequestOverdue(r, slaPolicy, nowMs)).length;
 
@@ -708,7 +913,8 @@ export function DashboardView({
           if (r.status === 'Rejected') return true;
           return !sla.breached;
         }).length;
-        const slaCompliancePct = total > 0 ? Math.round((withinSlaCount / total) * 100) : 100;
+        const slaCompliancePct =
+          deptRequests.length > 0 ? Math.round((withinSlaCount / deptRequests.length) * 100) : 100;
 
         const turnaroundValues = deptRequests
           .map((r) => getApprovalTurnaroundHours(r))
@@ -718,32 +924,37 @@ export function DashboardView({
             ? turnaroundValues.reduce((sum, h) => sum + h, 0) / turnaroundValues.length
             : null;
 
-        const deptStaff = approvedActiveMembers.filter((m) => m.department === dept);
-        const activeStaffCount = deptStaff.length;
-        const deptAttToday = todayAttendanceLogs.filter((a) => a.department === dept);
+        const deptAttToday = todayAttendanceLogs.filter((a) =>
+          doesDepartmentMatch(a.department, dept),
+        );
         const uniqueAttEmails = new Set(
           deptAttToday.map((a) => a.userEmail.trim().toLowerCase()).filter(Boolean),
         );
-        const attendanceTodayCount =
+        const liveAttCount =
           uniqueAttEmails.size > 0 ? uniqueAttEmails.size : deptAttToday.length;
-        const attendanceRatePct =
-          activeStaffCount > 0
-            ? Math.min(100, Math.round((attendanceTodayCount / activeStaffCount) * 100))
-            : attendanceTodayCount > 0
-              ? 100
-              : 0;
+        const attSummary = computeDepartmentAttendanceSummary({
+          department: dept,
+          employees: unifiedEmployees,
+          todayLogsCount: liveAttCount,
+        });
+        const activeStaffCount =
+          attSummary.staffCount > 0
+            ? attSummary.staffCount
+            : approvedActiveMembers.filter((m) => doesDepartmentMatch(m.department, dept)).length;
+        const attendanceTodayCount = attSummary.presentCount;
+        const attendanceRatePct = attSummary.ratePct;
 
         const avgChecklistPct =
-          total > 0
+          deptRequests.length > 0
             ? Math.round(
                 deptRequests.reduce((sum, r) => {
                   const items = r.checklist.length;
                   if (items === 0) return sum + 100;
                   const checked = r.checklist.filter((c) => c.checked).length;
                   return sum + (checked / items) * 100;
-                }, 0) / total,
+                }, 0) / deptRequests.length,
               )
-            : 0;
+            : approvalRatePct;
 
         return {
           department: dept,
@@ -759,7 +970,16 @@ export function DashboardView({
           attendanceRatePct,
         };
       }),
-    [displayDepartments, requests, slaPolicy, nowMs, approvedActiveMembers, todayAttendanceLogs],
+    [
+      displayDepartments,
+      requests,
+      portfolioProjects,
+      unifiedEmployees,
+      slaPolicy,
+      nowMs,
+      approvedActiveMembers,
+      todayAttendanceLogs,
+    ],
   );
 
   const handleDownloadScorecard = () => {
@@ -771,11 +991,11 @@ export function DashboardView({
     exportExecutiveKpiSummaryCsv({
       companyName,
       dateStamp: todayStr,
-      totalTasks: totalRequests,
-      pendingCount,
-      inProgressCount,
-      completedCount,
-      rejectedCount,
+      totalTasks: donutTotalCount,
+      pendingCount: donutPendingCount,
+      inProgressCount: donutInProgressCount,
+      completedCount: donutCompletedCount,
+      rejectedCount: donutRejectedCount,
       departmentRows: departmentAnalyticsRows,
     });
     onExportScorecardSuccess?.(departmentAnalyticsRows.length);
@@ -815,17 +1035,23 @@ export function DashboardView({
 
   const { portfolioBudgetPkr, portfolioSpendPkr, portfolioUtilPct, overBudgetProjectsCount } =
     useMemo(() => {
-      const budget = projects.reduce(
-        (sum, p) => sum + convertCurrency(p.estimatedBudget ?? 0, p.currency || 'PKR', 'PKR'),
+      const budget = portfolioProjects.reduce(
+        (sum, p) =>
+          sum + convertCurrency(p.amountReceived ?? p.estimatedBudget ?? 0, p.currency || 'PKR', 'PKR'),
         0,
       );
-      const spend = projects.reduce(
-        (sum, p) => sum + convertCurrency(p.actualSpend ?? 0, p.currency || 'PKR', 'PKR'),
+      const spend = portfolioProjects.reduce(
+        (sum, p) =>
+          sum + convertCurrency(p.amountInvested ?? p.actualSpend ?? 0, p.currency || 'PKR', 'PKR'),
         0,
       );
       const util = getBudgetUtilizationPct(budget, spend);
-      const overCount = projects.filter(
-        (p) => getBudgetUtilizationPct(p.estimatedBudget ?? 0, p.actualSpend ?? 0) > 100,
+      const overCount = portfolioProjects.filter(
+        (p) =>
+          getBudgetUtilizationPct(
+            p.amountReceived ?? p.estimatedBudget ?? 0,
+            p.amountInvested ?? p.actualSpend ?? 0,
+          ) > 100,
       ).length;
       return {
         portfolioBudgetPkr: budget,
@@ -833,7 +1059,7 @@ export function DashboardView({
         portfolioUtilPct: util,
         overBudgetProjectsCount: overCount,
       };
-    }, [projects]);
+    }, [portfolioProjects]);
 
   const urgentRequests = useMemo(
     () =>
@@ -864,58 +1090,92 @@ export function DashboardView({
     [requests, slaPolicy, nowMs],
   );
 
-  const kpis = useMemo(
-    () => [
+  const scrollToEmployeesLedger = () => {
+    const el = document.getElementById('executive-employees-section');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      setDashboardTab('employees');
+    }
+  };
+
+  const kpis = useMemo(() => {
+    const overallPassDenominator =
+      decidedCount > 0
+        ? decidedCount
+        : workforceSummary.totalEmployeesCount + portfolioProjects.length;
+    const overallPassNumerator =
+      decidedCount > 0
+        ? approvedCount
+        : workforceSummary.clearedCount + workforceSummary.passedProjectsCount;
+    const overallPassRatePct =
+      overallPassDenominator > 0
+        ? Math.round((overallPassNumerator / overallPassDenominator) * 100)
+        : 0;
+
+    return [
       {
-        label: 'Total Operational Requests',
-        value: totalRequests,
-        trend:
-          totalRequests === 0 ? 'Clean workspace' : `${submittedCount} awaiting review`,
+        label: 'Total Workforce & Test Accounts',
+        value: workforceSummary.totalEmployeesCount.toLocaleString(),
+        trend: `${workforceSummary.workspaceCount} live test · ${workforceSummary.managersCount} managers`,
         trendPositive: true,
-        icon: FileText,
+        icon: Users,
         accent: 'text-indigo-600 dark:text-indigo-400',
-        onClick: () => onNavigateToQueue('All'),
+        onClick: scrollToEmployeesLedger,
       },
       {
-        label: 'Pending QA / Approval',
-        value: pendingApproval,
-        trend: `${underQaCount} actively in QA`,
+        label: 'Payroll & Bonuses Balance (PKR)',
+        value: formatCurrency(workforceSummary.totalCompensationPoolPkr, 'PKR'),
+        trend: `Incl. ${formatCurrency(workforceSummary.bonusPoolPkr, 'PKR')} bonuses`,
         trendPositive: true,
-        icon: Clock,
-        accent: 'text-amber-600 dark:text-amber-400',
-        onClick: () => onNavigateToQueue('Under QA Review'),
+        icon: Wallet,
+        accent: 'text-emerald-600 dark:text-emerald-400',
+        onClick: scrollToEmployeesLedger,
       },
       {
-        label: 'Revision Required',
-        value: revisionRequired,
-        trend: revisionRequired > 0 ? 'Action needed by owner' : 'Zero blockers',
+        label: totalRequests > 0 ? 'Projects & Active Requests' : 'Enterprise Projects Portfolio',
+        value:
+          totalRequests > 0
+            ? `${portfolioProjects.length} / ${totalRequests}`
+            : portfolioProjects.length,
+        trend:
+          totalRequests > 0
+            ? `${pendingApproval} pending QA · ${submittedCount} awaiting`
+            : `${workforceSummary.passedProjectsCount} completed · ${workforceSummary.activeProjectsCount} active`,
         trendPositive: revisionRequired === 0,
-        icon: AlertTriangle,
-        accent: 'text-rose-600 dark:text-rose-400',
-        onClick: () => onNavigateToQueue('Revision Required'),
+        icon: FileText,
+        accent: 'text-amber-600 dark:text-amber-400',
+        onClick: () =>
+          totalRequests > 0
+            ? onNavigateToQueue('All')
+            : onNavigateToProjects?.(),
       },
       {
-        label: 'Overall Approval Rate',
-        value: `${approvalRate}%`,
-        trend: `${approvedCount} of ${decidedCount} reviewed`,
-        trendPositive: approvalRate >= 70,
+        label: decidedCount > 0 ? 'Overall Approval Rate' : 'Workforce & Portfolio Pass Rate',
+        value: `${overallPassRatePct}%`,
+        trend:
+          decidedCount > 0
+            ? `${approvedCount} of ${decidedCount} reviewed`
+            : `${overallPassNumerator.toLocaleString()} of ${overallPassDenominator.toLocaleString()} cleared`,
+        trendPositive: overallPassRatePct >= 70,
         icon: CheckCircle2,
         accent: 'text-emerald-600 dark:text-emerald-400',
-        onClick: () => onNavigateToQueue('Approved'),
+        onClick: () =>
+          decidedCount > 0 ? onNavigateToQueue('Approved') : scrollToEmployeesLedger(),
       },
-    ],
-    [
-      totalRequests,
-      submittedCount,
-      pendingApproval,
-      underQaCount,
-      revisionRequired,
-      approvalRate,
-      approvedCount,
-      decidedCount,
-      onNavigateToQueue,
-    ],
-  );
+    ];
+  }, [
+    workforceSummary,
+    portfolioProjects.length,
+    totalRequests,
+    pendingApproval,
+    submittedCount,
+    revisionRequired,
+    decidedCount,
+    approvedCount,
+    onNavigateToQueue,
+    onNavigateToProjects,
+  ]);
 
   let cumulativeOffset = 0;
 
@@ -1135,7 +1395,7 @@ export function DashboardView({
           </span>
           <span className="inline-flex items-center gap-1 font-mono text-slate-700 tabular-nums dark:text-slate-300">
             <UserCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            {todayAttendanceLogs.length} Staff Clocked In Today
+            {totalStaffPresentToday.toLocaleString()} Staff Active / Clocked In Today
           </span>
         </div>
 
@@ -1172,6 +1432,19 @@ export function DashboardView({
             >
               Department &amp; SLA Analytics
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={dashboardTab === 'employees'}
+              onClick={() => setDashboardTab('employees')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                dashboardTab === 'employees'
+                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              All Employees &amp; Fields
+            </button>
           </div>
 
           <button
@@ -1194,12 +1467,25 @@ export function DashboardView({
         </div>
       </div>
 
+      {dashboardTab === 'employees' && (
+        <ExecutiveEmployeesSection
+          currentUser={currentUser}
+          teamMembers={teamMembers}
+          onlinePresenceKeys={onlinePresenceKeys}
+          recentlyOfflineKeys={recentlyOfflineKeys}
+          nowMs={nowMs}
+          onNotify={onNotify}
+        />
+      )}
+
       {dashboardTab === 'analytics' && (
         <ExecutiveAnalyticsCharts
           requests={requests}
           attendanceLogs={attendanceLogs}
           teamMembers={teamMembers}
           departments={departments}
+          unifiedEmployees={unifiedEmployees}
+          portfolioProjects={portfolioProjects}
         />
       )}
 
@@ -1252,8 +1538,8 @@ export function DashboardView({
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">{kpi.label}</span>
                 <Icon className={`h-4 w-4 shrink-0 ${kpi.accent}`} aria-hidden="true" />
               </div>
-              <div className="mt-3 flex items-baseline justify-between gap-2">
-                <span className="font-display text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-slate-100 sm:text-3xl">
+              <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-display text-xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-slate-100 sm:text-2xl">
                   {kpi.value}
                 </span>
                 <span
@@ -1270,6 +1556,16 @@ export function DashboardView({
         })}
       </section>
 
+      {/* Complete Test & Existing Employee Records Section inside Executive Overview */}
+      <ExecutiveEmployeesSection
+        currentUser={currentUser}
+        teamMembers={teamMembers}
+        onlinePresenceKeys={onlinePresenceKeys}
+        recentlyOfflineKeys={recentlyOfflineKeys}
+        nowMs={nowMs}
+        onNotify={onNotify}
+      />
+
       {/* Executive Visual Analytics Row: Task Completion Donut + Dept Workload & Attendance */}
       <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Task Completion Breakdown (SVG Donut Chart) */}
@@ -1277,14 +1573,16 @@ export function DashboardView({
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-4 dark:border-slate-800">
             <div>
               <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                Task Completion Breakdown
+                {hasLiveRequests ? 'Task Completion Breakdown' : 'Workforce & Portfolio Governance'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Pending vs. In Progress vs. Completed governance distribution
+                {hasLiveRequests
+                  ? 'Pending vs. In Progress vs. Completed governance distribution'
+                  : 'Passed/Cleared vs. Active Projects vs. Pending/Dropped distribution'}
               </p>
             </div>
             <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
-              {totalRequests} total
+              {donutTotalCount.toLocaleString()} total
             </span>
           </div>
 
@@ -1299,10 +1597,10 @@ export function DashboardView({
                   className="stroke-slate-100 dark:stroke-slate-800"
                   strokeWidth="16"
                 />
-                {totalRequests > 0 &&
+                {donutTotalCount > 0 &&
                   donutSegments.map((seg) => {
                     if (seg.count === 0) return null;
-                    const len = (seg.count / totalRequests) * donutCircumference;
+                    const len = (seg.count / donutTotalCount) * donutCircumference;
                     const dashArray = `${len} ${donutCircumference - len}`;
                     const dashOffset = -cumulativeOffset;
                     cumulativeOffset += len;
@@ -1325,19 +1623,25 @@ export function DashboardView({
                 <span className="font-display text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
                   {completionPct}%
                 </span>
-                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Completed</span>
+                <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                  {hasLiveRequests ? 'Completed' : 'Cleared'}
+                </span>
               </div>
             </div>
 
             <div className="w-full flex-1 divide-y divide-slate-100 dark:divide-slate-800">
               {donutSegments.map((seg) => {
                 const pct =
-                  totalRequests > 0 ? Math.round((seg.count / totalRequests) * 100) : 0;
+                  donutTotalCount > 0 ? Math.round((seg.count / donutTotalCount) * 100) : 0;
                 return (
                   <button
                     key={seg.label}
                     type="button"
-                    onClick={() => onNavigateToQueue(seg.queueFilter)}
+                    onClick={() =>
+                      hasLiveRequests
+                        ? onNavigateToQueue(seg.queueFilter)
+                        : scrollToEmployeesLedger()
+                    }
                     className="flex w-full items-center justify-between py-2 text-left text-xs transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50"
                   >
                     <span className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
@@ -1345,7 +1649,8 @@ export function DashboardView({
                       {seg.label}
                     </span>
                     <span className="font-mono text-slate-600 tabular-nums dark:text-slate-300">
-                      {seg.count} <span className="text-slate-400 dark:text-slate-500">({pct}%)</span>
+                      {seg.count.toLocaleString()}{' '}
+                      <span className="text-slate-400 dark:text-slate-500">({pct}%)</span>
                     </span>
                   </button>
                 );
@@ -1353,33 +1658,61 @@ export function DashboardView({
             </div>
           </div>
 
-          {/* Granular 6-stage pipeline bar */}
+          {/* Granular pipeline bar */}
           <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              {STATUS_ORDER.map(({ status, barColor }) => {
-                const count = requests.filter((r) => r.status === status).length;
-                if (count === 0 || totalRequests === 0) return null;
-                return (
-                  <div
-                    key={status}
-                    className={`${barColor} h-full border-r border-white last:border-r-0 dark:border-slate-900`}
-                    style={{ width: `${(count / totalRequests) * 100}%` }}
-                    title={`${status}: ${count}`}
-                  />
-                );
-              })}
-            </div>
-            <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-              {STATUS_ORDER.map(({ status, barColor }) => {
-                const count = requests.filter((r) => r.status === status).length;
-                return (
-                  <span key={status} className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                    <span className={`h-2 w-2 rounded-xs ${barColor}`} />
-                    {status}: {count}
-                  </span>
-                );
-              })}
-            </div>
+            {hasLiveRequests ? (
+              <>
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  {STATUS_ORDER.map(({ status, barColor }) => {
+                    const count = requests.filter((r) => r.status === status).length;
+                    if (count === 0 || totalRequests === 0) return null;
+                    return (
+                      <div
+                        key={status}
+                        className={`${barColor} h-full border-r border-white last:border-r-0 dark:border-slate-900`}
+                        style={{ width: `${(count / totalRequests) * 100}%` }}
+                        title={`${status}: ${count}`}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {STATUS_ORDER.map(({ status, barColor }) => {
+                    const count = requests.filter((r) => r.status === status).length;
+                    return (
+                      <span key={status} className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                        <span className={`h-2 w-2 rounded-xs ${barColor}`} />
+                        {status}: {count}
+                      </span>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                  {donutSegments.map((seg) => {
+                    if (seg.count === 0 || donutTotalCount === 0) return null;
+                    return (
+                      <div
+                        key={`bar-${seg.label}`}
+                        className={`${seg.dotClass} h-full border-r border-white last:border-r-0 dark:border-slate-900`}
+                        style={{ width: `${(seg.count / donutTotalCount) * 100}%` }}
+                        title={`${seg.label}: ${seg.count}`}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {donutSegments.map((seg) => (
+                    <span key={`legend-${seg.label}`} className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                      <span className={`h-2 w-2 rounded-xs ${seg.dotClass}`} />
+                      {seg.label}: {seg.count.toLocaleString()}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
@@ -1462,6 +1795,8 @@ export function DashboardView({
         attendanceLogs={attendanceLogs}
         teamMembers={teamMembers}
         departments={departments}
+        unifiedEmployees={unifiedEmployees}
+        portfolioProjects={portfolioProjects}
       />
 
       {/* Financial Cost-Center & Budget Variance Tracker */}
@@ -1527,37 +1862,49 @@ export function DashboardView({
           </div>
         </div>
 
-        {projects.length > 0 && (
+        {portfolioProjects.length > 0 && (
           <div className="mt-5 grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {projects.map((proj) => {
-              const cur = proj.currency || 'USD';
-              const est = proj.estimatedBudget ?? 0;
-              const spend = proj.actualSpend ?? 0;
+            {portfolioProjects.map((proj) => {
+              const cur = proj.currency || 'PKR';
+              const est = proj.amountReceived ?? proj.estimatedBudget ?? 0;
+              const spend = proj.amountInvested ?? proj.actualSpend ?? 0;
               const util = getBudgetUtilizationPct(est, spend);
               return (
                 <div
                   key={proj.id}
-                  className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
+                  className="group rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono text-[11px] font-bold text-indigo-700 dark:text-indigo-400">
-                          {proj.code}
-                        </span>
-                        <span className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                          {cur}
-                        </span>
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <ProjectVisualAsset
+                        variant="thumbnail"
+                        visualKey={proj.visualKey}
+                        projectCode={proj.code}
+                        projectName={proj.name}
+                        department={proj.department}
+                        onClick={() => setHistoryProject(proj)}
+                        className="h-10 w-14 rounded-lg"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold text-indigo-700 dark:text-indigo-400">
+                            {proj.code}
+                          </span>
+                          <span className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                            {cur}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                          {proj.name}
+                        </p>
                       </div>
-                      <p className="mt-0.5 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                        {proj.name}
-                      </p>
                     </div>
-                    <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums shrink-0 dark:text-slate-300">
-                      {formatCurrency(spend, cur)} / {formatCurrency(est, cur)}
-                    </span>
                   </div>
-                  <div className="mt-2.5">
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-mono font-semibold text-slate-600 tabular-nums dark:text-slate-300">
+                    <span>Invested: {formatCurrency(spend, cur)}</span>
+                    <span>Budget: {formatCurrency(est, cur)}</span>
+                  </div>
+                  <div className="mt-2">
                     <BudgetHealthBar utilizationPct={util} />
                   </div>
                 </div>
@@ -1732,7 +2079,8 @@ export function DashboardView({
         </>
       )}
 
-      {/* Department Performance & SLA Analytics (Visible in both Overview & Dedicated Sub-Tab) */}
+      {/* Department Performance & SLA Analytics (Visible in Overview & Analytics tabs) */}
+      {dashboardTab !== 'employees' && (
       <section
         aria-label="Department Performance and SLA Analytics"
         className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
@@ -1796,7 +2144,7 @@ export function DashboardView({
                     <div>
                       <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">{row.department}</h3>
                       <p className="mt-0.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                        {row.approvedCount} approved of {row.totalRequests} total requests
+                        {row.approvedCount} cleared of {row.totalRequests} total records
                       </p>
                     </div>
                     {row.overdueCount > 0 ? (
@@ -1956,6 +2304,7 @@ export function DashboardView({
           </table>
         </div>
       </section>
+      )}
 
       {dashboardTab === 'analytics' && (
         <section
@@ -2397,6 +2746,11 @@ export function DashboardView({
           </div>
         </div>
       )}
+
+      <ProjectWorkHistoryModal
+        project={historyProject}
+        onClose={() => setHistoryProject(null)}
+      />
     </div>
   );
 }
