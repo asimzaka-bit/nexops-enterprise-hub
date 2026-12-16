@@ -210,7 +210,18 @@ export function LoginScreen({
         const nextGuard = { attempts: nextAttempts, lockedUntil: 0 };
         writeLoginGuard(nextGuard);
         setGuard(nextGuard);
-        const baseMsg = err instanceof Error ? err.message : 'Unable to authenticate.';
+        const rawMsg = err instanceof Error ? err.message : 'Unable to authenticate.';
+        const lowerMsg = rawMsg.toLowerCase();
+        const baseMsg =
+          lowerMsg.includes('invalid login credentials') ||
+          lowerMsg.includes('invalid_credentials') ||
+          lowerMsg.includes('invalid corporate credentials') ||
+          lowerMsg.includes('invalid email or password') ||
+          lowerMsg.includes('invalid corporate email or password') ||
+          lowerMsg.includes('user not found') ||
+          lowerMsg.includes('wrong password')
+            ? 'Username or email password is incorrect'
+            : rawMsg;
         const remainingTries = MAX_FAILED_ATTEMPTS - nextAttempts;
         setError(
           `${baseMsg} (${remainingTries} attempt${remainingTries === 1 ? '' : 's'} remaining before 60s security lock)`,

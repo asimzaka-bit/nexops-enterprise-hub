@@ -4760,6 +4760,16 @@ export const dataService = {
             }
           }
           if (!authUser) {
+            const errMsg = (error?.message || '').toLowerCase();
+            if (
+              errMsg.includes('invalid login credentials') ||
+              errMsg.includes('invalid_credentials') ||
+              errMsg.includes('invalid email or password') ||
+              errMsg.includes('user not found') ||
+              errMsg.includes('wrong password')
+            ) {
+              throw new Error('Username or email password is incorrect');
+            }
             throw error;
           }
         } else {
@@ -4914,9 +4924,7 @@ export const dataService = {
       }
 
       if (!match) {
-        throw new Error(
-          'Invalid corporate credentials. Create an account or contact your System Administrator.',
-        );
+        throw new Error('Username or email password is incorrect');
       }
       const normalizedMatch = enforceMemberInvariants(match);
       if (!isSuper && normalizedMatch.approvalStatus === 'approved' && !normalizedMatch.active) {
@@ -4930,7 +4938,7 @@ export const dataService = {
         (isSuper ? SUPER_ADMIN_BOOTSTRAP_DIGEST : undefined);
       const verified = await verifyCredentialSecret(cleanEmail, password, expectedHash);
       if (!verified.matched) {
-        throw new Error('Invalid corporate email or password.');
+        throw new Error('Username or email password is incorrect');
       }
       if (verified.needsUpgrade || !readLocalCredentials()[cleanEmail]) {
         await saveLocalCredential(cleanEmail, password);

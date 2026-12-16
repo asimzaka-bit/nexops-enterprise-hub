@@ -2583,9 +2583,14 @@ export function sanitizeUserFacingErrorText(
 
   if (
     lower.includes('invalid login credentials') ||
+    lower.includes('invalid_credentials') ||
     lower.includes('invalid email or password') ||
-    lower.includes('email not confirmed')
+    lower.includes('invalid corporate credentials') ||
+    lower.includes('invalid corporate email or password')
   ) {
+    return 'Username or email password is incorrect';
+  }
+  if (lower.includes('email not confirmed')) {
     return raw;
   }
   if (
