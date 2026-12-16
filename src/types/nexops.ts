@@ -116,6 +116,7 @@ export interface CompanyProject {
   amountReceived?: number;
   amountInvested?: number;
   summary?: string;
+  workersView?: string;
   visualKey?: string;
   workHistory?: ProjectWorkHistoryEntry[];
   updatedAt: string;

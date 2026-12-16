@@ -14,6 +14,7 @@ import {
   Mail,
   Megaphone,
   MessageSquare,
+  MessageSquareQuote,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -81,6 +82,7 @@ import { QuickLaunchBar } from './QuickLaunchBar';
 import { PinnedAnnouncementsCard } from './PinnedAnnouncementsCard';
 import { WeatherAndMapSection } from './WeatherLocationWidgets';
 import {
+  buildDefaultWorkersView,
   CORPORATE_20_PROJECTS,
   mergeCorporateBaselineProjects,
 } from '../data/enterpriseDataset';
@@ -1212,9 +1214,26 @@ export function DashboardView({
               <span className="hidden sm:inline">{localDateLabel}</span>
             </div>
 
-            <h2 className="mt-0.5 break-words font-display text-lg font-bold tracking-tight text-white sm:text-xl">
-              {currentUser.name}
-            </h2>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h2 className="break-words font-display text-lg font-bold tracking-tight text-white sm:text-xl">
+                {currentUser.name}
+              </h2>
+              <span
+                title={
+                  isNoticeAdmin
+                    ? currentUser.signOffTitle || 'Primary Super Administrator'
+                    : currentUser.signOffTitle || currentUser.title || activeRole
+                }
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/15 bg-white/10 px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white/95"
+              >
+                <ShieldCheck className={`h-3 w-3 shrink-0 ${dashTheme.clockIcon}`} aria-hidden="true" />
+                <span>
+                  {isNoticeAdmin
+                    ? 'Super Admin'
+                    : currentUser.signOffTitle || currentUser.title || activeRole}
+                </span>
+              </span>
+            </div>
 
             <p className={`mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${dashTheme.metaText}`}>
               <span className={`font-semibold ${dashTheme.metaAccent}`}>{companyName}</span>
@@ -1906,6 +1925,15 @@ export function DashboardView({
                   </div>
                   <div className="mt-2">
                     <BudgetHealthBar utilizationPct={util} />
+                  </div>
+                  <div className="mt-2.5 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-2.5 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/25">
+                    <p className="flex items-center gap-1 text-[10px] font-bold text-[#0F172A] dark:text-indigo-200">
+                      <MessageSquareQuote className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                      <span>Workers View</span>
+                    </p>
+                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-700 dark:text-slate-200">
+                      {proj.workersView || buildDefaultWorkersView(proj)}
+                    </p>
                   </div>
                 </div>
               );

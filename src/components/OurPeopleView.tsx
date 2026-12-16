@@ -18,6 +18,7 @@ import {
   LocateFixed,
   Mail,
   MapPin,
+  MessageSquareQuote,
   Network,
   PauseCircle,
   Phone,
@@ -31,6 +32,7 @@ import {
 } from 'lucide-react';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  buildDefaultWorkersView,
   CORPORATE_20_PROJECTS,
   ENTERPRISE_EMPLOYEES,
   EnterpriseEmployeeRecord,
@@ -1591,6 +1593,16 @@ export function OurPeopleView({
                             <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                               {proj.summary}
                             </p>
+
+                            <div className="mt-2.5 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-3 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/25">
+                              <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#0F172A] dark:text-indigo-200">
+                                <MessageSquareQuote className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                                <span>Workers View</span>
+                              </p>
+                              <p className="mt-1 text-[11px] leading-relaxed text-slate-700 dark:text-slate-200">
+                                {proj.workersView || buildDefaultWorkersView(proj)}
+                              </p>
+                            </div>
                           </div>
 
                           <div className="mt-4 space-y-3 border-t border-slate-100 pt-3.5 dark:border-slate-800">

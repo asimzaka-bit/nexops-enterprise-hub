@@ -387,6 +387,23 @@ export function buildProjectWorkHistory(
   ];
 }
 
+export function buildDefaultWorkersView(project: CompanyProject): string {
+  const outcome =
+    project.outcomeStatus ??
+    (project.status === 'Completed'
+      ? 'Passed'
+      : project.status === 'On Hold'
+        ? 'Dropped'
+        : 'Active');
+  if (outcome === 'Passed') {
+    return `Field & delivery staff report smooth handover in ${project.department}, clear SOP documentation, and reliable tooling after completion.`;
+  }
+  if (outcome === 'Dropped') {
+    return `Site engineers noted early regulatory/scope blockers; workers appreciated timely suspension decisions that prevented wasted overtime and preserved team morale.`;
+  }
+  return `Active crews report steady weekly milestone alignment across ${project.department} while flagging minor vendor scheduling dependencies for lead follow-up.`;
+}
+
 const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
   {
     id: 'prj-corp-201',
@@ -406,6 +423,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'datacenter',
     summary:
       'Commissioned 48 high-density server racks with redundant cooling, dual 400GbE optical backbones, and ISO-27001 physical security clearance. All workload migration and disaster-recovery failover tests passed ahead of schedule.',
+    workersView:
+      'Data center technicians praised clean cable-tray pre-labeling and staggered shift handovers, requesting automated rack thermal alerts earlier during burn-in.',
     updatedAt: '2026-11-18T10:30:00.000Z',
   },
   {
@@ -426,6 +445,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'solar',
     summary:
       'Completed civil foundation, bifacial solar array installation, inverter commissioning, and 132kV substation synchronization. Passed national utility grid compliance audit and entered commercial dispatch.',
+    workersView:
+      'Field solar crews highlighted strong shade-break hydration protocols and on-time spare inverter deliveries; team recommends keeping local rigging spares stocked on-site.',
     updatedAt: '2026-11-24T14:15:00.000Z',
   },
   {
@@ -446,6 +467,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'port',
     summary:
       'Deployed optical container OCR gates and RTG crane telemetry across Berths 1–4, cutting vessel turnaround times by 28%. Berth 5–6 automated yard routing sensors are currently in live commissioning.',
+    workersView:
+      'Crane operators confirm OCR gate accuracy cut manual gate-check delays noticeably, though night-shift dock crews asked for brighter Berth 5 sensor calibration windows.',
     updatedAt: '2026-12-08T09:20:00.000Z',
   },
   {
@@ -466,6 +489,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'campus',
     summary:
       'Delivered LEED-Gold smart building HVAC automation, RFID biometric floor access, and 6-floor unified conference AV infrastructure. Final occupancy handover and safety QA inspection passed with zero defects.',
+    workersView:
+      'Facilities & QA teams welcomed quiet HVAC zones and fast RFID turnstiles, noting that unified AV presets reduced meeting setup tickets by over half.',
     updatedAt: '2026-10-30T11:00:00.000Z',
   },
   {
@@ -486,6 +511,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'medical',
     summary:
       'Equipped 6 regional clinical pathology labs with automated specimen analyzers, LIMS cloud integration, and cold-storage telemetry alerts. Passed Ministry of Health accreditation across every site.',
+    workersView:
+      'Lab technicians reported zero cold-chain false alarms after final threshold tuning and praised concise hands-on training checklists during live site cutover.',
     updatedAt: '2026-11-12T16:45:00.000Z',
   },
   {
@@ -506,6 +533,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'telecom',
     summary:
       'Laid 420 km of redundant dark-fiber trenching and commissioned 18 microwave backhaul towers linking regional logistics parks. Phase 3 metro ring splicing is 72% complete.',
+    workersView:
+      'Splicing teams report smooth OTDR testing along completed rings but want municipal right-of-way permits cleared 72 hours ahead to prevent crew idle time.',
     updatedAt: '2026-12-10T08:40:00.000Z',
   },
   {
@@ -526,6 +555,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'cybersec',
     summary:
       'Implemented hardware MFA, automated SIEM threat correlation, and continuous endpoint compliance across 1,150 corporate workstations. Passed external red-team penetration testing with zero critical findings.',
+    workersView:
+      'SOC analysts said automated correlation playbooks cut triage noise dramatically, while staff across departments found hardware key enrollment quick and painless.',
     updatedAt: '2026-11-29T13:15:00.000Z',
   },
   {
@@ -546,6 +577,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'erp',
     summary:
       'Unified multi-region payroll schedules, bonus approvals, and vendor cost-center ledgers into one auditable general ledger platform. Reconciled 36 months of historical records and passed statutory audit.',
+    workersView:
+      'Payroll specialists noted month-end reconciliation time dropped from 4 days to 6 hours; finance clerks requested one-click PKR variance exports, now live.',
     updatedAt: '2026-10-19T15:00:00.000Z',
   },
   {
@@ -566,6 +599,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'coldchain',
     summary:
       'Installed real-time sub-zero IoT probes and GPS geofencing across 160 refrigerated transport vehicles. Fleet alerting dashboard is live; final customs corridor compliance sign-off is underway.',
+    workersView:
+      'Fleet drivers and dispatchers say cabin temperature alerts are clear and reliable, asking for offline cellular buffering along remote desert highway stretches.',
     updatedAt: '2026-12-11T12:10:00.000Z',
   },
   {
@@ -586,6 +621,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'desalination',
     summary:
       'Dropped / Suspended after initial coastal intake feasibility survey revealed prohibitive seabed brine-dispersion permitting delays. Unspent capital reserves of PKR 46.8M were ring-fenced for reallocation.',
+    workersView:
+      'Marine survey engineers agreed halting early was the right operational call given environmental permit bottlenecks; crews transitioned smoothly onto PRJ-214 hydro work.',
     updatedAt: '2026-09-22T10:05:00.000Z',
   },
   {
@@ -606,6 +643,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'robotics',
     summary:
       'Commissioned 12 articulated pick-and-place cells with high-speed optical defect cameras, raising assembly throughput by 41%. Passed 99.94% Six-Sigma production validation.',
+    workersView:
+      'Line technicians valued the ergonomic light-curtain safety zones and clear fault codes; operators asked for quarterly vision-lens calibration refreshers.',
     updatedAt: '2026-11-05T17:30:00.000Z',
   },
   {
@@ -626,6 +665,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'aviation',
     summary:
       'Dropped at Phase 1 foundation milestone due to airport authority master-plan zoning revision and hangar lease withdrawal. Structural steel pre-fabrication deposits were recovered at 84%.',
+    workersView:
+      'Structural teams felt Phase 1 ground prep went smoothly before the zoning freeze and appreciated transparent leadership communication and zero layoffs on closeout.',
     updatedAt: '2026-10-08T09:50:00.000Z',
   },
   {
@@ -646,6 +687,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'fulfillment',
     summary:
       'Integrated barcode conveyor sorting, AS/RS pallet shuttles, and real-time WMS dispatch synchronization for 45,000 SKUs. Passed peak-volume stress testing at 18,000 parcels/hour.',
+    workersView:
+      'Warehouse pickers reported far less heavy lifting thanks to pallet shuttles and praised intuitive handheld scanner prompts during peak dispatch runs.',
     updatedAt: '2026-11-21T14:00:00.000Z',
   },
   {
@@ -666,6 +709,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'hydro',
     summary:
       'Installed solar-powered ultrasonic flow meters and motorized sluice actuators across 34 agricultural feeder canals. SCADA telemetry calibration is active across Districts 1–3.',
+    workersView:
+      'Field hydrologists noted solar telemetry panels hold charge well in dust conditions and recommended tougher waterproof junction seals for District 4 floodgates.',
     updatedAt: '2026-12-09T11:25:00.000Z',
   },
   {
@@ -686,6 +731,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'rail',
     summary:
       'Upgraded 22 interlocking stations to CBTC digital signaling with redundant axle counters and automatic train protection. Night-window trackside integration testing is 75% finished.',
+    workersView:
+      'Signal engineers praised strict night-possession safety lockouts and pre-tested relay racks, noting tighter coordination with traction-power crews saved 2 hours nightly.',
     updatedAt: '2026-12-12T07:50:00.000Z',
   },
   {
@@ -706,6 +753,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'ocr',
     summary:
       'Digitized and indexed 1.4 million employee contracts, vendor SLAs, and compliance certificates with encrypted SHA-256 audit trails. Passed internal governance and retention policy sign-off.',
+    workersView:
+      'HR & records coordinators said instant OCR search cut employee file retrieval from hours to seconds, making compliance audits much less stressful.',
     updatedAt: '2026-11-02T16:10:00.000Z',
   },
   {
@@ -726,6 +775,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'battery',
     summary:
       'Delivered 40MWh containerized battery storage enclosures with liquid thermal regulation and sub-20ms frequency response. Passed UL-9540A thermal safety and peak-shaving acceptance trials.',
+    workersView:
+      'Commissioning electricians highlighted top-notch arc-flash PPE drills and clean BMS diagnostics, confirming containers stayed well within thermal margins.',
     updatedAt: '2026-11-27T13:40:00.000Z',
   },
   {
@@ -746,6 +797,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'cleanroom',
     summary:
       'Dropped after cleanroom vendor compliance audit revealed deprecated firmware dependencies and incompatible GMP validation logs. Team transitioned cleanly to the unified API gateway standard.',
+    workersView:
+      'Integration engineers strongly supported sunsetting the brittle legacy connector rather than patching workarounds, freeing sprint capacity for clean API tooling.',
     updatedAt: '2026-09-14T10:15:00.000Z',
   },
   {
@@ -766,6 +819,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'pipeline',
     summary:
       'Deployed distributed fiber-optic acoustic leak sensors across 310 km of high-pressure transmission corridor. Real-time pressure anomaly detection is active across Northern and Central stations.',
+    workersView:
+      'Corridor patrol crews report fewer false tamper alerts after baseline wind-noise filtering and requested portable tablet telemetry views for remote pump stations.',
     updatedAt: '2026-12-13T10:55:00.000Z',
   },
   {
@@ -786,6 +841,8 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
     visualKey: 'streetlight',
     summary:
       'Dropped following municipal budget reprioritization after completing District 1 photometric baseline survey and 180 pilot pole retrofits. Hardware stock was transferred to regional inventory.',
+    workersView:
+      'Field electricians noted the 180 pilot LED poles measurably brightened District 1 intersections and suggested retaining the photometric data for future city tenders.',
     updatedAt: '2026-10-03T15:35:00.000Z',
   },
 ];
@@ -793,6 +850,7 @@ const RAW_CORPORATE_20_PROJECTS: CompanyProject[] = [
 export const CORPORATE_20_PROJECTS: CompanyProject[] = RAW_CORPORATE_20_PROJECTS.map(
   (proj, idx) => ({
     ...proj,
+    workersView: proj.workersView || buildDefaultWorkersView(proj),
     workHistory: buildProjectWorkHistory(proj, idx),
   }),
 );
@@ -814,6 +872,7 @@ export function mergeCorporateBaselineProjects(existing: CompanyProject[]): Comp
         amountReceived: match.amountReceived ?? match.estimatedBudget ?? baseline.amountReceived,
         amountInvested: match.amountInvested ?? match.actualSpend ?? baseline.amountInvested,
         summary: match.summary || baseline.summary,
+        workersView: match.workersView || baseline.workersView,
         visualKey: match.visualKey || baseline.visualKey,
         workHistory:
           match.workHistory && match.workHistory.length > 0
@@ -850,6 +909,7 @@ export function mergeCorporateBaselineProjects(existing: CompanyProject[]): Comp
     };
     merged.push({
       ...enrichedRemaining,
+      workersView: enrichedRemaining.workersView || buildDefaultWorkersView(enrichedRemaining),
       workHistory:
         remaining.workHistory && remaining.workHistory.length > 0
           ? remaining.workHistory

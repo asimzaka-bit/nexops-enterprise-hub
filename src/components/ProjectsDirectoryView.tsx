@@ -2,10 +2,10 @@ import {
   Briefcase,
   CheckCircle2,
   Coins,
-  Edit3,
   FolderKanban,
   History,
   LayoutGrid,
+  MessageSquareQuote,
   PauseCircle,
   Plus,
   Search,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { FormEvent, useMemo, useState } from 'react';
 import {
+  buildDefaultWorkersView,
   CORPORATE_20_PROJECTS,
   ENTERPRISE_EMPLOYEES,
   mergeCorporateBaselineProjects,
@@ -163,7 +164,6 @@ export function ProjectsDirectoryView({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Passed' | 'Active' | 'Dropped'>('All');
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingProject, setEditingProject] = useState<CompanyProject | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
 
@@ -179,6 +179,7 @@ export function ProjectsDirectoryView({
   const [estimatedBudget, setEstimatedBudget] = useState('500000');
   const [actualSpend, setActualSpend] = useState('125000');
   const [summary, setSummary] = useState('');
+  const [workersViewInput, setWorkersViewInput] = useState('');
   const [visualKey, setVisualKey] = useState('datacenter');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -218,7 +219,8 @@ export function ProjectsDirectoryView({
         p.leadManager.toLowerCase().includes(q) ||
         p.department.toLowerCase().includes(q) ||
         p.type.toLowerCase().includes(q) ||
-        (p.summary ?? '').toLowerCase().includes(q);
+        (p.summary ?? '').toLowerCase().includes(q) ||
+        (p.workersView ?? '').toLowerCase().includes(q);
       return matchesStatus && matchesSearch;
     });
   }, [displayProjects, searchQuery, statusFilter]);
@@ -255,7 +257,6 @@ export function ProjectsDirectoryView({
     ).length;
 
   const openCreateModal = () => {
-    setEditingProject(null);
     setCode(generateNextProjectCode(displayProjects));
     setName('');
     setType('Internal Project');
@@ -267,25 +268,8 @@ export function ProjectsDirectoryView({
     setEstimatedBudget('25000000');
     setActualSpend('0');
     setSummary('');
+    setWorkersViewInput('');
     setVisualKey('datacenter');
-    setFormError(null);
-    setModalOpen(true);
-  };
-
-  const openEditModal = (proj: CompanyProject) => {
-    setEditingProject(proj);
-    setCode(proj.code);
-    setName(proj.name);
-    setType(proj.type);
-    setLeadManager(proj.leadManager);
-    setDepartment(proj.department);
-    setStatus(proj.status);
-    setBudgetHours(String(proj.budgetHours));
-    setCurrency(proj.currency || 'PKR');
-    setEstimatedBudget(String(proj.amountReceived ?? proj.estimatedBudget ?? 0));
-    setActualSpend(String(proj.amountInvested ?? proj.actualSpend ?? 0));
-    setSummary(proj.summary ?? '');
-    setVisualKey(proj.visualKey ?? 'campus');
     setFormError(null);
     setModalOpen(true);
   };
@@ -296,6 +280,7 @@ export function ProjectsDirectoryView({
     const cleanName = name.trim();
     const cleanLead = leadManager.trim();
     const cleanSummary = summary.trim();
+    const cleanWorkersView = workersViewInput.trim();
     const parsedHours = Number(budgetHours);
     const parsedReceived = Number(estimatedBudget);
     const parsedInvested = Number(actualSpend);
@@ -326,9 +311,7 @@ export function ProjectsDirectoryView({
     }
 
     const duplicateCode = displayProjects.some(
-      (p) =>
-        p.code.toLowerCase() === cleanCode.toLowerCase() &&
-        (!editingProject || p.id !== editingProject.id),
+      (p) => p.code.toLowerCase() === cleanCode.toLowerCase(),
     );
     if (duplicateCode) {
       setFormError(`Project code "${cleanCode}" already exists in the directory.`);
@@ -355,14 +338,11 @@ export function ProjectsDirectoryView({
       summary:
         cleanSummary ||
         `${cleanName} led by ${cleanLead} under ${department}. Funding and execution milestones are actively tracked.`,
+      workersView: cleanWorkersView || undefined,
       visualKey,
     };
 
-    if (editingProject) {
-      onUpdateProject(editingProject.id, payload);
-    } else {
-      onCreateProject(payload);
-    }
+    onCreateProject(payload);
     setModalOpen(false);
   };
 
@@ -462,8 +442,8 @@ export function ProjectsDirectoryView({
           <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
             Viewing portfolio in read-only mode as <strong>{activeRole}</strong>.{' '}
-            <strong>Admin</strong> or <strong>Editor</strong> permissions are required to add,
-            edit, or update project statuses.
+            <strong>Admin</strong> or <strong>Editor</strong> permissions are required to add
+            projects or update project statuses.
           </span>
         </div>
       )}
@@ -693,6 +673,17 @@ export function ProjectsDirectoryView({
                       </p>
                     )}
 
+                    {/* Workers View Summary */}
+                    <div className="mt-2.5 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-3 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/25">
+                      <p className="flex items-center gap-1.5 text-[11px] font-bold text-[#0F172A] dark:text-indigo-200">
+                        <MessageSquareQuote className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                        <span>Workers View</span>
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-700 dark:text-slate-200">
+                        {proj.workersView || buildDefaultWorkersView(proj)}
+                      </p>
+                    </div>
+
                     <div className="mt-3.5 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
                       <div className="min-w-0">
                         <span className="text-[11px] text-slate-400 dark:text-slate-500">
@@ -786,14 +777,6 @@ export function ProjectsDirectoryView({
 
                   {canManage && (
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(proj)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        <span>Edit</span>
-                      </button>
                       {confirmDeleteId === proj.id ? (
                         <div className="inline-flex items-center gap-1">
                           <button
@@ -881,6 +864,12 @@ export function ProjectsDirectoryView({
                                 {proj.summary}
                               </p>
                             )}
+                            <p className="mt-1 line-clamp-2 text-[11px] text-slate-700 dark:text-slate-200">
+                              <span className="font-bold text-[#0F172A] dark:text-indigo-300">
+                                Workers View:{' '}
+                              </span>
+                              {proj.workersView || buildDefaultWorkersView(proj)}
+                            </p>
                           </div>
                         </div>
                       </td>
@@ -924,14 +913,6 @@ export function ProjectsDirectoryView({
                       {canManage && (
                         <td className="py-3.5 pr-5 pl-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(proj)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
-                            >
-                              <Edit3 className="h-3.5 w-3.5" />
-                              <span>Edit</span>
-                            </button>
                             {confirmDeleteId === proj.id ? (
                               <div className="inline-flex items-center gap-1">
                                 <button
@@ -974,7 +955,7 @@ export function ProjectsDirectoryView({
         </div>
       )}
 
-      {/* Add / Edit Project Modal */}
+      {/* Register Project Modal */}
       {modalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
@@ -989,7 +970,7 @@ export function ProjectsDirectoryView({
                   id="project-modal-title"
                   className="font-display text-base font-bold text-slate-900 dark:text-slate-100"
                 >
-                  {editingProject ? `Edit ${editingProject.code}` : 'Register Project'}
+                  Register Project
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                   Track received funding, invested capital, visual identity, and progress summary
@@ -1248,6 +1229,20 @@ export function ProjectsDirectoryView({
                 />
               </div>
 
+              <div>
+                <label htmlFor="prj-workers-view" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Workers View / Ground Feedback
+                </label>
+                <textarea
+                  id="prj-workers-view"
+                  rows={2}
+                  value={workersViewInput}
+                  onChange={(e) => setWorkersViewInput(e.target.value)}
+                  placeholder="Summarize what field & engineering workers say about this project..."
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 p-3 text-xs text-slate-900 focus:border-[#0F172A] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+              </div>
+
               <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
                 <button
                   type="button"
@@ -1260,11 +1255,7 @@ export function ProjectsDirectoryView({
                   type="submit"
                   className="rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
-                  {activeRole === 'Editor'
-                    ? 'Submit for Approval'
-                    : editingProject
-                      ? 'Save Changes'
-                      : 'Save Project'}
+                  {activeRole === 'Editor' ? 'Submit for Approval' : 'Save Project'}
                 </button>
               </div>
             </form>

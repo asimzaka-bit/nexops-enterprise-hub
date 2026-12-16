@@ -1655,6 +1655,7 @@ export function TopBar({
     measuredHeaderWidth > 0 ? measuredHeaderWidth : fallbackHeaderWidth;
   const isUltraWideHeader = effectiveHeaderWidth >= 1180;
   const isWideHeader = effectiveHeaderWidth >= 940;
+  const showHeaderUserName = effectiveHeaderWidth >= 1040;
   const headerTitleText =
     (effectiveHeaderWidth < 520 ? sectionMeta.compactTitle : sectionMeta.title) ||
     'NexOps Enterprise Hub';
@@ -2004,8 +2005,8 @@ export function TopBar({
                 textClass="text-[10px] sm:text-xs md:text-[10px]"
                 roundedClass="rounded-md"
               />
-              {isUltraWideHeader && (
-                <span className="max-w-[104px] truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {showHeaderUserName && (
+                <span className="max-w-[165px] truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                   {currentUser.name}
                 </span>
               )}
