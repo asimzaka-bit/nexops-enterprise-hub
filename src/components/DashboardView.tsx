@@ -409,7 +409,7 @@ export function DashboardView({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
-    }, 10_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -629,9 +629,8 @@ export function DashboardView({
         currentUser,
         onlinePresenceKeys,
         recentlyOfflineKeys,
-        nowMs,
       }),
-    [teamMembers, currentUser, onlinePresenceKeys, recentlyOfflineKeys, nowMs],
+    [teamMembers, currentUser, onlinePresenceKeys, recentlyOfflineKeys],
   );
 
   const workforceSummary = useMemo(() => {
@@ -1778,7 +1777,7 @@ export function DashboardView({
                   </div>
                   <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                     <div
-                      className="flex h-full rounded-full bg-indigo-600 transition-all duration-300"
+                      className="flex h-full rounded-full bg-indigo-600 transition-[width] duration-200 ease-out"
                       style={{ width: `${Math.max(totalPct, item.totalTasks > 0 ? 8 : 0)}%` }}
                     >
                       {item.completedCount > 0 && (
@@ -1891,7 +1890,7 @@ export function DashboardView({
               return (
                 <div
                   key={proj.id}
-                  className="group rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
+                  className="nexops-cv-card group rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
                 >
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="flex min-w-0 items-center gap-2.5">
@@ -2196,7 +2195,7 @@ export function DashboardView({
                     </div>
                     <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
+                        className={`h-full rounded-full transition-[width] duration-200 ease-out ${
                           slaPct >= 85
                             ? 'bg-emerald-600'
                             : slaPct >= 60
@@ -2545,7 +2544,7 @@ export function DashboardView({
       {/* Team Online Presence & Active Directory Strip (Collapsible, hidden by default) */}
       <section
         aria-label="Team Online Presence"
-        className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+        className="nexops-cv-section rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
       >
         <div
           className={`flex flex-wrap items-center justify-between gap-3 ${
@@ -2658,7 +2657,7 @@ export function DashboardView({
       {/* Post / Edit Official Notice Modal (Sole Super Admin Only) */}
       {noticeModalOpen && isNoticeAdmin && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 backdrop-blur-xs dark:bg-slate-950/75 sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 dark:bg-slate-950/80 sm:p-4"
           role="dialog"
           aria-modal="true"
         >

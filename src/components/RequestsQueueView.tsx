@@ -718,7 +718,7 @@ export function RequestsQueueView({
                               onSelectRequest(req);
                             }
                           }}
-                          className={`group cursor-pointer rounded-xl border bg-white p-3.5 text-left transition-all hover:border-indigo-300 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-indigo-600 dark:bg-slate-900 dark:hover:border-indigo-500/70 ${
+                          className={`nexops-cv-card group cursor-pointer rounded-xl border bg-white p-3.5 text-left transition-[border-color,box-shadow] hover:border-indigo-300 hover:shadow-sm focus-visible:outline-2 focus-visible:outline-indigo-600 dark:bg-slate-900 dark:hover:border-indigo-500/70 ${
                             overdue
                               ? 'border-rose-300 bg-rose-50/25 dark:border-rose-900/60 dark:bg-rose-950/25'
                               : slaStatus.approaching || pendingOver24h

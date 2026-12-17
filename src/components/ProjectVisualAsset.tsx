@@ -318,7 +318,7 @@ export function ProjectVisualAsset({
         onClick={onClick}
         aria-label={label}
         title={`View ${projectCode} full picture & contributor history`}
-        className={`group/thumb block cursor-pointer text-left transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${extraClasses}`}
+        className={`group/thumb block cursor-pointer text-left transition-[border-color,box-shadow] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${extraClasses}`}
       >
         {content}
       </button>
@@ -333,8 +333,9 @@ export function ProjectVisualAsset({
           alt={`${projectCode} ${projectName} thumbnail`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04] group-hover/thumb:scale-[1.06]"
+          className="h-full w-full object-cover object-center transition-transform duration-200 ease-out group-hover:scale-[1.04] group-hover/thumb:scale-[1.06]"
         />,
         `relative shrink-0 overflow-hidden border border-slate-200 bg-slate-900 dark:border-slate-700 ${
           onClick ? 'hover:border-indigo-400 hover:ring-2 hover:ring-indigo-500/25 dark:hover:border-indigo-400' : ''
@@ -358,8 +359,9 @@ export function ProjectVisualAsset({
           alt={`${projectName} — ${photo.alt}`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           onError={() => setImgFailed(true)}
-          className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.02] group-hover/thumb:scale-[1.03]"
+          className="h-full w-full object-cover object-center transition-transform duration-200 ease-out group-hover:scale-[1.02] group-hover/thumb:scale-[1.03]"
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
         <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-white">

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface UserAvatarProps {
   name: string;
@@ -28,7 +28,6 @@ export function UserAvatar({
   className = '',
 }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const clipId = useId().replace(/:/g, '');
 
   useEffect(() => {
     setImgFailed(false);
@@ -46,6 +45,7 @@ export function UserAvatar({
         src={cleanUrl}
         alt={`${name} profile avatar`}
         referrerPolicy="no-referrer"
+        decoding="async"
         onError={() => setImgFailed(true)}
         className={`shrink-0 object-cover border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${sizeClass} ${roundedClass} ${className}`}
       />
@@ -65,13 +65,8 @@ export function UserAvatar({
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
       >
-        <defs>
-          <clipPath id={`nexops-avatar-clip-${clipId}`}>
-            <circle cx="50" cy="50" r="50" />
-          </clipPath>
-        </defs>
         <circle cx="50" cy="50" r="50" fill="#E5E7EB" />
-        <g clipPath={`url(#nexops-avatar-clip-${clipId})`} fill="#525866">
+        <g fill="#525866">
           <circle cx="50" cy="36" r="16.5" />
           <ellipse cx="50" cy="88" rx="33" ry="27.5" />
         </g>

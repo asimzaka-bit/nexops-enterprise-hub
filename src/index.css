@@ -28,11 +28,11 @@
     line-height: 1.5;
     max-width: 100%;
     overflow-x: clip;
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
     -webkit-overflow-scrolling: touch;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
+    text-rendering: auto;
     color-scheme: light;
   }
 
@@ -255,13 +255,28 @@ html[data-density='comfortable'] main table td {
 .overflow-x-auto,
 .overflow-auto {
   -webkit-overflow-scrolling: touch;
-  scroll-behavior: smooth;
+  overscroll-behavior: contain;
 }
 
 .gpu-accelerated {
-  transform: translateZ(0);
+  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  will-change: transform;
+}
+
+.nexops-cv-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+  contain: layout style;
+}
+
+.nexops-cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+
+.nexops-cv-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 420px;
 }
 
 /* ============================================================================

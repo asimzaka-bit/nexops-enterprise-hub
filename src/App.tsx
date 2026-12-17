@@ -3498,17 +3498,19 @@ export default function App() {
     idleWarningActiveRef.current = false;
     setIdleWarningSecondsLeft(null);
 
-    let lastTouch = 0;
+    let activityCooldown = false;
+    let cooldownTimer: number | null = null;
     const bumpActivity = () => {
-      if (idleWarningActiveRef.current) return;
-      const now = Date.now();
-      if (now - lastTouch > 2000) {
-        lastTouch = now;
-        lastActivityRef.current = now;
-      }
+      if (activityCooldown || idleWarningActiveRef.current) return;
+      activityCooldown = true;
+      lastActivityRef.current = Date.now();
+      cooldownTimer = window.setTimeout(() => {
+        activityCooldown = false;
+        cooldownTimer = null;
+      }, 2000);
     };
 
-    const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'] as const;
+    const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'] as const;
     events.forEach((evt) => window.addEventListener(evt, bumpActivity, { passive: true }));
 
     const timer = window.setInterval(() => {
@@ -3546,6 +3548,7 @@ export default function App() {
 
     return () => {
       window.clearInterval(timer);
+      if (cooldownTimer !== null) window.clearTimeout(cooldownTimer);
       events.forEach((evt) => window.removeEventListener(evt, bumpActivity));
     };
   }, [
@@ -11209,7 +11212,7 @@ export default function App() {
 
         {/* Main Content Shell */}
         <div
-          className={`flex min-h-screen w-full min-w-0 max-w-full flex-col transition-all duration-200 ease-in-out ${
+          className={`flex min-h-screen w-full min-w-0 max-w-full flex-col transition-[padding] duration-200 ease-out ${
             sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64'
           }`}
         >
@@ -12056,7 +12059,7 @@ export default function App() {
       {/* Print-Ready Attendance & Punctuality Summary Modal */}
       {attendancePrintModal?.open && (
         <div
-          className="print-report-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+          className="print-report-overlay fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 sm:p-4 dark:bg-slate-950/80"
           role="dialog"
           aria-modal="true"
           aria-labelledby="attendance-summary-print-heading"

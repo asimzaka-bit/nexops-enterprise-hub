@@ -602,7 +602,7 @@ export function ProjectsDirectoryView({
             return (
               <article
                 key={proj.id}
-                className="group flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+                className="nexops-cv-card group flex flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
               >
                 <div>
                   <ProjectVisualAsset
@@ -839,7 +839,7 @@ export function ProjectsDirectoryView({
                   const utilPct = getBudgetUtilizationPct(received, invested);
                   const outcome = getProjectOutcome(proj);
                   return (
-                    <tr key={proj.id} className="transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
+                    <tr key={proj.id} className="nexops-cv-row transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
                       <td className="py-3.5 pr-3 pl-5 font-mono text-xs font-bold text-[#0F172A] tabular-nums whitespace-nowrap dark:text-indigo-400">
                         {proj.code}
                       </td>
@@ -958,7 +958,7 @@ export function ProjectsDirectoryView({
       {/* Register Project Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 sm:p-4 dark:bg-slate-950/80"
           role="dialog"
           aria-modal="true"
           aria-labelledby="project-modal-title"

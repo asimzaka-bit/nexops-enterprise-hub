@@ -16,7 +16,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { TeamMember } from '../types/nexops';
 import { exportUnifiedEmployeesToExcel } from '../utils/excelExport';
 import {
@@ -69,6 +69,7 @@ export function ExecutiveEmployeesSection({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('cards');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [departmentFilter, setDepartmentFilter] = useState<string>('All');
   const [regionFilter, setRegionFilter] = useState<string>('All');
   const [roleFilter, setRoleFilter] = useState<string>('All');
@@ -122,8 +123,37 @@ export function ExecutiveEmployeesSection({
     };
   }, [unifiedEmployees]);
 
+  const employeeSearchIndex = useMemo(() => {
+    const index = new Map<string, string>();
+    for (const emp of unifiedEmployees) {
+      index.set(
+        `${emp.source}-${emp.id}-${emp.employeeCode}`,
+        [
+          emp.name,
+          emp.employeeCode,
+          emp.id,
+          emp.email,
+          emp.designation,
+          emp.signOffTitle,
+          emp.department,
+          emp.region,
+          emp.officeLocation,
+          emp.staffCategory,
+          emp.role,
+          emp.approvalStatus,
+          emp.approvalOutcome,
+          emp.reportsToName,
+          emp.mobile,
+        ]
+          .join(' ')
+          .toLowerCase(),
+      );
+    }
+    return index;
+  }, [unifiedEmployees]);
+
   const filteredEmployees = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     return unifiedEmployees.filter((emp) => {
       if (sourceFilter === 'workspace' && emp.source !== 'Test & Workspace') return false;
       if (sourceFilter === 'enterprise' && emp.source !== 'Enterprise Dataset') return false;
@@ -137,32 +167,18 @@ export function ExecutiveEmployeesSection({
         if (statusFilter === 'Inactive/Deactivated' && emp.active) return false;
       }
       if (!q) return true;
-      return (
-        emp.name.toLowerCase().includes(q) ||
-        emp.employeeCode.toLowerCase().includes(q) ||
-        emp.id.toLowerCase().includes(q) ||
-        emp.email.toLowerCase().includes(q) ||
-        emp.designation.toLowerCase().includes(q) ||
-        emp.signOffTitle.toLowerCase().includes(q) ||
-        emp.department.toLowerCase().includes(q) ||
-        emp.region.toLowerCase().includes(q) ||
-        emp.officeLocation.toLowerCase().includes(q) ||
-        emp.staffCategory.toLowerCase().includes(q) ||
-        emp.role.toLowerCase().includes(q) ||
-        emp.approvalStatus.toLowerCase().includes(q) ||
-        emp.approvalOutcome.toLowerCase().includes(q) ||
-        emp.reportsToName.toLowerCase().includes(q) ||
-        emp.mobile.toLowerCase().includes(q)
-      );
+      const blob = employeeSearchIndex.get(`${emp.source}-${emp.id}-${emp.employeeCode}`) ?? '';
+      return blob.includes(q);
     });
   }, [
     unifiedEmployees,
+    employeeSearchIndex,
     sourceFilter,
     departmentFilter,
     regionFilter,
     roleFilter,
     statusFilter,
-    searchQuery,
+    deferredSearchQuery,
   ]);
 
   const filteredTotals = useMemo(() => {
@@ -180,7 +196,7 @@ export function ExecutiveEmployeesSection({
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [sourceFilter, departmentFilter, regionFilter, roleFilter, statusFilter, searchQuery, pageSize]);
+  }, [sourceFilter, departmentFilter, regionFilter, roleFilter, statusFilter, deferredSearchQuery, pageSize]);
 
   const pagedEmployees = useMemo(() => {
     const start = (safePage - 1) * pageSize;
@@ -533,7 +549,7 @@ export function ExecutiveEmployeesSection({
             return (
               <article
                 key={`${emp.source}-${emp.id}-${emp.employeeCode}`}
-                className="flex min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/40 p-4 dark:border-slate-800 dark:bg-slate-950/50"
+                className="nexops-cv-card flex min-w-0 flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/40 p-4 dark:border-slate-800 dark:bg-slate-950/50"
               >
                 {/* Card Header */}
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
@@ -754,7 +770,7 @@ export function ExecutiveEmployeesSection({
                 {pagedEmployees.map((emp) => (
                   <tr
                     key={`${emp.source}-${emp.id}-${emp.employeeCode}`}
-                    className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                    className="nexops-cv-row transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                   >
                     <td className="py-3 pr-3 pl-6">
                       <div className="flex items-center gap-2.5">
@@ -852,7 +868,7 @@ export function ExecutiveEmployeesSection({
             {pagedEmployees.map((emp) => (
               <div
                 key={`mobile-${emp.source}-${emp.id}`}
-                className="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/50"
+                className="nexops-cv-card rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/50"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -953,7 +969,7 @@ export function ExecutiveEmployeesSection({
       {/* Full Employee Field Inspector Modal */}
       {inspectedEmployee && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-3 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-3 sm:p-4 dark:bg-slate-950/80"
           role="dialog"
           aria-modal="true"
           aria-label={`Complete employee record for ${inspectedEmployee.name}`}

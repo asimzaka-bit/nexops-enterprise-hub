@@ -162,7 +162,7 @@ export function ProjectWorkHistoryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 sm:p-4 dark:bg-slate-950/80"
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-history-modal-title"
@@ -207,7 +207,7 @@ export function ProjectWorkHistoryModal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
+        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {/* Project Picture Banner */}
           <ProjectVisualAsset
             visualKey={project.visualKey}

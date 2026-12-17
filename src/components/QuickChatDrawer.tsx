@@ -176,7 +176,7 @@ export function QuickChatDrawer({
     if (hasUnread) {
       onMarkChatRoomRead(activeRoom.roomId);
     }
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    scrollEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [open, teamChatEnabled, roomMessages, activeRoom.roomId, selfEmail, onMarkChatRoomRead]);
 
   const handleSend = () => {
@@ -374,7 +374,7 @@ export function QuickChatDrawer({
           </div>
 
           {/* Message Feed */}
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+          <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3">
             {roomMessages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">

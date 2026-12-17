@@ -698,7 +698,7 @@ export function Sidebar({
       {/* Desktop Fixed Collapsible Sidebar (>= 1024px) */}
       {showDesktopFixedSidebar && (
         <aside
-          className={`gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r transition-all duration-200 ease-in-out ${sidebarTheme.border} ${
+          className={`gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r transition-[width] duration-200 ease-out ${sidebarTheme.border} ${
             collapsed ? 'lg:w-20' : 'lg:w-64'
           }`}
         >
@@ -710,7 +710,7 @@ export function Sidebar({
       {showDrawerMode && mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
           <div
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-slate-900/65 transition-opacity"
             onClick={onCloseMobile}
           />
           <aside className={`gpu-accelerated fixed inset-y-0 left-0 z-50 w-72 max-w-[calc(100vw-20px)] border-r shadow-xl ${sidebarTheme.border}`}>

@@ -30,7 +30,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   buildDefaultWorkersView,
   CORPORATE_20_PROJECTS,
@@ -121,6 +121,7 @@ export function OurPeopleView({
   const [regionFilter, setRegionFilter] = useState<string>('All');
   const [outcomeSubFilter, setOutcomeSubFilter] = useState<'all' | 'employees' | 'projects'>('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
+  const deferredLedgerSearch = useDeferredValue(ledgerSearch);
   const [pageSize, setPageSize] = useState<number>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [copiedFieldKey, setCopiedFieldKey] = useState<string | null>(null);
@@ -215,8 +216,19 @@ export function OurPeopleView({
     }
   };
 
+  const employeeSearchIndex = useMemo(() => {
+    const index = new Map<string, string>();
+    for (const emp of ENTERPRISE_EMPLOYEES) {
+      index.set(
+        emp.id,
+        `${emp.name} ${emp.designation} ${emp.department} ${emp.region} ${emp.employeeCode}`.toLowerCase(),
+      );
+    }
+    return index;
+  }, []);
+
   const filteredEmployees = useMemo(() => {
-    const q = ledgerSearch.trim().toLowerCase();
+    const q = deferredLedgerSearch.trim().toLowerCase();
     return ENTERPRISE_EMPLOYEES.filter((emp) => {
       if (counterScope === 'managers' && !emp.isManager) return false;
       if (counterScope === 'staff_employees' && emp.isManager) return false;
@@ -225,18 +237,12 @@ export function OurPeopleView({
       if (departmentFilter !== 'All' && emp.department !== departmentFilter) return false;
       if (regionFilter !== 'All' && emp.region !== regionFilter) return false;
       if (!q) return true;
-      return (
-        emp.name.toLowerCase().includes(q) ||
-        emp.designation.toLowerCase().includes(q) ||
-        emp.department.toLowerCase().includes(q) ||
-        emp.region.toLowerCase().includes(q) ||
-        emp.employeeCode.toLowerCase().includes(q)
-      );
+      return (employeeSearchIndex.get(emp.id) ?? '').includes(q);
     });
-  }, [counterScope, departmentFilter, regionFilter, ledgerSearch]);
+  }, [counterScope, departmentFilter, regionFilter, deferredLedgerSearch, employeeSearchIndex]);
 
   const filteredProjects = useMemo(() => {
-    const q = ledgerSearch.trim().toLowerCase();
+    const q = deferredLedgerSearch.trim().toLowerCase();
     return portfolioProjects.filter((proj) => {
       const outcome = resolveProjectOutcome(proj);
       if (counterScope === 'passed' && outcome !== 'Passed') return false;
@@ -251,7 +257,7 @@ export function OurPeopleView({
         (proj.summary ?? '').toLowerCase().includes(q)
       );
     });
-  }, [portfolioProjects, counterScope, departmentFilter, ledgerSearch]);
+  }, [portfolioProjects, counterScope, departmentFilter, deferredLedgerSearch]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEmployees.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -1556,7 +1562,7 @@ export function OurPeopleView({
                     return (
                       <article
                         key={proj.id}
-                        className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+                        className="nexops-cv-card group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
                       >
                         <ProjectVisualAsset
                           visualKey={proj.visualKey}
@@ -1666,7 +1672,7 @@ export function OurPeopleView({
                       {paginatedEmployees.map((emp: EnterpriseEmployeeRecord) => (
                         <div
                           key={emp.id}
-                          className="space-y-3 p-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                          className="nexops-cv-card space-y-3 p-4 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                         >
                           <div className="flex items-start justify-between gap-2.5">
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -1782,7 +1788,7 @@ export function OurPeopleView({
                             <tr
                               key={emp.id}
                               onClick={() => setSelectedEmployeeRecord(emp)}
-                              className="cursor-pointer transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/45"
+                              className="nexops-cv-row cursor-pointer transition-colors hover:bg-slate-50/80 dark:hover:bg-slate-800/45"
                             >
                               <td className="py-2.5 pr-3 pl-4">
                                 <div className="flex items-center gap-2.5">
@@ -1903,7 +1909,7 @@ export function OurPeopleView({
 
       {selectedEmployeeRecord && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 sm:p-4 dark:bg-slate-950/80"
           role="dialog"
           aria-modal="true"
           aria-labelledby="employee-detail-modal-title"

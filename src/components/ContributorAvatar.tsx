@@ -53,6 +53,7 @@ export function ContributorAvatar({
         alt={`${name} portrait`}
         referrerPolicy="no-referrer"
         loading="lazy"
+        decoding="async"
         onError={() => setImgFailed(true)}
         className={`${sizeClass} shrink-0 rounded-full border border-slate-200 object-cover object-top bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${className}`}
       />
