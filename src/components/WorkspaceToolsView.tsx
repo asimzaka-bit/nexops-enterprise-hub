@@ -1479,7 +1479,7 @@ export function WorkspaceToolsView({
                   key={tab.id}
                   type="button"
                   onClick={() => onSelectTool(tab.id)}
-                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
                     isSelected
                       ? 'border-[#C2E7FF] bg-[#EDF2FA] text-[#001D35] shadow-2xs dark:border-indigo-700/70 dark:bg-indigo-950/60 dark:text-indigo-100'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
@@ -1556,11 +1556,12 @@ export function WorkspaceToolsView({
               </span>
             </div>
 
-            {/* Gmail Pill Search Bar */}
-            <form
-              onSubmit={handleGmailSearchSubmit}
-              className="flex h-11 w-full min-w-0 max-w-2xl flex-1 items-center gap-2 rounded-full bg-[#EAF1FB] px-3.5 transition-all focus-within:bg-white focus-within:shadow-md sm:min-w-[240px] sm:px-4 dark:border dark:border-slate-800 dark:bg-slate-900 dark:focus-within:border-indigo-500 dark:focus-within:bg-slate-900"
-            >
+            {/* Gmail Pill Search Bar (Shown after Google sign-in / verification) */}
+            {googleToken && (
+              <form
+                onSubmit={handleGmailSearchSubmit}
+                className="flex h-11 w-full min-w-0 max-w-2xl flex-1 items-center gap-2 rounded-full bg-[#EAF1FB] px-3.5 transition-[background-color,box-shadow] focus-within:bg-white focus-within:shadow-md sm:min-w-[240px] sm:px-4 dark:border dark:border-slate-800 dark:bg-slate-900 dark:focus-within:border-indigo-500 dark:focus-within:bg-slate-900"
+              >
               <button
                 type="submit"
                 aria-label="Search mail"
@@ -1592,6 +1593,7 @@ export function WorkspaceToolsView({
                 </button>
               )}
             </form>
+            )}
 
             {/* Right Status & In-App Refresh */}
             <div className="flex items-center gap-2">
@@ -1612,15 +1614,56 @@ export function WorkspaceToolsView({
             </div>
           </div>
 
-          {/* Gmail Main Body: Left Sub-Nav + Main Mail List / Reader */}
+          {/* Gmail Main Body: Gated Behind Google Sign-In / Verification */}
+          {!googleToken ? (
+            <div className="flex min-h-[420px] flex-col items-center justify-center bg-white px-5 py-12 text-center dark:bg-slate-900 sm:px-8">
+              <div className="mx-auto flex w-full max-w-md flex-col items-center rounded-2xl border border-blue-100 bg-[#EDF2FA]/75 p-6 shadow-xs sm:p-8 dark:border-indigo-900/50 dark:bg-slate-950">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white shadow-2xs dark:border-slate-800 dark:bg-slate-900">
+                  <GmailColorIcon className="h-7 w-7" />
+                </div>
+                <h3 className="mt-4 font-display text-base font-bold text-[#0F172A] dark:text-slate-100">
+                  Verify Your Google Account to Open Email
+                </h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  Sign in and verify your Google account to unlock your Inbox, folders, labels, and participant-private corporate emails inside NexOps.
+                </p>
+
+                <div className="mt-5 flex justify-center">
+                  <GoogleSignInButton
+                    loading={googleConnecting}
+                    onClick={() => void onGoogleSignIn()}
+                    label="Sign in with Google / Verify Gmail Account"
+                  />
+                </div>
+
+                {(!firebaseDiagnostics.configured || googleAuthError) && (
+                  <div className="mt-4 flex w-full items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-left text-[11px] text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <div className="min-w-0 break-words">
+                      <p className="font-bold">
+                        {!firebaseDiagnostics.configured
+                          ? 'Firebase Environment Configuration Incomplete'
+                          : 'Google Sign-In Diagnostic'}
+                      </p>
+                      <p className="mt-0.5 leading-relaxed">
+                        {!firebaseDiagnostics.configured
+                          ? firebaseDiagnostics.diagnosticMessage
+                          : googleAuthError}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
           <div className="flex min-h-[500px] flex-col md:min-h-[610px] md:flex-row">
-            {/* Left Gmail Sub-Navigation Panel */}
+            {/* Left Gmail Sub-Navigation Panel (Revealed after Sign-In) */}
             <aside className="w-full shrink-0 border-b border-slate-200/80 bg-[#F6F8FC] p-3 md:w-56 md:border-r md:border-b-0 dark:border-slate-800 dark:bg-slate-950">
               {!isViewer ? (
                 <button
                   type="button"
                   onClick={() => handleOpenCompose()}
-                  className="mb-3 inline-flex h-10 items-center gap-2.5 rounded-2xl bg-[#C2E7FF] px-4 text-sm font-semibold text-[#001D35] shadow-xs transition-all hover:shadow-md md:h-12 md:gap-3 md:px-5 dark:bg-indigo-600 dark:text-white dark:hover:bg-indigo-500"
+                  className="mb-3 inline-flex h-10 items-center gap-2.5 rounded-2xl bg-[#C2E7FF] px-4 text-sm font-semibold text-[#001D35] shadow-xs transition-[box-shadow,background-color] hover:shadow-md md:h-12 md:gap-3 md:px-5 dark:bg-indigo-600 dark:text-white dark:hover:bg-indigo-500"
                 >
                   <Pencil className="h-4 w-4" />
                   <span>Compose</span>
@@ -1753,48 +1796,6 @@ export function WorkspaceToolsView({
 
             {/* Right Main Email Pane (White Rounded Material Canvas) */}
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white md:m-2 md:ml-0 md:rounded-2xl md:border md:border-slate-200/70 dark:bg-slate-900 dark:md:border-slate-800">
-              {/* Verification Banner when Google Account is not yet connected */}
-              {!googleToken && (
-                <div className="border-b border-blue-100 bg-[#EDF2FA] px-5 py-3 dark:border-indigo-900/50 dark:bg-indigo-950/40">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <GmailColorIcon className="h-5 w-5 shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#001D35] dark:text-indigo-100">
-                          Verify Your Google Account to Load Live Gmail Inbox & Send Mail
-                        </p>
-                        <p className="text-[11px] text-[#444746] dark:text-slate-300">
-                          Authorizes Gmail, Google Docs, Google Sheets, and Google Forms inside NexOps.
-                        </p>
-                      </div>
-                    </div>
-                    <GoogleSignInButton
-                      loading={googleConnecting}
-                      onClick={() => void onGoogleSignIn()}
-                      label="Sign in with Google / Verify Gmail Account"
-                      compact
-                    />
-                  </div>
-                  {(!firebaseDiagnostics.configured || googleAuthError) && (
-                    <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-100">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                      <div className="min-w-0 break-words">
-                        <p className="font-bold">
-                          {!firebaseDiagnostics.configured
-                            ? 'Firebase Environment Configuration Incomplete'
-                            : 'Google Sign-In Diagnostic'}
-                        </p>
-                        <p className="mt-0.5 leading-relaxed">
-                          {!firebaseDiagnostics.configured
-                            ? firebaseDiagnostics.diagnosticMessage
-                            : googleAuthError}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
               {openedMessage ? (
                 /* ================= FULL EMAIL READER VIEW ================= */
                 <div className="flex flex-1 flex-col">
@@ -2153,7 +2154,7 @@ export function WorkspaceToolsView({
                         return (
                         <div
                           key={row.id}
-                          className={`group flex items-center gap-2 px-3 py-2.5 text-xs transition-all hover:bg-[#F2F6FC] hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0] dark:hover:bg-slate-800/80 dark:hover:shadow-[inset_1px_0_0_#334155,inset_-1px_0_0_#334155] ${
+                          className={`nexops-cv-row group flex items-center gap-2 px-3 py-2.5 text-xs transition-colors hover:bg-[#F2F6FC] hover:shadow-[inset_1px_0_0_#dadce0,inset_-1px_0_0_#dadce0] dark:hover:bg-slate-800/80 dark:hover:shadow-[inset_1px_0_0_#334155,inset_-1px_0_0_#334155] ${
                             isRowChecked
                               ? 'bg-[#E8F0FE]/70 font-semibold dark:bg-indigo-950/50'
                               : row.isUnread
@@ -2257,6 +2258,7 @@ export function WorkspaceToolsView({
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 
