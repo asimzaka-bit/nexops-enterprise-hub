@@ -61,7 +61,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
           <div
             key={toast.id}
             role="status"
-            className="pointer-events-auto relative overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xl transition-all duration-200 dark:border-slate-800 dark:bg-slate-900"
+            className="pointer-events-auto relative overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xl transition-[opacity,transform] duration-200 dark:border-slate-800 dark:bg-slate-900"
           >
             {/* Subtle Top Auto-Dismiss Progress Indicator */}
             <div className="h-[3px] w-full bg-slate-100 dark:bg-slate-800">

@@ -408,7 +408,7 @@ export function ThemesIdentityPanel({
                     onSetThemePreference(mode.id);
                     onNotify?.('Success!', `${mode.label} applied`, 'success', true);
                   }}
-                  className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all sm:px-3 ${
+                  className={`inline-flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors sm:px-3 ${
                     active
                       ? 'bg-[#0F172A] text-white shadow-xs dark:bg-indigo-600 dark:text-white'
                       : 'text-slate-600 hover:bg-white/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
@@ -581,7 +581,7 @@ export function ThemesIdentityPanel({
                         setStudioDraftComboId(combo.id);
                         setPreviewThemeId(combo.id);
                       }}
-                      className={`nexops-theme-preview-card flex min-w-0 flex-col rounded-xl border p-3 text-left transition-all ${
+                      className={`nexops-theme-preview-card flex min-w-0 flex-col rounded-xl border p-3 text-left transition-[border-color,background-color] ${
                         isDraft
                           ? 'border-[#0F172A] bg-slate-50/90 ring-1 ring-[#0F172A]/25 dark:border-indigo-400 dark:bg-indigo-950/35 dark:ring-indigo-400/35'
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
@@ -714,7 +714,7 @@ export function ThemesIdentityPanel({
                 return (
                   <article
                     key={card.uid}
-                    className={`nexops-theme-preview-card flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border transition-all ${
+                    className={`nexops-theme-preview-card flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border transition-[border-color,box-shadow] ${
                       isActive
                         ? 'border-[#0F172A] bg-white shadow-sm ring-1 ring-[#0F172A]/25 dark:border-indigo-400 dark:bg-slate-900 dark:ring-indigo-400/35'
                         : isPreviewing

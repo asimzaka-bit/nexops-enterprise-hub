@@ -16,7 +16,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { TeamMember } from '../types/nexops';
 import { exportUnifiedEmployeesToExcel } from '../utils/excelExport';
 import {
@@ -74,8 +74,9 @@ export function ExecutiveEmployeesSection({
   const [regionFilter, setRegionFilter] = useState<string>('All');
   const [roleFilter, setRoleFilter] = useState<string>('All');
   const [statusFilter, setStatusFilter] = useState<string>('All');
-  const [pageSize, setPageSize] = useState<number>(12);
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(25);
   const [currentPage, setCurrentPage] = useState<number>(1);
+  const resultsTopRef = useRef<HTMLDivElement | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [inspectedEmployee, setInspectedEmployee] =
     useState<UnifiedExecutiveEmployee | null>(null);
@@ -202,6 +203,22 @@ export function ExecutiveEmployeesSection({
     const start = (safePage - 1) * pageSize;
     return filteredEmployees.slice(start, start + pageSize);
   }, [filteredEmployees, safePage, pageSize]);
+
+  const handleChangePage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setCurrentPage(clamped);
+    const el = resultsTopRef.current;
+    if (el && el.getBoundingClientRect().top < 76) {
+      el.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+  };
+
+  const handleChangePageSize = (nextSizeRaw: number) => {
+    const normalized: 25 | 50 | 100 =
+      nextSizeRaw === 100 ? 100 : nextSizeRaw === 50 ? 50 : 25;
+    setPageSize(normalized);
+    setCurrentPage(1);
+  };
 
   const handleCopy = async (label: string, value: string, key: string) => {
     if (!value || value === 'Not Provided') return;
@@ -518,6 +535,7 @@ export function ExecutiveEmployeesSection({
       </div>
 
       {/* Results Body */}
+      <div ref={resultsTopRef} className="scroll-mt-20" />
       {pagedEmployees.length === 0 ? (
         <div className="px-6 py-12 text-center">
           <Filter className="mx-auto h-7 w-7 text-slate-400" aria-hidden="true" />
@@ -753,7 +771,7 @@ export function ExecutiveEmployeesSection({
           <div className="hidden overflow-x-auto lg:block">
             <table className="w-full min-w-[1140px] border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
+                <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
                   <th className="py-3 pr-3 pl-6">Employee &amp; ID</th>
                   <th className="px-3 py-3">Source &amp; Role</th>
                   <th className="px-3 py-3">Designation &amp; Sign-Off</th>
@@ -909,8 +927,8 @@ export function ExecutiveEmployeesSection({
 
       {/* Pagination Footer */}
       {filteredEmployees.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-xs sm:px-6 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-2 text-slate-600 dark:text-slate-400">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/60 px-4 py-3 text-xs sm:px-6 dark:border-slate-800 dark:bg-slate-950/40">
+          <div className="flex flex-wrap items-center gap-3 text-slate-600 dark:text-slate-400">
             <span className="tabular-nums">
               Showing{' '}
               <strong className="text-slate-900 dark:text-slate-100">
@@ -927,36 +945,42 @@ export function ExecutiveEmployeesSection({
               records
             </span>
 
-            <select
-              value={pageSize}
-              onChange={(e) => setPageSize(Number(e.target.value))}
-              aria-label="Records per page"
-              className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <option value={12}>12 / page</option>
-              <option value={25}>25 / page</option>
-              <option value={50}>50 / page</option>
-              <option value={100}>100 / page</option>
-            </select>
+            <label className="inline-flex items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Rows per page:
+              </span>
+              <select
+                value={pageSize}
+                onChange={(e) => handleChangePageSize(Number(e.target.value))}
+                aria-label="Records per page"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value={25}>25 rows</option>
+                <option value={50}>50 rows</option>
+                <option value={100}>100 rows</option>
+              </select>
+            </label>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={safePage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              onClick={() => handleChangePage(safePage - 1)}
+              aria-label="Previous executive employee page"
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Prev</span>
+              <span>Previous</span>
             </button>
-            <span className="px-2 font-mono text-xs font-semibold text-slate-700 tabular-nums dark:text-slate-300">
-              Page {safePage} / {totalPages}
+            <span className="px-2.5 font-mono text-xs font-semibold text-slate-800 tabular-nums dark:text-slate-200">
+              Page {safePage} of {totalPages}
             </span>
             <button
               type="button"
               disabled={safePage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              onClick={() => handleChangePage(safePage + 1)}
+              aria-label="Next executive employee page"
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <span>Next</span>

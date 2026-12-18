@@ -353,6 +353,15 @@ html[data-density='comfortable'] main table td {
     animation: none !important;
     transform: scaleX(1) !important;
   }
+
+  .nexops-welcome-enter,
+  .nexops-welcome-letter,
+  .nexops-welcome-3d-blue,
+  .nexops-welcome-3d-name {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
 }
 
 /* Keep Leaflet internal panes (z-index 400-1000) strictly scoped inside the map container */
@@ -362,22 +371,98 @@ html[data-density='comfortable'] main table td {
   z-index: 0 !important;
 }
 
-/* Step 3 Welcome Screen — Clean White Surface Simple 3D Typography */
+/* Welcome Screen — Clean White Surface Letter-by-Letter 3D Typography & 144Hz GPU Motion */
+@keyframes nexops-welcome-letter-3d {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) translate3d(0, 14px, -22px) rotateX(28deg) scale(0.9);
+  }
+  70% {
+    opacity: 1;
+    transform: perspective(900px) translate3d(0, -1px, 4px) rotateX(-3deg) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) translate3d(0, 0, 0) rotateX(0deg) scale(1);
+  }
+}
+
+@keyframes nexops-welcome-fade-up {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.nexops-welcome-3d-stage {
+  perspective: 1100px;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transform: perspective(1100px) rotateX(var(--welcome-tilt-x, 0deg)) rotateY(var(--welcome-tilt-y, 0deg)) translate3d(0, 0, 0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nexops-welcome-enter {
+  animation: nexops-welcome-fade-up 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+}
+
+.nexops-welcome-letter {
+  display: inline-block;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  animation-name: nexops-welcome-letter-3d;
+  animation-duration: 280ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-fill-mode: both;
+}
+
 .nexops-welcome-3d-blue {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   color: #2563eb;
+  letter-spacing: -0.02em;
+  backface-visibility: hidden;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
   text-shadow:
     0 1px 0 #1d4ed8,
-    0 2px 0 #1e40af,
-    0 3px 0 #1e3a8a,
-    0 6px 14px rgba(37, 99, 235, 0.22);
+    0 2px 0 #1d4ed8,
+    0 3px 0 #1e40af,
+    0 4px 0 #1e3a8a,
+    0 5px 0 #172554,
+    0 10px 22px rgba(37, 99, 235, 0.24);
+}
+
+.nexops-welcome-3d-blue:hover {
+  transform: perspective(900px) translate3d(0, -3px, 14px) rotateX(4deg);
 }
 
 .nexops-welcome-3d-name {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.26em;
+  row-gap: 0.08em;
   color: #0f172a;
+  letter-spacing: -0.015em;
+  backface-visibility: hidden;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
   text-shadow:
-    0 1px 0 #cbd5e1,
-    0 2px 0 #94a3b8,
-    0 5px 12px rgba(15, 23, 42, 0.14);
+    0 1px 0 #e2e8f0,
+    0 2px 0 #cbd5e1,
+    0 3px 0 #94a3b8,
+    0 4px 0 #64748b,
+    0 9px 18px rgba(15, 23, 42, 0.16);
+}
+
+.nexops-welcome-3d-name:hover {
+  transform: perspective(900px) translate3d(0, -2px, 10px) rotateX(3deg);
 }
 
 @media print {

@@ -979,7 +979,7 @@ export function UserSettingsView({
                           `Typography updated to ${font.label}`,
                         )
                       }
-                      className={`flex min-w-0 items-start justify-between gap-2 rounded-xl border p-3 text-left transition-all ${
+                      className={`flex min-w-0 items-start justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
                         active
                           ? 'border-indigo-600 bg-indigo-50/75 ring-1 ring-indigo-600 dark:border-indigo-500 dark:bg-indigo-950/50 dark:ring-indigo-500'
                           : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:bg-slate-800'
@@ -1160,7 +1160,7 @@ export function UserSettingsView({
 
               <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                 <div
-                  className={`h-full rounded-full transition-all duration-300 ${
+                  className={`h-full rounded-full transition-[width] duration-300 ${
                     storageStats.usedPercent >= 90
                       ? 'bg-rose-600'
                       : storageStats.usedPercent >= 70
@@ -1210,7 +1210,7 @@ export function UserSettingsView({
                     </div>
                     <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                       <div
-                        className="h-full rounded-full bg-[#0F172A] transition-all duration-300 dark:bg-indigo-500"
+                        className="h-full rounded-full bg-[#0F172A] transition-[width] duration-300 dark:bg-indigo-500"
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>

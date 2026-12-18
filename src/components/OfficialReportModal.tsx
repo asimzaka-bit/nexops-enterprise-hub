@@ -664,7 +664,7 @@ export function OfficialReportModal({
 
   return (
     <div
-      className="print-report-overlay official-report-print-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/80"
+      className="print-report-overlay official-report-print-root fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-2.5 sm:p-4 dark:bg-slate-950/80"
       role="dialog"
       aria-modal="true"
       aria-labelledby="official-report-heading"

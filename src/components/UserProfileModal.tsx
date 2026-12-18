@@ -298,7 +298,7 @@ export function UserProfileModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2.5 backdrop-blur-xs sm:p-4 dark:bg-slate-950/75"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2.5 sm:p-4 dark:bg-slate-950/80"
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
