@@ -56,7 +56,7 @@ const MODULE_OPTIONS: {
   { section: 'meetings', label: 'Meetings & MoM' },
   { section: 'calendar', label: 'Calendar' },
   { section: 'holiday_calendar', label: 'Holiday Calendar' },
-  { section: 'our_people', label: 'Our People' },
+  { section: 'our_people', label: 'Our Employee' },
   { section: 'trips', label: 'Trip Request' },
   { section: 'mailchat', label: 'Mail & Chat' },
   { section: 'focus_mode', label: 'Focus Mode & Snooze' },

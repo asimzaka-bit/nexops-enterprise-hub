@@ -11212,7 +11212,7 @@ export default function App() {
 
         {/* Main Content Shell */}
         <div
-          className={`flex min-h-screen w-full min-w-0 max-w-full flex-col transition-[padding] duration-200 ease-out ${
+          className={`nexops-main-print-shell flex min-h-screen w-full min-w-0 max-w-full flex-col transition-[padding] duration-200 ease-out ${
             sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64'
           }`}
         >

@@ -294,7 +294,7 @@ export function Sidebar({
     },
     {
       id: 'our_people',
-      label: 'Our People',
+      label: 'Our Employee',
       icon: Users,
     },
     {
@@ -698,7 +698,7 @@ export function Sidebar({
       {/* Desktop Fixed Collapsible Sidebar (>= 1024px) */}
       {showDesktopFixedSidebar && (
         <aside
-          className={`gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r transition-[width] duration-200 ease-out ${sidebarTheme.border} ${
+          className={`no-print gpu-accelerated hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:border-r transition-[width] duration-200 ease-out ${sidebarTheme.border} ${
             collapsed ? 'lg:w-20' : 'lg:w-64'
           }`}
         >
@@ -708,7 +708,7 @@ export function Sidebar({
 
       {/* Mobile & Tablet Slide-Over Drawer (< 1024px) */}
       {showDrawerMode && mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
+        <div className="no-print fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true">
           <div
             className="fixed inset-0 bg-slate-900/65 transition-opacity"
             onClick={onCloseMobile}

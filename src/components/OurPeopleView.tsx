@@ -754,7 +754,7 @@ export function OurPeopleView({
 
       {/* Top Header & Mode Switcher + Export to Excel */}
       <section
-        aria-label="Our People and Employee Data Header"
+        aria-label="Our Employee and Employee Data Header"
         className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white px-4 py-4 dark:border-slate-800 dark:bg-slate-900 sm:px-6 sm:py-5 lg:flex-row lg:items-center"
       >
         <div className="flex min-w-0 items-center gap-3.5">
@@ -859,7 +859,7 @@ export function OurPeopleView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search hierarchy name, role, or department..."
-                aria-label="Search Our People hierarchy"
+                aria-label="Search Our Employee hierarchy"
                 className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-8 pl-9 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500"
               />
               {searchQuery && (

@@ -244,8 +244,8 @@ const SECTION_TITLES: Record<
     subtitle: 'NexOps 2026 official corporate holidays, day counts & observance notes',
   },
   our_people: {
-    title: 'Our People',
-    compactTitle: 'Our People',
+    title: 'Our Employee',
+    compactTitle: 'Our Employee',
     subtitle: 'Employee directory, reporting hierarchy & team profiles',
   },
   trips: {
@@ -1664,7 +1664,7 @@ export function TopBar({
     <>
     <header
       ref={headerRef}
-      className="gpu-accelerated sticky top-0 z-40 w-full max-w-full border-b border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900"
+      className="no-print gpu-accelerated sticky top-0 z-40 w-full max-w-full border-b border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-slate-800 dark:bg-slate-900"
     >
       <div className="mx-auto flex h-16 w-full min-w-0 max-w-[1680px] items-center justify-between gap-2 px-2.5 sm:gap-3 sm:px-5 lg:px-6 2xl:px-8">
         {/* Left: Mobile/Tablet Menu + Clean Active Module / Workspace Title (Never user name/initial) */}

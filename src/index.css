@@ -484,6 +484,7 @@ html[data-density='comfortable'] main table td {
   #root,
   html.dark #root {
     --nexops-text-scale: 1 !important;
+    color-scheme: light !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     background-image: none !important;
@@ -495,14 +496,194 @@ html[data-density='comfortable'] main table td {
     margin: 0 !important;
     padding: 0 !important;
     overflow: visible !important;
-    font-size: 14px !important;
+    font-size: 13px !important;
     line-height: 1.45 !important;
+    -webkit-print-color-adjust: economy !important;
+    print-color-adjust: economy !important;
+  }
+
+  * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    scrollbar-width: none !important;
+  }
+
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+
+  .no-print,
+  header.sticky,
+  aside[class*='lg:fixed'],
+  .fixed.bottom-2\.5.right-2\.5,
+  .fixed.bottom-6.right-6,
+  .fixed[aria-live='polite'] {
+    display: none !important;
+  }
+
+  /* Clear left sidebar offset & ensure full printable width */
+  .nexops-workspace-shell,
+  html.dark .nexops-workspace-shell,
+  .nexops-main-print-shell,
+  html.dark .nexops-main-print-shell,
+  main,
+  html.dark main {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    background-image: none !important;
+    color: #0f172a !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  /* Force off-screen virtualized sections, cards, and rows to render completely on print */
+  .nexops-cv-card,
+  .nexops-cv-row,
+  .nexops-cv-section {
+    content-visibility: visible !important;
+    contain-intrinsic-size: auto !important;
+    contain: none !important;
+  }
+
+  /* Override Dark / Black Mode & Corporate Theme surfaces to crisp #FFFFFF with subtle borders */
+  html.dark .nexops-workspace-shell :is(
+    div,
+    section,
+    article,
+    aside,
+    header,
+    footer,
+    nav,
+    main,
+    table,
+    thead,
+    tbody,
+    tr,
+    th,
+    td,
+    input,
+    select,
+    textarea,
+    dl,
+    dd,
+    dt,
+    form,
+    button
+  ),
+  html.dark[data-workspace-active='true'][data-corporate-theme] main .rounded-xl.dark\:bg-slate-900.dark\:border-slate-800,
+  html.dark[data-workspace-active='true'][data-corporate-theme] main .rounded-2xl.dark\:bg-slate-900.dark\:border-slate-800,
+  html[data-workspace-active='true'][data-corporate-theme] main .rounded-xl.bg-white.border-slate-200,
+  html[data-workspace-active='true'][data-corporate-theme] main .rounded-2xl.bg-white.border-slate-200 {
+    background-color: #ffffff !important;
+    background-image: none !important;
+    border-color: #cbd5e1 !important;
+    color: #111827 !important;
+  }
+
+  /* Light-mode & dark-mode subtle header tint for tables for crisp scannability */
+  thead,
+  thead tr,
+  thead th,
+  html.dark thead,
+  html.dark thead tr,
+  html.dark thead th {
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  /* Prevent white-on-white or washed-out gray text in Dark / Black mode print output */
+  html.dark :is(
+    h1, h2, h3, h4, h5, h6,
+    p, span, a, li, label, strong, b, small, code,
+    th, td, dt, dd,
+    input, select, textarea, button
+  ) {
+    color: #111827 !important;
+  }
+
+  html.dark :is(h1, h2, h3, h4, h5, h6, th, strong, dt) {
+    color: #0f172a !important;
+  }
+
+  html.dark :is(input, select, textarea) {
+    background-color: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+  }
+
+  /* Preserve readable status hues & brand accents on crisp white print surfaces */
+  .print-color-exact,
+  [role='status'],
+  svg,
+  img {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  .no-print {
-    display: none !important;
+  html.dark [class*='text-emerald-'] {
+    color: #047857 !important;
+  }
+
+  html.dark [class*='text-rose-'],
+  html.dark [class*='text-red-'] {
+    color: #b91c1c !important;
+  }
+
+  html.dark [class*='text-amber-'] {
+    color: #b45309 !important;
+  }
+
+  html.dark [class*='text-indigo-'],
+  html.dark [class*='text-blue-'],
+  html.dark [class*='text-sky-'] {
+    color: #1d4ed8 !important;
+  }
+
+  /* Expand scroll regions so tables and lists print cleanly without clipping */
+  main .overflow-y-auto,
+  main .overflow-x-auto,
+  main .overflow-auto,
+  main .overflow-hidden {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  main table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+  }
+
+  main thead {
+    display: table-header-group !important;
+  }
+
+  main tbody {
+    display: table-row-group !important;
+  }
+
+  /* Clean pagination breaks across headings, rows, and cards */
+  h1, h2, h3, h4 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  tr,
+  article,
+  .print-avoid-break,
+  .nexops-cv-card,
+  .nexops-cv-row {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   html[data-print-target='official-report'] .print-report-overlay:not(.official-report-print-root) {

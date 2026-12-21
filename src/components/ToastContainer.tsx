@@ -26,7 +26,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
 
   return (
     <div
-      className="pointer-events-none fixed top-[72px] right-3 left-3 z-[70] flex flex-col gap-2.5 sm:top-[76px] sm:right-6 sm:left-auto sm:w-full sm:max-w-[360px]"
+      className="no-print pointer-events-none fixed top-[72px] right-3 left-3 z-[70] flex flex-col gap-2.5 sm:top-[76px] sm:right-6 sm:left-auto sm:w-full sm:max-w-[360px]"
       aria-live="polite"
       aria-atomic="true"
     >

@@ -74,7 +74,7 @@ export const WORKSPACE_NAV_SHORTCUTS: ShortcutNavDefinition[] = [
   {
     chordKey: 'e',
     section: 'our_people',
-    label: 'Our People',
+    label: 'Our Employee',
     description: 'Employee directory and reporting hierarchy',
   },
   {
