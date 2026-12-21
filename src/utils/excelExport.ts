@@ -5,6 +5,7 @@ export function exportEmployeesToExcel(
   employees: EnterpriseEmployeeRecord[],
   fileName = 'NexOps_Enterprise_Employees_1150.xlsx',
   scopeLabel?: string,
+  totalUnfilteredCount = 1150,
 ): boolean {
   try {
     let totalSalary = 0;
@@ -25,14 +26,15 @@ export function exportEmployeesToExcel(
     });
 
     const grandTotal = totalSalary + totalBonuses;
+    const isSubset = employees.length < totalUnfilteredCount;
     const resolvedScope =
       scopeLabel ??
-      (employees.length === 1150
-        ? 'Full 1,150-Employee Dataset'
-        : `${employees.length.toLocaleString()} Filtered Employees`);
+      (isSubset
+        ? `${employees.length.toLocaleString()} of ${totalUnfilteredCount.toLocaleString()} Employees (Subset)`
+        : `Full ${employees.length.toLocaleString()}-Employee Dataset`);
 
     rows.push({
-      Name: `TOTAL (${employees.length.toLocaleString()} Employees)`,
+      Name: `TOTAL (${employees.length.toLocaleString()} ${employees.length === 1 ? 'record' : 'records'})`,
       Designation: resolvedScope,
       Department: '',
       Region: 'Salary + Bonus',
@@ -40,6 +42,20 @@ export function exportEmployeesToExcel(
       'Bonuses (PKR)': totalBonuses,
       'Combined Total (PKR)': grandTotal,
     });
+
+    const totalsRowIndex = rows.length;
+
+    if (isSubset) {
+      rows.push({
+        Name: 'NOTE — SUBSET EXPORT',
+        Designation: `Totals above reflect ONLY these ${employees.length.toLocaleString()} of ${totalUnfilteredCount.toLocaleString()} total records.`,
+        Department: '',
+        Region: '',
+        'Salary (PKR)': '',
+        'Bonuses (PKR)': '',
+        'Combined Total (PKR)': '',
+      });
+    }
 
     const worksheet = XLSX.utils.json_to_sheet(rows, {
       header: [
@@ -54,7 +70,7 @@ export function exportEmployeesToExcel(
     });
 
     // Apply native Excel PKR currency formatting to every salary, bonus, and combined total cell (including summary row)
-    for (let r = 1; r <= rows.length; r++) {
+    for (let r = 1; r <= totalsRowIndex; r++) {
       for (const colIdx of [4, 5, 6]) {
         const ref = XLSX.utils.encode_cell({ r, c: colIdx });
         if (worksheet[ref]) {
@@ -64,8 +80,8 @@ export function exportEmployeesToExcel(
     }
 
     worksheet['!cols'] = [
-      { wch: 28 },
-      { wch: 32 },
+      { wch: 30 },
+      { wch: 44 },
       { wch: 26 },
       { wch: 22 },
       { wch: 20 },
@@ -117,6 +133,7 @@ export function exportUnifiedEmployeesToExcel(
   employees: ExecutiveExcelExportRow[],
   fileName = 'NexOps_Executive_All_Employees.xlsx',
   scopeLabel?: string,
+  totalUnfilteredCount?: number,
 ): boolean {
   try {
     let totalSalary = 0;
@@ -159,6 +176,8 @@ export function exportUnifiedEmployeesToExcel(
       };
     });
 
+    const isSubset =
+      typeof totalUnfilteredCount === 'number' && employees.length < totalUnfilteredCount;
     const resolvedScope =
       scopeLabel ?? `Exported Rows (${employees.length.toLocaleString()} Employees)`;
 
@@ -193,8 +212,43 @@ export function exportUnifiedEmployeesToExcel(
       'Delegate Approver': '',
     });
 
+    const totalsRowIndex = rows.length;
+
+    if (isSubset && typeof totalUnfilteredCount === 'number') {
+      rows.push({
+        'Employee ID': 'NOTE',
+        Name: 'Subset Export',
+        Email: `Totals reflect ONLY these ${employees.length.toLocaleString()} of ${totalUnfilteredCount.toLocaleString()} total records.`,
+        Source: '',
+        Designation: '',
+        'Sign-Off Title': '',
+        Department: '',
+        Region: '',
+        'Office Location': '',
+        Role: '',
+        Category: '',
+        Manager: '',
+        'Super Admin': '',
+        Active: '',
+        'Approval Status': '',
+        Outcome: '',
+        'Salary (PKR)': '',
+        'Bonuses (PKR)': '',
+        'Total Compensation (PKR)': '',
+        'Since Date': '',
+        Extension: '',
+        Mobile: '',
+        'Last Active': '',
+        'Reports To': '',
+        'Approved By': '',
+        'Approved At': '',
+        'Out of Office': '',
+        'Delegate Approver': '',
+      });
+    }
+
     const worksheet = XLSX.utils.json_to_sheet(rows);
-    for (let r = 1; r <= rows.length; r++) {
+    for (let r = 1; r <= totalsRowIndex; r++) {
       for (const colIdx of [16, 17, 18]) {
         const ref = XLSX.utils.encode_cell({ r, c: colIdx });
         if (worksheet[ref]) {
@@ -206,7 +260,7 @@ export function exportUnifiedEmployeesToExcel(
     worksheet['!cols'] = [
       { wch: 14 },
       { wch: 24 },
-      { wch: 32 },
+      { wch: 36 },
       { wch: 18 },
       { wch: 28 },
       { wch: 26 },
@@ -237,6 +291,135 @@ export function exportUnifiedEmployeesToExcel(
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, `Executive (${employees.length})`);
     XLSX.writeFile(workbook, fileName);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface PrintableEmployeeExcelRow {
+  employeeCode: string;
+  name: string;
+  designation: string;
+  department: string;
+  region: string;
+  category: string;
+  status: string;
+  salary: number;
+  bonuses: number;
+}
+
+export function exportSelectedEmployeesRangeToExcel(
+  selectedRows: PrintableEmployeeExcelRow[],
+  options: {
+    fileName: string;
+    startRow: number;
+    endRow: number;
+    totalUnfilteredCount: number;
+    rangeLabel: string;
+    subsetNote?: string;
+  },
+): boolean {
+  try {
+    let totalSalaries = 0;
+    let totalBonuses = 0;
+
+    const rows: Record<string, string | number>[] = selectedRows.map((emp, idx) => {
+      totalSalaries += emp.salary;
+      totalBonuses += emp.bonuses;
+      return {
+        '#': options.startRow + idx,
+        Code: emp.employeeCode,
+        'Employee Name': emp.name,
+        Designation: emp.designation,
+        Department: emp.department,
+        Region: emp.region,
+        Category: emp.category,
+        Status: emp.status,
+        'Salary (PKR)': emp.salary,
+        'Bonuses (PKR)': emp.bonuses,
+        'Combined Total (PKR)': emp.salary + emp.bonuses,
+      };
+    });
+
+    const grandTotal = totalSalaries + totalBonuses;
+    const isSubset = selectedRows.length < options.totalUnfilteredCount;
+
+    rows.push({
+      '#': 'TOTAL',
+      Code: `${selectedRows.length.toLocaleString()} rows`,
+      'Employee Name': options.rangeLabel,
+      Designation: isSubset ? 'Selected Subset Totals' : 'Full Dataset Totals',
+      Department: '',
+      Region: '',
+      Category: '',
+      Status: '',
+      'Salary (PKR)': totalSalaries,
+      'Bonuses (PKR)': totalBonuses,
+      'Combined Total (PKR)': grandTotal,
+    });
+
+    const totalsRowIndex = rows.length;
+
+    if (isSubset && options.subsetNote) {
+      rows.push({
+        '#': 'NOTE',
+        Code: 'SUBSET',
+        'Employee Name': options.subsetNote,
+        Designation: '',
+        Department: '',
+        Region: '',
+        Category: '',
+        Status: '',
+        'Salary (PKR)': '',
+        'Bonuses (PKR)': '',
+        'Combined Total (PKR)': '',
+      });
+    }
+
+    const worksheet = XLSX.utils.json_to_sheet(rows, {
+      header: [
+        '#',
+        'Code',
+        'Employee Name',
+        'Designation',
+        'Department',
+        'Region',
+        'Category',
+        'Status',
+        'Salary (PKR)',
+        'Bonuses (PKR)',
+        'Combined Total (PKR)',
+      ],
+    });
+
+    for (let r = 1; r <= totalsRowIndex; r++) {
+      for (const colIdx of [8, 9, 10]) {
+        const ref = XLSX.utils.encode_cell({ r, c: colIdx });
+        if (worksheet[ref]) {
+          worksheet[ref].z = '"PKR "#,##0';
+        }
+      }
+    }
+
+    worksheet['!cols'] = [
+      { wch: 8 },
+      { wch: 14 },
+      { wch: 42 },
+      { wch: 30 },
+      { wch: 24 },
+      { wch: 18 },
+      { wch: 22 },
+      { wch: 12 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 24 },
+    ];
+
+    const sheetTitle = `Rows ${options.startRow}-${options.endRow}`.slice(0, 31);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheetTitle);
+    XLSX.writeFile(workbook, options.fileName);
     return true;
   } catch {
     return false;

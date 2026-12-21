@@ -2266,6 +2266,7 @@ export function OurPeopleView({
         companyName={companyName}
         printedBy={currentUser.name}
         initialRowsPerPage={pageSize}
+        onNotify={onNotify}
       />
     </div>
   );

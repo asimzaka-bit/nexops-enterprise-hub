@@ -1026,6 +1026,18 @@ html[data-density='comfortable'] main table td {
     max-width: 100% !important;
   }
 
+  #employees-selected-print-sheet tfoot td,
+  #projects-employees-print-sheet tfoot td,
+  tfoot td,
+  html.dark tfoot td {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-top: 2px solid #0f172a !important;
+    border-color: #0f172a !important;
+    font-weight: 700 !important;
+  }
+
   .employees-totals-summary,
   html.dark .employees-totals-summary,
   #employees-selected-print-sheet .employees-totals-summary,

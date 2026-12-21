@@ -271,6 +271,7 @@ export function ExecutiveEmployeesSection({
       filteredEmployees,
       `NexOps_Executive_Employees_${filteredEmployees.length}.xlsx`,
       scopeLabel,
+      summary.totalCount,
     );
     if (ok) {
       onNotify?.(
@@ -1213,6 +1214,7 @@ export function ExecutiveEmployeesSection({
         sectionLabel="Our Employee"
         printedBy={currentUser.name}
         initialRowsPerPage={pageSize}
+        onNotify={onNotify ? (title, msg, type) => onNotify(title, msg, type) : undefined}
       />
     </section>
   );
