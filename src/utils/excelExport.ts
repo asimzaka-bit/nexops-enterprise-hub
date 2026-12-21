@@ -347,9 +347,11 @@ export function exportSelectedEmployeesRangeToExcel(
 
     rows.push({
       '#': 'TOTAL',
-      Code: `${selectedRows.length.toLocaleString()} rows`,
-      'Employee Name': options.rangeLabel,
-      Designation: isSubset ? 'Selected Subset Totals' : 'Full Dataset Totals',
+      Code: '',
+      'Employee Name': isSubset
+        ? `Employees ${options.startRow.toLocaleString()}–${options.endRow.toLocaleString()}`
+        : `All ${selectedRows.length.toLocaleString()} Employees`,
+      Designation: '',
       Department: '',
       Region: '',
       Category: '',
@@ -360,22 +362,6 @@ export function exportSelectedEmployeesRangeToExcel(
     });
 
     const totalsRowIndex = rows.length;
-
-    if (isSubset && options.subsetNote) {
-      rows.push({
-        '#': 'NOTE',
-        Code: 'SUBSET',
-        'Employee Name': options.subsetNote,
-        Designation: '',
-        Department: '',
-        Region: '',
-        Category: '',
-        Status: '',
-        'Salary (PKR)': '',
-        'Bonuses (PKR)': '',
-        'Combined Total (PKR)': '',
-      });
-    }
 
     const worksheet = XLSX.utils.json_to_sheet(rows, {
       header: [

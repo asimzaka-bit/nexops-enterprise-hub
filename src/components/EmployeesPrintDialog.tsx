@@ -735,14 +735,13 @@ export function EmployeesPrintDialog({
                 ))}
               </tbody>
               {chunkIdx === pageChunks.length - 1 && (
-                <tfoot>
-                  <tr className="bg-slate-100 font-bold text-[#0F172A]">
+                <tfoot className="print-avoid-break">
+                  <tr className="bg-white font-bold text-[#0F172A]">
                     <td
                       colSpan={8}
                       className="border-t-2 border-r border-b border-l border-[#0F172A] px-2 py-1.5 text-right text-[10px] font-bold text-[#0F172A]"
                     >
-                      {selectedTotals.rangeLabel} — Combined Total: PKR{' '}
-                      {selectedTotals.grandTotal.toLocaleString()}
+                      Total
                     </td>
                     <td className="border-t-2 border-r border-b border-[#0F172A] px-1.5 py-1.5 text-right font-mono text-[10px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
                       PKR {selectedTotals.totalSalaries.toLocaleString()}
@@ -751,66 +750,23 @@ export function EmployeesPrintDialog({
                       PKR {selectedTotals.totalBonuses.toLocaleString()}
                     </td>
                   </tr>
+                  <tr className="bg-white font-bold text-[#0F172A]">
+                    <td
+                      colSpan={8}
+                      className="border-r border-b border-l border-[#0F172A] px-2 py-1.5 text-right text-[10px] font-bold text-[#0F172A]"
+                    >
+                      Combined Total (Salary + Bonus)
+                    </td>
+                    <td
+                      colSpan={2}
+                      className="border-r border-b border-[#0F172A] px-1.5 py-1.5 text-right font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]"
+                    >
+                      PKR {selectedTotals.grandTotal.toLocaleString()}
+                    </td>
+                  </tr>
                 </tfoot>
               )}
             </table>
-
-            {chunkIdx === pageChunks.length - 1 && (
-              <section
-                aria-label="Printed employee compensation totals"
-                className="employees-totals-summary print-avoid-break mt-3 border-2 border-[#0F172A] bg-white px-3 py-2.5 text-[#0F172A]"
-              >
-                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-300 pb-1">
-                  <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#0F172A]">
-                    {selectedTotals.rangeLabel}
-                  </h2>
-                  <span className="text-[10px] font-semibold text-[#111827]">
-                    {selectedTotals.isFullUnfilteredDataset
-                      ? 'Full dataset'
-                      : `Printed range: Employees ${selection.startRow.toLocaleString()}–${selection.endRow.toLocaleString()} of ${totalUnfilteredCount.toLocaleString()}`}
-                  </span>
-                </div>
-                <dl className="grid grid-cols-4 gap-2 text-[10.5px]">
-                  <div className="border border-slate-300 bg-white px-2 py-1.5">
-                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Employees
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                      {selectedTotals.count.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-slate-300 bg-white px-2 py-1.5">
-                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Salaries (PKR)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                      PKR {selectedTotals.totalSalaries.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-slate-300 bg-white px-2 py-1.5">
-                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Bonuses (PKR)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                      PKR {selectedTotals.totalBonuses.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-[#0F172A] bg-white px-2 py-1.5">
-                    <dt className="text-[9px] font-bold uppercase tracking-wide text-[#0F172A]">
-                      Combined Total (PKR)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                      PKR {selectedTotals.grandTotal.toLocaleString()}
-                    </dd>
-                  </div>
-                </dl>
-                {selectedTotals.subsetNote && (
-                  <p className="mt-2 border-t border-slate-300 pt-1.5 text-[9.5px] font-semibold text-[#111827]">
-                    Note: {selectedTotals.subsetNote}
-                  </p>
-                )}
-              </section>
-            )}
           </section>
         ))}
       </div>
