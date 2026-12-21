@@ -690,6 +690,126 @@ html[data-density='comfortable'] main table td {
     display: none !important;
   }
 
+  html[data-print-target='projects-employees-report'] .nexops-workspace-shell,
+  html[data-print-target='projects-employees-report'] .print-report-overlay:not(.projects-employees-print-root) {
+    display: none !important;
+  }
+
+  html[data-print-target='projects-employees-report'] .projects-employees-print-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  #projects-employees-print-sheet {
+    box-sizing: border-box !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    overflow: visible !important;
+  }
+
+  #projects-employees-print-sheet table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+  }
+
+  #projects-employees-print-sheet thead {
+    display: table-header-group !important;
+  }
+
+  #projects-employees-print-sheet tbody {
+    display: table-row-group !important;
+  }
+
+  #projects-employees-print-sheet tr,
+  #projects-employees-print-sheet article {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  #projects-employees-print-sheet th,
+  #projects-employees-print-sheet td {
+    border-color: #cbd5e1 !important;
+    color: #111827 !important;
+    background-color: #ffffff !important;
+  }
+
+  #projects-employees-print-sheet thead th {
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+
+  #projects-employees-print-sheet .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  html[data-print-target='employees-selected-report'] .nexops-workspace-shell,
+  html[data-print-target='employees-selected-report'] .print-report-overlay {
+    display: none !important;
+  }
+
+  html[data-print-target='employees-selected-report'] .employees-selected-print-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #employees-selected-print-sheet .employees-print-page {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #employees-selected-print-sheet .employees-print-page-break {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
+
+  #employees-selected-print-sheet table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+  }
+
+  #employees-selected-print-sheet thead {
+    display: table-header-group !important;
+  }
+
+  #employees-selected-print-sheet tbody {
+    display: table-row-group !important;
+  }
+
+  #employees-selected-print-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  #employees-selected-print-sheet th,
+  #employees-selected-print-sheet td {
+    border-color: #cbd5e1 !important;
+    color: #111827 !important;
+    background-color: #ffffff !important;
+  }
+
+  #employees-selected-print-sheet thead th {
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+  }
+
   .print-report-overlay {
     position: static !important;
     inset: auto !important;

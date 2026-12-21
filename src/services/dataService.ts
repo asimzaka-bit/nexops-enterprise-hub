@@ -5757,6 +5757,48 @@ export const dataService = {
       }
     },
 
+    async loadUserThemeMetadata(expectedUserId: string): Promise<{
+      themeMode?: 'light' | 'dark' | 'system';
+      corporateTheme?: string;
+    } | null> {
+      if (!supabase || !expectedUserId) return null;
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (error || !data?.user || data.user.id !== expectedUserId) return null;
+        const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
+        const rawMode = meta.nexops_theme_mode;
+        const themeMode =
+          rawMode === 'light' || rawMode === 'dark' || rawMode === 'system'
+            ? rawMode
+            : undefined;
+        const corporateTheme =
+          typeof meta.nexops_corporate_theme === 'string'
+            ? meta.nexops_corporate_theme
+            : undefined;
+        return { themeMode, corporateTheme };
+      } catch {
+        return null;
+      }
+    },
+
+    async saveUserThemeMetadata(
+      expectedUserId: string,
+      patch: { themeMode?: 'light' | 'dark' | 'system'; corporateTheme?: string },
+    ): Promise<void> {
+      if (!supabase || !expectedUserId) return;
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (error || !data?.user || data.user.id !== expectedUserId) return;
+        const nextMeta: Record<string, string> = {};
+        if (patch.themeMode) nextMeta.nexops_theme_mode = patch.themeMode;
+        if (patch.corporateTheme) nextMeta.nexops_corporate_theme = patch.corporateTheme;
+        if (Object.keys(nextMeta).length === 0) return;
+        await supabase.auth.updateUser({ data: nextMeta });
+      } catch {
+        // Ignore remote profile sync failures; per-user localStorage remains isolated
+      }
+    },
+
     async updateUserIdentity(
       currentMember: TeamMember,
       department: Department,

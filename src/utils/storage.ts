@@ -43,6 +43,7 @@ import {
   TeamPoll,
   TemperatureUnit,
   TextScaleOption,
+  ThemePreference,
   TripRequest,
   TripStatus,
   TripType,
@@ -1636,11 +1637,134 @@ export function buildChannelRoomId(channelName: string): string {
   return `channel:${channelName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 }
 
-const USER_PREFS_STORAGE_PREFIX = 'nexops_user_preferences_v1';
+const USER_PREFS_STORAGE_PREFIX = 'nexops_user_preferences_';
+const THEME_PREF_STORAGE_PREFIX = 'nexops_theme_';
+const LEGACY_GLOBAL_THEME_KEYS = [
+  'nexops_theme_preference_v2',
+  'nexops_theme_v1',
+  'nexops_user_preferences_v1:default',
+] as const;
 
-function getUserPreferencesStorageKey(email?: string | null): string {
-  const clean = (email ?? '').trim().toLowerCase();
-  return clean ? `${USER_PREFS_STORAGE_PREFIX}:${clean}` : `${USER_PREFS_STORAGE_PREFIX}:default`;
+export function resolveUserThemeScopeId(
+  identity?:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null,
+): string | null {
+  if (!identity) return null;
+  const rawPrimary =
+    typeof identity === 'string'
+      ? identity.trim()
+      : (() => {
+          const uid = (identity.userId ?? '').trim();
+          if (uid && uid.toLowerCase() !== 'unauthenticated') return uid;
+          const empId = (identity.employeeId ?? '').trim();
+          if (empId) return empId;
+          return (identity.email ?? '').trim();
+        })();
+  if (!rawPrimary || rawPrimary.toLowerCase() === 'unauthenticated') return null;
+  return rawPrimary.toLowerCase().replace(/[^a-z0-9@._-]+/g, '_');
+}
+
+function getUserPreferencesStorageKey(
+  scope?:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null,
+): string | null {
+  const scopeId = resolveUserThemeScopeId(scope);
+  return scopeId ? `${USER_PREFS_STORAGE_PREFIX}${scopeId}` : null;
+}
+
+export function getThemePreferenceStorageKey(
+  scope?:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null,
+): string | null {
+  const scopeId = resolveUserThemeScopeId(scope);
+  return scopeId ? `${THEME_PREF_STORAGE_PREFIX}${scopeId}` : null;
+}
+
+export function clearLegacyGlobalThemeKeys(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    for (const key of LEGACY_GLOBAL_THEME_KEYS) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function resetDomThemeToLight(): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.remove('dark');
+  root.dataset.workspaceActive = 'false';
+  root.dataset.corporateTheme = DEFAULT_USER_PREFERENCES.corporateTheme;
+  root.dataset.density = DEFAULT_USER_PREFERENCES.density;
+  root.style.setProperty('--nexops-font-family', resolveFontFamilyCss(DEFAULT_USER_PREFERENCES.fontStyle));
+  root.style.setProperty('--nexops-text-scale', resolveTextScaleValue(DEFAULT_USER_PREFERENCES.textScale));
+}
+
+export function loadUserThemePreference(
+  scope?:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null,
+): ThemePreference {
+  if (typeof window === 'undefined') return 'light';
+  const key = getThemePreferenceStorageKey(scope);
+  if (!key) return 'light';
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === 'light' || saved === 'dark' || saved === 'system') {
+      return saved;
+    }
+    return 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function saveUserThemePreference(
+  scope:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null
+    | undefined,
+  preference: ThemePreference,
+): void {
+  if (typeof window === 'undefined') return;
+  const key = getThemePreferenceStorageKey(scope);
+  if (!key) return;
+  try {
+    clearLegacyGlobalThemeKeys();
+    localStorage.setItem(key, preference);
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 export type CorporateThemeFilterCategory =
@@ -1845,10 +1969,21 @@ export function normalizeUserPreferences(raw: unknown): UserPreferences {
   };
 }
 
-export function loadUserPreferences(email?: string | null): UserPreferences {
+export function loadUserPreferences(
+  scope?:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null,
+): UserPreferences {
   if (typeof window === 'undefined') return { ...DEFAULT_USER_PREFERENCES };
+  const key = getUserPreferencesStorageKey(scope);
+  if (!key) return { ...DEFAULT_USER_PREFERENCES };
   try {
-    const raw = localStorage.getItem(getUserPreferencesStorageKey(email));
+    const raw = localStorage.getItem(key);
     if (!raw) return { ...DEFAULT_USER_PREFERENCES };
     return normalizeUserPreferences(JSON.parse(raw));
   } catch {
@@ -1856,10 +1991,23 @@ export function loadUserPreferences(email?: string | null): UserPreferences {
   }
 }
 
-export function saveUserPreferences(email: string | null | undefined, prefs: UserPreferences): void {
+export function saveUserPreferences(
+  scope:
+    | {
+        userId?: string | null;
+        employeeId?: string | null;
+        email?: string | null;
+      }
+    | string
+    | null
+    | undefined,
+  prefs: UserPreferences,
+): void {
   if (typeof window === 'undefined') return;
+  const key = getUserPreferencesStorageKey(scope);
+  if (!key) return;
   try {
-    localStorage.setItem(getUserPreferencesStorageKey(email), JSON.stringify(prefs));
+    localStorage.setItem(key, JSON.stringify(prefs));
   } catch {
     // Ignore storage quota errors
   }

@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   Filter,
   LayoutGrid,
+  Printer,
   RotateCcw,
   Search,
   Table2,
@@ -24,6 +25,7 @@ import {
   UnifiedExecutiveEmployee,
 } from '../utils/executiveEmployees';
 import { copyTextToClipboard, formatCurrency } from '../utils/storage';
+import { EmployeesPrintDialog, type PrintableEmployeeRow } from './EmployeesPrintDialog';
 import { UserAvatar } from './UserAvatar';
 
 interface ExecutiveEmployeesSectionProps {
@@ -80,6 +82,7 @@ export function ExecutiveEmployeesSection({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [inspectedEmployee, setInspectedEmployee] =
     useState<UnifiedExecutiveEmployee | null>(null);
+  const [printDialogOpen, setPrintDialogOpen] = useState(false);
 
   const unifiedEmployees = useMemo(
     () =>
@@ -204,6 +207,35 @@ export function ExecutiveEmployeesSection({
     return filteredEmployees.slice(start, start + pageSize);
   }, [filteredEmployees, safePage, pageSize]);
 
+  const printableEmployeeRows = useMemo<PrintableEmployeeRow[]>(
+    () =>
+      filteredEmployees.map((emp) => ({
+        id: `${emp.source}-${emp.id}`,
+        employeeCode: emp.employeeCode,
+        name: emp.name,
+        designation: emp.designation,
+        department: emp.department,
+        region: emp.region,
+        category: emp.isManager ? `${emp.staffCategory} (Mgr)` : emp.staffCategory,
+        status: emp.approvalOutcome,
+        salary: emp.salary,
+        bonuses: emp.bonuses,
+      })),
+    [filteredEmployees],
+  );
+
+  const activeFiltersSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (sourceFilter === 'workspace') parts.push('Test & Workspace');
+    else if (sourceFilter === 'enterprise') parts.push('Enterprise Dataset');
+    if (departmentFilter !== 'All') parts.push(`Dept: ${departmentFilter}`);
+    if (regionFilter !== 'All') parts.push(`Region: ${regionFilter}`);
+    if (roleFilter !== 'All') parts.push(`Role: ${roleFilter}`);
+    if (statusFilter !== 'All') parts.push(`Status: ${statusFilter}`);
+    if (searchQuery.trim()) parts.push(`Search: "${searchQuery.trim()}"`);
+    return parts.length > 0 ? parts.join(' · ') : 'All employees (no filters)';
+  }, [sourceFilter, departmentFilter, regionFilter, roleFilter, statusFilter, searchQuery]);
+
   const handleChangePage = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(totalPages, nextPage));
     setCurrentPage(clamped);
@@ -324,6 +356,16 @@ export function ExecutiveEmployeesSection({
               <span>Compact Table</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setPrintDialogOpen(true)}
+            aria-label="Print Executive Employees with page selection"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Print</span>
+          </button>
 
           <button
             type="button"
@@ -1104,6 +1146,16 @@ export function ExecutiveEmployeesSection({
           </div>
         </div>
       )}
+      <EmployeesPrintDialog
+        open={printDialogOpen}
+        onClose={() => setPrintDialogOpen(false)}
+        employees={printableEmployeeRows}
+        activeFiltersSummary={activeFiltersSummary}
+        totalUnfilteredCount={unifiedEmployees.length}
+        sectionLabel="Our Employee"
+        printedBy={currentUser.name}
+        initialRowsPerPage={pageSize}
+      />
     </section>
   );
 }

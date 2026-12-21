@@ -261,6 +261,94 @@ const PREVIEW_STYLE_MAP: Record<
   },
 };
 
+const PALETTE_ACTION_STYLES: Record<
+  CorporateThemeCombo,
+  {
+    solidButton: string;
+    activeBadge: string;
+    activeDot: string;
+    previewBadge: string;
+    previewButton: string;
+    cardActiveRing: string;
+    cardPreviewRing: string;
+    sampleHoverBorder: string;
+    iconAccent: string;
+  }
+> = {
+  executive_navy: {
+    solidButton:
+      'bg-[#0F172A] text-white hover:bg-[#1E293B] focus-visible:outline-[#0F172A] dark:bg-[#1E3A8A] dark:text-white dark:hover:bg-[#1D4ED8] dark:focus-visible:outline-sky-400',
+    activeBadge:
+      'border-[#BFDBFE] bg-[#EFF6FF] text-[#0F172A] dark:border-sky-700/80 dark:bg-sky-950/70 dark:text-sky-200',
+    activeDot: 'bg-[#0F172A] dark:bg-sky-400',
+    previewBadge:
+      'border-[#93C5FD] bg-[#EFF6FF] text-[#1E3A8A] dark:border-sky-700/70 dark:bg-sky-950/60 dark:text-sky-200',
+    previewButton:
+      'border-[#93C5FD] bg-[#EFF6FF] text-[#0F172A] dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200',
+    cardActiveRing:
+      'border-[#0F172A] ring-1 ring-[#0F172A]/25 dark:border-sky-400 dark:ring-sky-400/35',
+    cardPreviewRing:
+      'border-[#1E3A8A]/70 ring-1 ring-[#1E3A8A]/20 dark:border-sky-500/80 dark:ring-sky-500/30',
+    sampleHoverBorder:
+      'hover:border-[#1E3A8A]/70 focus-visible:outline-[#1E3A8A] dark:hover:border-sky-400/70 dark:focus-visible:outline-sky-400',
+    iconAccent: 'text-[#1E3A8A] dark:text-sky-400',
+  },
+  corporate_charcoal: {
+    solidButton:
+      'bg-[#2B547E] text-white hover:bg-[#1F3F60] focus-visible:outline-[#2B547E] dark:bg-[#3B6E9C] dark:text-white dark:hover:bg-[#2B547E] dark:focus-visible:outline-[#60A5FA]',
+    activeBadge:
+      'border-[#B3C8DE] bg-[#EEF4FA] text-[#1F3F60] dark:border-[#4A7FB0] dark:bg-[#182635] dark:text-[#BAE6FD]',
+    activeDot: 'bg-[#2B547E] dark:bg-[#60A5FA]',
+    previewBadge:
+      'border-[#B3C8DE] bg-[#EEF4FA] text-[#2B547E] dark:border-[#4A7FB0]/80 dark:bg-[#182635]/80 dark:text-[#BAE6FD]',
+    previewButton:
+      'border-[#93B4D4] bg-[#EEF4FA] text-[#1F3F60] dark:border-[#4A7FB0] dark:bg-[#182635] dark:text-[#BAE6FD]',
+    cardActiveRing:
+      'border-[#2B547E] ring-1 ring-[#2B547E]/25 dark:border-[#60A5FA] dark:ring-[#60A5FA]/35',
+    cardPreviewRing:
+      'border-[#3B6E9C]/75 ring-1 ring-[#3B6E9C]/25 dark:border-[#60A5FA]/75 dark:ring-[#60A5FA]/30',
+    sampleHoverBorder:
+      'hover:border-[#3B6E9C] focus-visible:outline-[#2B547E] dark:hover:border-[#60A5FA] dark:focus-visible:outline-[#60A5FA]',
+    iconAccent: 'text-[#2B547E] dark:text-[#60A5FA]',
+  },
+  boardroom_indigo: {
+    solidButton:
+      'bg-[#3730A3] text-white hover:bg-[#312E81] focus-visible:outline-[#3730A3] dark:bg-[#4338CA] dark:text-white dark:hover:bg-[#4F46E5] dark:focus-visible:outline-indigo-400',
+    activeBadge:
+      'border-[#C7D2FE] bg-[#EEF2FF] text-[#312E81] dark:border-indigo-700/80 dark:bg-indigo-950/70 dark:text-indigo-200',
+    activeDot: 'bg-[#3730A3] dark:bg-indigo-400',
+    previewBadge:
+      'border-[#C7D2FE] bg-[#EEF2FF] text-[#3730A3] dark:border-indigo-700/80 dark:bg-indigo-950/60 dark:text-indigo-200',
+    previewButton:
+      'border-[#A5B4FC] bg-[#EEF2FF] text-[#312E81] dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-200',
+    cardActiveRing:
+      'border-[#3730A3] ring-1 ring-[#3730A3]/25 dark:border-indigo-400 dark:ring-indigo-400/35',
+    cardPreviewRing:
+      'border-[#4338CA]/75 ring-1 ring-[#4338CA]/25 dark:border-indigo-500/80 dark:ring-indigo-500/30',
+    sampleHoverBorder:
+      'hover:border-[#4338CA] focus-visible:outline-[#3730A3] dark:hover:border-indigo-400 dark:focus-visible:outline-indigo-400',
+    iconAccent: 'text-[#3730A3] dark:text-indigo-400',
+  },
+  enterprise_forest: {
+    solidButton:
+      'bg-[#1F5C4E] text-white hover:bg-[#16453A] focus-visible:outline-[#1F5C4E] dark:bg-[#1F5C4E] dark:text-white dark:hover:bg-[#26705F] dark:focus-visible:outline-emerald-400',
+    activeBadge:
+      'border-[#A7D3C7] bg-[#ECF5F2] text-[#154238] dark:border-emerald-700/80 dark:bg-emerald-950/70 dark:text-emerald-200',
+    activeDot: 'bg-[#1F5C4E] dark:bg-emerald-400',
+    previewBadge:
+      'border-[#A7D3C7] bg-[#ECF5F2] text-[#1F5C4E] dark:border-emerald-700/80 dark:bg-emerald-950/60 dark:text-emerald-200',
+    previewButton:
+      'border-[#8FC6B7] bg-[#ECF5F2] text-[#154238] dark:border-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-200',
+    cardActiveRing:
+      'border-[#1F5C4E] ring-1 ring-[#1F5C4E]/25 dark:border-emerald-400 dark:ring-emerald-400/35',
+    cardPreviewRing:
+      'border-[#1F5C4E]/75 ring-1 ring-[#1F5C4E]/20 dark:border-emerald-500/80 dark:ring-emerald-500/30',
+    sampleHoverBorder:
+      'hover:border-[#1F5C4E] focus-visible:outline-[#1F5C4E] dark:hover:border-emerald-400 dark:focus-visible:outline-emerald-400',
+    iconAccent: 'text-[#1F5C4E] dark:text-emerald-400',
+  },
+};
+
 export function ThemesIdentityPanel({
   currentUser,
   activeRole,
@@ -378,8 +466,12 @@ export function ThemesIdentityPanel({
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 sm:text-lg">
                   Workspace Appearance
                 </h2>
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-bold ${PALETTE_ACTION_STYLES[activeCorporateTheme].activeBadge}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${PALETTE_ACTION_STYLES[activeCorporateTheme].activeDot}`}
+                  />
                   <span>Active: {activeComboMeta.name}</span>
                 </span>
               </div>
@@ -552,7 +644,9 @@ export function ThemesIdentityPanel({
                 </div>
 
                 {studioDraftCombo.id === activeCorporateTheme ? (
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold tracking-wide text-emerald-700 uppercase dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-bold tracking-wide uppercase ${PALETTE_ACTION_STYLES[studioDraftCombo.id].activeBadge}`}
+                  >
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Active Palette</span>
                   </span>
@@ -560,7 +654,7 @@ export function ThemesIdentityPanel({
                   <button
                     type="button"
                     onClick={() => handleApplyCombo(studioDraftCombo.id, studioDraftCombo.shortLabel)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${PALETTE_ACTION_STYLES[studioDraftCombo.id].solidButton}`}
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Apply Theme</span>
@@ -583,7 +677,7 @@ export function ThemesIdentityPanel({
                       }}
                       className={`nexops-theme-preview-card flex min-w-0 flex-col rounded-xl border p-3 text-left transition-[border-color,background-color] ${
                         isDraft
-                          ? 'border-[#0F172A] bg-slate-50/90 ring-1 ring-[#0F172A]/25 dark:border-indigo-400 dark:bg-indigo-950/35 dark:ring-indigo-400/35'
+                          ? `${PALETTE_ACTION_STYLES[combo.id].cardActiveRing} bg-slate-50/90 dark:bg-slate-900/90`
                           : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700'
                       }`}
                     >
@@ -592,7 +686,9 @@ export function ThemesIdentityPanel({
                           {combo.name}
                         </span>
                         {isApplied && (
-                          <span className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-700 uppercase dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                          <span
+                            className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase ${PALETTE_ACTION_STYLES[combo.id].activeBadge}`}
+                          >
                             APPLIED
                           </span>
                         )}
@@ -659,11 +755,7 @@ export function ThemesIdentityPanel({
                   <button
                     type="button"
                     onClick={() => handleApplyCombo(studioDraftCombo.id, studioDraftCombo.shortLabel)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
-                      studioDraftCombo.id === activeCorporateTheme
-                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                        : 'bg-[#0F172A] text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700'
-                    }`}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${PALETTE_ACTION_STYLES[studioDraftCombo.id].solidButton}`}
                   >
                     {studioDraftCombo.id === activeCorporateTheme ? (
                       <>
@@ -710,15 +802,16 @@ export function ThemesIdentityPanel({
                 const isActive = activeCorporateTheme === combo.id;
                 const isPreviewing = previewThemeId === combo.id;
                 const miniCardClass = isDarkMode ? combo.cardDarkClass : combo.cardLightClass;
+                const cardTokens = PALETTE_ACTION_STYLES[combo.id];
 
                 return (
                   <article
                     key={card.uid}
                     className={`nexops-theme-preview-card flex min-w-0 flex-col justify-between overflow-hidden rounded-xl border transition-[border-color,box-shadow] ${
                       isActive
-                        ? 'border-[#0F172A] bg-white shadow-sm ring-1 ring-[#0F172A]/25 dark:border-indigo-400 dark:bg-slate-900 dark:ring-indigo-400/35'
+                        ? `${cardTokens.cardActiveRing} bg-white shadow-sm dark:bg-slate-900`
                         : isPreviewing
-                          ? 'border-indigo-400 bg-white shadow-xs ring-1 ring-indigo-300/60 dark:border-indigo-500/80 dark:bg-slate-900 dark:ring-indigo-500/30'
+                          ? `${cardTokens.cardPreviewRing} bg-white shadow-xs dark:bg-slate-900`
                           : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
                     }`}
                   >
@@ -758,12 +851,16 @@ export function ThemesIdentityPanel({
                           </div>
 
                           {isActive ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300">
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ${cardTokens.activeBadge}`}
+                            >
                               <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                               <span>APPLIED</span>
                             </span>
                           ) : isPreviewing ? (
-                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold tracking-wider text-indigo-700 uppercase dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase ${cardTokens.previewBadge}`}
+                            >
                               <Eye className="h-3 w-3" aria-hidden="true" />
                               <span>PREVIEW</span>
                             </span>
@@ -816,7 +913,7 @@ export function ThemesIdentityPanel({
                           type="button"
                           onClick={() => setPreviewThemeId(combo.id)}
                           aria-label={`Preview ${card.title} surface sample`}
-                          className="mt-3 block w-full rounded-lg border border-slate-200 bg-[#F8FAFC] p-2 text-left transition-colors hover:border-indigo-300 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700/90 dark:bg-[#020617] dark:hover:border-indigo-500/70"
+                          className={`mt-3 block w-full rounded-lg border border-slate-200 bg-[#F8FAFC] p-2 text-left transition-colors focus-visible:outline-2 dark:border-slate-700/90 dark:bg-[#020617] ${cardTokens.sampleHoverBorder}`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[10px] font-bold tracking-wide text-slate-500 uppercase dark:text-slate-400">
@@ -864,7 +961,7 @@ export function ThemesIdentityPanel({
                         onClick={() => setPreviewThemeId(combo.id)}
                         className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
                           isPreviewing
-                            ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+                            ? cardTokens.previewButton
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
                         }`}
                       >
@@ -876,10 +973,8 @@ export function ThemesIdentityPanel({
                         type="button"
                         onClick={() => handleApplyCombo(combo.id, card.title)}
                         aria-pressed={isActive}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
-                          isActive
-                            ? 'bg-emerald-600 text-white shadow-2xs hover:bg-emerald-700'
-                            : 'bg-[#0F172A] text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700'
+                        className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${cardTokens.solidButton} ${
+                          isActive ? 'shadow-2xs ring-1 ring-black/15 dark:ring-white/20' : ''
                         }`}
                       >
                         {isActive ? (
@@ -965,7 +1060,7 @@ export function ThemesIdentityPanel({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Sparkles
-                  className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400"
+                  className={`h-3.5 w-3.5 shrink-0 ${PALETTE_ACTION_STYLES[previewCombo.id].iconAccent}`}
                   aria-hidden="true"
                 />
                 <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -978,7 +1073,9 @@ export function ThemesIdentityPanel({
             </div>
 
             {previewCombo.id === activeCorporateTheme ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold tracking-wider text-emerald-700 uppercase dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <span
+                className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold tracking-wider uppercase ${PALETTE_ACTION_STYLES[previewCombo.id].activeBadge}`}
+              >
                 <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                 <span>APPLIED</span>
               </span>
@@ -986,7 +1083,7 @@ export function ThemesIdentityPanel({
               <button
                 type="button"
                 onClick={() => handleApplyCombo(previewCombo.id, previewCombo.shortLabel)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0F172A] px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 ${PALETTE_ACTION_STYLES[previewCombo.id].solidButton}`}
               >
                 <Check className="h-3 w-3" aria-hidden="true" />
                 <span>Apply Theme</span>

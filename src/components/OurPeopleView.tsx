@@ -22,6 +22,7 @@ import {
   Network,
   PauseCircle,
   Phone,
+  Printer,
   RotateCcw,
   Search,
   UserCheck,
@@ -46,6 +47,7 @@ import {
 import { CompanyProject, TeamMember } from '../types/nexops';
 import { exportEmployeesToExcel } from '../utils/excelExport';
 import { convertCurrency, copyTextToClipboard, formatCurrency } from '../utils/storage';
+import { EmployeesPrintDialog, type PrintableEmployeeRow } from './EmployeesPrintDialog';
 import { ProjectVisualAsset } from './ProjectVisualAsset';
 import {
   ProjectContributorsSection,
@@ -127,6 +129,7 @@ export function OurPeopleView({
   const employeeTableContainerRef = useRef<HTMLDivElement | null>(null);
   const [copiedFieldKey, setCopiedFieldKey] = useState<string | null>(null);
   const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
+  const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [selectedEmployeeRecord, setSelectedEmployeeRecord] =
     useState<EnterpriseEmployeeRecord | null>(null);
 
@@ -266,6 +269,35 @@ export function OurPeopleView({
     const start = (safePage - 1) * pageSize;
     return filteredEmployees.slice(start, start + pageSize);
   }, [filteredEmployees, safePage, pageSize]);
+
+  const printableEmployeeRows = useMemo<PrintableEmployeeRow[]>(
+    () =>
+      filteredEmployees.map((emp) => ({
+        id: emp.id,
+        employeeCode: emp.employeeCode,
+        name: emp.name,
+        designation: emp.designation,
+        department: emp.department,
+        region: emp.region,
+        category: emp.isManager ? `${emp.staffCategory} (Mgr)` : emp.staffCategory,
+        status: emp.approvalOutcome,
+        salary: emp.salary,
+        bonuses: emp.bonuses,
+      })),
+    [filteredEmployees],
+  );
+
+  const activeFiltersSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (counterScope === 'managers') parts.push('Managers only');
+    else if (counterScope === 'staff_employees') parts.push('Staff only');
+    else if (counterScope === 'passed') parts.push('Outcome: Passed');
+    else if (counterScope === 'dropped') parts.push('Outcome: Dropped');
+    if (departmentFilter !== 'All') parts.push(`Dept: ${departmentFilter}`);
+    if (regionFilter !== 'All') parts.push(`Region: ${regionFilter}`);
+    if (ledgerSearch.trim()) parts.push(`Search: "${ledgerSearch.trim()}"`);
+    return parts.length > 0 ? parts.join(' · ') : 'All employees (no filters)';
+  }, [counterScope, departmentFilter, regionFilter, ledgerSearch]);
 
   const handleChangePage = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(totalPages, nextPage));
@@ -834,14 +866,26 @@ export function OurPeopleView({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportAllEmployeesExcel}
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Export to Excel (1,150)</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPrintDialogOpen(true)}
+              aria-label="Print Our Employee with page selection"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+            >
+              <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Print</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportAllEmployeesExcel}
+              className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-indigo-500 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Export to Excel (1,150)</span>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -2136,6 +2180,17 @@ export function OurPeopleView({
           </div>
         </div>
       )}
+      <EmployeesPrintDialog
+        open={printDialogOpen}
+        onClose={() => setPrintDialogOpen(false)}
+        employees={printableEmployeeRows}
+        activeFiltersSummary={activeFiltersSummary}
+        totalUnfilteredCount={ENTERPRISE_EMPLOYEES.length}
+        sectionLabel="Our Employee"
+        companyName={companyName}
+        printedBy={currentUser.name}
+        initialRowsPerPage={pageSize}
+      />
     </div>
   );
 }

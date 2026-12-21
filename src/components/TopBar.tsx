@@ -368,7 +368,7 @@ export function TopBar({
   slaPolicy = DEFAULT_SLA_POLICY,
   pendingEditorChanges = [],
   isDarkMode,
-  themePreference = 'system',
+  themePreference = 'light',
   onToggleDarkMode,
   focusMode,
   onToggleFocusMode,

@@ -167,23 +167,29 @@ import {
   isStrictWorkspaceEmailParticipant,
   isSuperAdminEmail,
   isSuperAdminEmployeeId,
+  clearLegacyGlobalThemeKeys,
   loadQuickBookmarks,
   loadUserPreferences,
+  loadUserThemePreference,
   maskEmailForLog,
   normalizeActionItemStatus,
+  normalizeCorporateThemeCombo,
   normalizePermissionMatrix,
   normalizePrivateChatMessage,
   normalizeRole,
   normalizeShiftRosters,
   pruneExpiredRecycleBin,
   requiresTwoTierApproval,
+  resetDomThemeToLight,
   resolveEffectiveReviewer,
+  resolveUserThemeScopeId,
   sanitizeExternalHttpUrl,
   sanitizePostgrestEmailFilter,
   sanitizeQuickBookmarks,
   sanitizeSafeUploadDataUrl,
   saveQuickBookmarks,
   saveUserPreferences,
+  saveUserThemePreference,
   SHAREABLE_NAV_SECTIONS,
   sortTeamMembersStable,
   SUPER_ADMIN_EMPLOYEE_ID,
@@ -231,13 +237,15 @@ export default function App() {
     }
   }, [viewport.isDesktop, mobileMenuOpen]);
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
-    try {
-      const saved = localStorage.getItem('nexops_theme_preference_v2');
-      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
-      return 'dark';
-    } catch {
-      return 'dark';
-    }
+    clearLegacyGlobalThemeKeys();
+    const scopeId = authSession?.isAuthenticated
+      ? resolveUserThemeScopeId({
+          userId: authSession.userId,
+          employeeId: authSession.employeeId,
+          email: authSession.userEmail,
+        })
+      : null;
+    return scopeId ? loadUserThemePreference(scopeId) : 'light';
   });
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     try {
@@ -338,23 +346,89 @@ export default function App() {
   const isDarkMode = themePreference === 'system' ? systemPrefersDark : themePreference === 'dark';
   const showLoginScreenGate = !authSession || !authSession.isAuthenticated || passwordRecoveryState.active;
 
+  const activeThemeScopeId = useMemo(
+    () =>
+      authSession?.isAuthenticated
+        ? resolveUserThemeScopeId({
+            userId: authSession.userId,
+            employeeId: authSession.employeeId,
+            email: authSession.userEmail,
+          })
+        : null,
+    [authSession?.isAuthenticated, authSession?.userId, authSession?.employeeId, authSession?.userEmail],
+  );
+  const activeThemeScopeRef = useRef<string | null>(activeThemeScopeId);
+  activeThemeScopeRef.current = activeThemeScopeId;
+
   const [userPreferences, setUserPreferences] = useState<UserPreferences>(() =>
-    loadUserPreferences(authSession?.userEmail),
+    activeThemeScopeId ? loadUserPreferences(activeThemeScopeId) : { ...DEFAULT_USER_PREFERENCES },
   );
   const userPrefsRef = useRef<UserPreferences>(userPreferences);
 
   useEffect(() => {
     userPrefsRef.current = userPreferences;
-    applyUserPreferencesToDom(userPreferences);
-  }, [userPreferences]);
+    if (authSession?.isAuthenticated && activeThemeScopeId) {
+      applyUserPreferencesToDom(userPreferences);
+    }
+  }, [authSession?.isAuthenticated, activeThemeScopeId, userPreferences]);
 
   useEffect(() => {
-    const email = authSession?.userEmail;
-    const loaded = loadUserPreferences(email);
-    setUserPreferences(loaded);
-    userPrefsRef.current = loaded;
-    applyUserPreferencesToDom(loaded);
-  }, [authSession?.userEmail]);
+    // Immediately clear previous user's DOM theme on sign-out or account switch
+    resetDomThemeToLight();
+    if (!authSession?.isAuthenticated || !activeThemeScopeId) {
+      const defaults = { ...DEFAULT_USER_PREFERENCES };
+      setUserPreferences(defaults);
+      userPrefsRef.current = defaults;
+      setThemePreference('light');
+      return;
+    }
+
+    const loadedPrefs = loadUserPreferences(activeThemeScopeId);
+    const loadedMode = loadUserThemePreference(activeThemeScopeId);
+    setUserPreferences(loadedPrefs);
+    userPrefsRef.current = loadedPrefs;
+    setThemePreference(loadedMode);
+
+    let cancelled = false;
+    const expectedUserId = authSession.userId;
+    if (expectedUserId) {
+      void dataService.auth.loadUserThemeMetadata(expectedUserId).then((remote) => {
+        if (cancelled || !remote || activeThemeScopeRef.current !== activeThemeScopeId) return;
+        if (remote.themeMode) {
+          saveUserThemePreference(activeThemeScopeId, remote.themeMode);
+          setThemePreference(remote.themeMode);
+        }
+        if (remote.corporateTheme) {
+          const normalized = normalizeCorporateThemeCombo(remote.corporateTheme);
+          setUserPreferences((prev) => {
+            if (prev.corporateTheme === normalized) return prev;
+            const next = { ...prev, corporateTheme: normalized };
+            saveUserPreferences(activeThemeScopeId, next);
+            return next;
+          });
+        }
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [authSession?.isAuthenticated, authSession?.userId, activeThemeScopeId]);
+
+  const handleSetThemePreference = useCallback(
+    (nextPref: ThemePreference) => {
+      setThemePreference(nextPref);
+      const scopeId = activeThemeScopeRef.current;
+      if (authSession?.isAuthenticated && scopeId) {
+        saveUserThemePreference(scopeId, nextPref);
+        if (authSession.userId) {
+          void dataService.auth.saveUserThemeMetadata(authSession.userId, {
+            themeMode: nextPref,
+          });
+        }
+      }
+    },
+    [authSession?.isAuthenticated, authSession?.userId],
+  );
 
   const [quickBookmarks, setQuickBookmarks] = useState<QuickBookmark[]>(() => {
     const email = authSession?.userEmail || '';
@@ -1545,17 +1619,18 @@ export default function App() {
 
   useEffect(() => {
     try {
+      clearLegacyGlobalThemeKeys();
+      if (!applyPostLoginWorkspaceTheme) {
+        resetDomThemeToLight();
+        return;
+      }
       document.documentElement.classList.toggle('dark', applyPostLoginDarkTheme);
-      document.documentElement.dataset.workspaceActive = applyPostLoginWorkspaceTheme
-        ? 'true'
-        : 'false';
+      document.documentElement.dataset.workspaceActive = 'true';
       applyUserPreferencesToDom(userPreferences);
-      localStorage.setItem('nexops_theme_preference_v2', themePreference);
-      localStorage.setItem('nexops_theme_v1', applyPostLoginDarkTheme ? 'dark' : 'light');
     } catch {
       // Ignore storage restrictions
     }
-  }, [applyPostLoginDarkTheme, applyPostLoginWorkspaceTheme, themePreference, userPreferences]);
+  }, [applyPostLoginDarkTheme, applyPostLoginWorkspaceTheme, userPreferences]);
 
   const pendingUsersCount = useMemo(
     () =>
@@ -3368,6 +3443,9 @@ export default function App() {
     setGoogleAuthError(null);
     clearLogoTransition();
     setWelcomeStepPending(false);
+    resetDomThemeToLight();
+    setThemePreference('light');
+    setUserPreferences({ ...DEFAULT_USER_PREFERENCES });
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -3438,6 +3516,9 @@ export default function App() {
     setGoogleAuthError(null);
     clearLogoTransition();
     setWelcomeStepPending(false);
+    resetDomThemeToLight();
+    setThemePreference('light');
+    setUserPreferences({ ...DEFAULT_USER_PREFERENCES });
     setAuthSession(null);
     setSelectedRequestId(null);
     setCreateModalOpen(false);
@@ -7792,28 +7873,46 @@ export default function App() {
 
   const handleUpdateUserPreferences = useCallback(
     (patch: Partial<UserPreferences>, feedbackLabel?: string) => {
+      const scopeId = activeThemeScopeRef.current;
       setUserPreferences((prev) => {
         const next = { ...prev, ...patch };
-        saveUserPreferences(currentUser.email, next);
+        if (scopeId) {
+          saveUserPreferences(scopeId, next);
+        }
         return next;
       });
+      if (patch.corporateTheme && authSession?.isAuthenticated && authSession.userId) {
+        void dataService.auth.saveUserThemeMetadata(authSession.userId, {
+          corporateTheme: patch.corporateTheme,
+        });
+      }
       if (feedbackLabel) {
         pushToast('Settings Saved', feedbackLabel, 'success');
       }
     },
-    [currentUser.email, pushToast],
+    [authSession?.isAuthenticated, authSession?.userId, pushToast],
   );
 
   const handleResetUserPreferences = useCallback(() => {
     const defaults = { ...DEFAULT_USER_PREFERENCES };
+    const scopeId = activeThemeScopeRef.current;
     setUserPreferences(defaults);
-    saveUserPreferences(currentUser.email, defaults);
-    setThemePreference('dark');
-    pushToast('Preferences Restored', 'Reset personal settings to Calibri & Dark Mode defaults.', 'info', true);
-  }, [currentUser.email, pushToast]);
+    if (scopeId) {
+      saveUserPreferences(scopeId, defaults);
+    }
+    if (authSession?.isAuthenticated && authSession.userId) {
+      void dataService.auth.saveUserThemeMetadata(authSession.userId, {
+        themeMode: 'light',
+        corporateTheme: defaults.corporateTheme,
+      });
+    }
+    handleSetThemePreference('light');
+    pushToast('Preferences Restored', 'Reset personal settings to Calibri & Light Mode defaults.', 'info', true);
+  }, [authSession?.isAuthenticated, authSession?.userId, handleSetThemePreference, pushToast]);
 
   const handleToggleFocusMode = useCallback(
     (duration: FocusSnoozeDuration | 'off') => {
+      const scopeId = activeThemeScopeRef.current;
       if (duration === 'off') {
         const currentFocus = userPrefsRef.current.focusMode ?? DEFAULT_FOCUS_MODE;
         const snoozedCount = (currentFocus.snoozedNotificationIds ?? []).length;
@@ -7827,7 +7926,7 @@ export default function App() {
               untilAt: undefined,
             },
           };
-          saveUserPreferences(currentUser.email, next);
+          if (scopeId) saveUserPreferences(scopeId, next);
           return next;
         });
         pushToast(
@@ -7857,7 +7956,7 @@ export default function App() {
             snoozedNotificationIds: [],
           },
         };
-        saveUserPreferences(currentUser.email, next);
+        if (scopeId) saveUserPreferences(scopeId, next);
         return next;
       });
 
@@ -7870,10 +7969,11 @@ export default function App() {
         true,
       );
     },
-    [currentUser.email, pushToast],
+    [pushToast],
   );
 
   const handleClearFocusCatchUp = useCallback(() => {
+    const scopeId = activeThemeScopeRef.current;
     setUserPreferences((prev) => {
       const prevFocus = prev.focusMode ?? DEFAULT_FOCUS_MODE;
       const next: UserPreferences = {
@@ -7883,10 +7983,10 @@ export default function App() {
           snoozedNotificationIds: [],
         },
       };
-      saveUserPreferences(currentUser.email, next);
+      if (scopeId) saveUserPreferences(scopeId, next);
       return next;
     });
-  }, [currentUser.email]);
+  }, []);
 
   useEffect(() => {
     const focus = userPreferences.focusMode;
@@ -7924,6 +8024,7 @@ export default function App() {
     }
 
     if (newlySnoozed.length === 0) return;
+    const scopeId = activeThemeScopeRef.current;
     setUserPreferences((prev) => {
       const prevFocus = prev.focusMode ?? DEFAULT_FOCUS_MODE;
       const merged = Array.from(
@@ -7936,7 +8037,7 @@ export default function App() {
           snoozedNotificationIds: merged,
         },
       };
-      saveUserPreferences(currentUser.email, next);
+      if (scopeId) saveUserPreferences(scopeId, next);
       return next;
     });
   }, [state.notifications, userPreferences.focusMode, currentUser.email, currentUser.role]);
@@ -11284,7 +11385,7 @@ export default function App() {
             themePreference={themePreference}
             onToggleDarkMode={() => {
               const nextMode = isDarkMode ? 'light' : 'dark';
-              setThemePreference(nextMode);
+              handleSetThemePreference(nextMode);
               pushToast(
                 'Success!',
                 `${nextMode === 'dark' ? 'Dark Mode' : 'Light Mode'} applied`,
@@ -11582,6 +11683,7 @@ export default function App() {
                     requests={state.requests}
                     activeRole={currentUser.role}
                     currentUserEmail={currentUser.email}
+                    currentUserName={currentUser.name}
                     departments={branding.departments}
                     teamMembers={state.teamMembers}
                     pendingEditorChanges={state.pendingEditorChanges}
@@ -11845,7 +11947,7 @@ export default function App() {
                     notifications={state.notifications}
                     themePreference={themePreference}
                     isDarkMode={isDarkMode}
-                    onSetThemePreference={setThemePreference}
+                    onSetThemePreference={handleSetThemePreference}
                     preferences={userPreferences}
                     onUpdatePreferences={handleUpdateUserPreferences}
                     onResetPreferences={handleResetUserPreferences}

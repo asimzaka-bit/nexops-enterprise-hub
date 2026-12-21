@@ -8,6 +8,7 @@ import {
   MessageSquareQuote,
   PauseCircle,
   Plus,
+  Printer,
   Search,
   ShieldAlert,
   Table2,
@@ -49,6 +50,7 @@ import {
   ProjectContributorsSection,
   ProjectWorkHistoryModal,
 } from './ProjectWorkHistoryModal';
+import { ProjectsPrintHistoryModal } from './ProjectsPrintHistoryModal';
 import { BudgetHealthBar, PendingApprovalBadge } from './StatusIndicator';
 
 interface ProjectsDirectoryViewProps {
@@ -56,6 +58,7 @@ interface ProjectsDirectoryViewProps {
   requests: OperationalRequest[];
   activeRole: Role;
   currentUserEmail?: string;
+  currentUserName?: string;
   pendingEditorChanges?: PendingEditorChange[];
   departments: string[];
   teamMembers: TeamMember[];
@@ -123,6 +126,7 @@ export function ProjectsDirectoryView({
   requests,
   activeRole,
   currentUserEmail,
+  currentUserName,
   pendingEditorChanges = [],
   departments,
   teamMembers,
@@ -166,6 +170,7 @@ export function ProjectsDirectoryView({
   const [modalOpen, setModalOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [historyProject, setHistoryProject] = useState<CompanyProject | null>(null);
+  const [printModalOpen, setPrintModalOpen] = useState(false);
 
   // Modal Form State
   const [code, setCode] = useState('');
@@ -532,16 +537,29 @@ export function ProjectsDirectoryView({
           </div>
         </div>
 
-        {canManage && (
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
-            onClick={openCreateModal}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+            onClick={() => setPrintModalOpen(true)}
+            aria-label="Print Projects and Full Employees Print History"
+            title="Open print-ready view with project details, participation, and all 1,150 employees"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Project</span>
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Print</span>
           </button>
-        )}
+
+          {canManage && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Project</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Pending Maker-Checker Project Proposals */}
@@ -1266,6 +1284,14 @@ export function ProjectsDirectoryView({
       <ProjectWorkHistoryModal
         project={historyProject}
         onClose={() => setHistoryProject(null)}
+      />
+
+      <ProjectsPrintHistoryModal
+        open={printModalOpen}
+        onClose={() => setPrintModalOpen(false)}
+        projects={displayProjects}
+        requests={requests}
+        printedBy={currentUserName}
       />
     </div>
   );

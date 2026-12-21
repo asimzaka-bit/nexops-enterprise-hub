@@ -32,19 +32,36 @@
           var rawSession =
             localStorage.getItem('nexops_enterprise_auth_session_v1') ||
             sessionStorage.getItem('nexops_enterprise_auth_session_v1');
-          var isAuthed = Boolean(
-            rawSession &&
-              rawSession.indexOf('"isAuthenticated":true') !== -1 &&
-              rawSession.indexOf('"identityVerified":false') === -1
-          );
-          var pref = localStorage.getItem('nexops_theme_preference_v2') || 'dark';
-          var prefersDark =
-            typeof window.matchMedia === 'function' &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var shouldUseDark =
-            isAuthed && (pref === 'dark' || (pref === 'system' && prefersDark));
+          var shouldUseDark = false;
+          if (rawSession) {
+            var parsed = JSON.parse(rawSession);
+            var isAuthed = Boolean(
+              parsed &&
+                parsed.isAuthenticated === true &&
+                parsed.identityVerified !== false &&
+                ((typeof parsed.userId === 'string' && parsed.userId.trim()) ||
+                  (typeof parsed.employeeId === 'string' && parsed.employeeId.trim()) ||
+                  (typeof parsed.userEmail === 'string' && parsed.userEmail.trim()))
+            );
+            if (isAuthed) {
+              var rawId =
+                (typeof parsed.userId === 'string' && parsed.userId.trim()) ||
+                (typeof parsed.employeeId === 'string' && parsed.employeeId.trim()) ||
+                (typeof parsed.userEmail === 'string' ? parsed.userEmail.trim() : '');
+              var scopeId = rawId.toLowerCase().replace(/[^a-z0-9@._-]+/g, '_');
+              var pref = scopeId
+                ? localStorage.getItem('nexops_theme_' + scopeId) || 'light'
+                : 'light';
+              var prefersDark =
+                typeof window.matchMedia === 'function' &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches;
+              shouldUseDark = pref === 'dark' || (pref === 'system' && prefersDark);
+            }
+          }
           document.documentElement.classList.toggle('dark', shouldUseDark);
-        } catch (e) {}
+        } catch (e) {
+          document.documentElement.classList.remove('dark');
+        }
       })();
     </script>
   </head>
