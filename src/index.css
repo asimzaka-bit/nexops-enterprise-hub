@@ -1026,6 +1026,33 @@ html[data-density='comfortable'] main table td {
     max-width: 100% !important;
   }
 
+  .employees-totals-summary,
+  html.dark .employees-totals-summary,
+  #employees-selected-print-sheet .employees-totals-summary,
+  #projects-employees-print-sheet .employees-totals-summary,
+  tfoot,
+  html.dark tfoot {
+    background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #0f172a !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .employees-totals-summary :is(h2, h3, h4, dt, dd, span, div),
+  html.dark .employees-totals-summary :is(h2, h3, h4, dt, dd, span, div) {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .employees-totals-summary dl > div,
+  html.dark .employees-totals-summary dl > div {
+    border-color: #cbd5e1 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
   .print-avoid-break {
     break-inside: avoid !important;
     page-break-inside: avoid !important;

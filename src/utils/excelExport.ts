@@ -4,16 +4,42 @@ import { EnterpriseEmployeeRecord } from '../data/enterpriseDataset';
 export function exportEmployeesToExcel(
   employees: EnterpriseEmployeeRecord[],
   fileName = 'NexOps_Enterprise_Employees_1150.xlsx',
+  scopeLabel?: string,
 ): boolean {
   try {
-    const rows = employees.map((emp) => ({
-      Name: emp.name,
-      Designation: emp.designation,
-      Department: emp.department,
-      Region: emp.region,
-      'Salary (PKR)': emp.salary,
-      'Bonuses (PKR)': emp.bonuses,
-    }));
+    let totalSalary = 0;
+    let totalBonuses = 0;
+
+    const rows: Record<string, string | number>[] = employees.map((emp) => {
+      totalSalary += emp.salary;
+      totalBonuses += emp.bonuses;
+      return {
+        Name: emp.name,
+        Designation: emp.designation,
+        Department: emp.department,
+        Region: emp.region,
+        'Salary (PKR)': emp.salary,
+        'Bonuses (PKR)': emp.bonuses,
+        'Combined Total (PKR)': emp.salary + emp.bonuses,
+      };
+    });
+
+    const grandTotal = totalSalary + totalBonuses;
+    const resolvedScope =
+      scopeLabel ??
+      (employees.length === 1150
+        ? 'Full 1,150-Employee Dataset'
+        : `${employees.length.toLocaleString()} Filtered Employees`);
+
+    rows.push({
+      Name: `TOTAL (${employees.length.toLocaleString()} Employees)`,
+      Designation: resolvedScope,
+      Department: '',
+      Region: 'Salary + Bonus',
+      'Salary (PKR)': totalSalary,
+      'Bonuses (PKR)': totalBonuses,
+      'Combined Total (PKR)': grandTotal,
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(rows, {
       header: [
@@ -23,28 +49,28 @@ export function exportEmployeesToExcel(
         'Region',
         'Salary (PKR)',
         'Bonuses (PKR)',
+        'Combined Total (PKR)',
       ],
     });
 
-    // Apply native Excel PKR currency formatting to every salary and bonus cell
+    // Apply native Excel PKR currency formatting to every salary, bonus, and combined total cell (including summary row)
     for (let r = 1; r <= rows.length; r++) {
-      const salaryRef = XLSX.utils.encode_cell({ r, c: 4 });
-      const bonusRef = XLSX.utils.encode_cell({ r, c: 5 });
-      if (worksheet[salaryRef]) {
-        worksheet[salaryRef].z = '"PKR "#,##0';
-      }
-      if (worksheet[bonusRef]) {
-        worksheet[bonusRef].z = '"PKR "#,##0';
+      for (const colIdx of [4, 5, 6]) {
+        const ref = XLSX.utils.encode_cell({ r, c: colIdx });
+        if (worksheet[ref]) {
+          worksheet[ref].z = '"PKR "#,##0';
+        }
       }
     }
 
     worksheet['!cols'] = [
-      { wch: 26 },
+      { wch: 28 },
       { wch: 32 },
       { wch: 26 },
       { wch: 22 },
-      { wch: 18 },
-      { wch: 18 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 24 },
     ];
 
     const workbook = XLSX.utils.book_new();
@@ -90,38 +116,82 @@ export interface ExecutiveExcelExportRow {
 export function exportUnifiedEmployeesToExcel(
   employees: ExecutiveExcelExportRow[],
   fileName = 'NexOps_Executive_All_Employees.xlsx',
+  scopeLabel?: string,
 ): boolean {
   try {
-    const rows = employees.map((emp) => ({
-      'Employee ID': emp.employeeCode,
-      Name: emp.name,
-      Email: emp.email,
-      Source: emp.source,
-      Designation: emp.designation,
-      'Sign-Off Title': emp.signOffTitle,
-      Department: emp.department,
-      Region: emp.region,
-      'Office Location': emp.officeLocation,
-      Role: emp.role,
-      Category: emp.staffCategory,
-      Manager: emp.isManager ? 'Yes' : 'No',
-      'Super Admin': emp.isSuperAdmin ? 'Yes' : 'No',
-      Active: emp.active ? 'Active' : 'Inactive',
-      'Approval Status': emp.approvalStatus,
-      Outcome: emp.approvalOutcome,
-      'Salary (PKR)': emp.salary,
-      'Bonuses (PKR)': emp.bonuses,
-      'Total Compensation (PKR)': emp.totalCompensation,
-      'Since Date': emp.sinceDate,
-      Extension: emp.extension,
-      Mobile: emp.mobile,
-      'Last Active': emp.lastActive,
-      'Reports To': emp.reportsToName,
-      'Approved By': emp.approvedBy,
-      'Approved At': emp.approvedAt,
-      'Out of Office': emp.outOfOffice ? 'Yes' : 'No',
-      'Delegate Approver': emp.delegateApproverName || 'None',
-    }));
+    let totalSalary = 0;
+    let totalBonuses = 0;
+    let grandTotal = 0;
+
+    const rows: Record<string, string | number>[] = employees.map((emp) => {
+      totalSalary += emp.salary;
+      totalBonuses += emp.bonuses;
+      grandTotal += emp.totalCompensation;
+      return {
+        'Employee ID': emp.employeeCode,
+        Name: emp.name,
+        Email: emp.email,
+        Source: emp.source,
+        Designation: emp.designation,
+        'Sign-Off Title': emp.signOffTitle,
+        Department: emp.department,
+        Region: emp.region,
+        'Office Location': emp.officeLocation,
+        Role: emp.role,
+        Category: emp.staffCategory,
+        Manager: emp.isManager ? 'Yes' : 'No',
+        'Super Admin': emp.isSuperAdmin ? 'Yes' : 'No',
+        Active: emp.active ? 'Active' : 'Inactive',
+        'Approval Status': emp.approvalStatus,
+        Outcome: emp.approvalOutcome,
+        'Salary (PKR)': emp.salary,
+        'Bonuses (PKR)': emp.bonuses,
+        'Total Compensation (PKR)': emp.totalCompensation,
+        'Since Date': emp.sinceDate,
+        Extension: emp.extension,
+        Mobile: emp.mobile,
+        'Last Active': emp.lastActive,
+        'Reports To': emp.reportsToName,
+        'Approved By': emp.approvedBy,
+        'Approved At': emp.approvedAt,
+        'Out of Office': emp.outOfOffice ? 'Yes' : 'No',
+        'Delegate Approver': emp.delegateApproverName || 'None',
+      };
+    });
+
+    const resolvedScope =
+      scopeLabel ?? `Exported Rows (${employees.length.toLocaleString()} Employees)`;
+
+    rows.push({
+      'Employee ID': 'TOTAL',
+      Name: `${employees.length.toLocaleString()} Employees`,
+      Email: resolvedScope,
+      Source: '',
+      Designation: 'Grand Total (Salary + Bonus)',
+      'Sign-Off Title': '',
+      Department: '',
+      Region: '',
+      'Office Location': '',
+      Role: '',
+      Category: '',
+      Manager: '',
+      'Super Admin': '',
+      Active: '',
+      'Approval Status': '',
+      Outcome: '',
+      'Salary (PKR)': totalSalary,
+      'Bonuses (PKR)': totalBonuses,
+      'Total Compensation (PKR)': grandTotal,
+      'Since Date': '',
+      Extension: '',
+      Mobile: '',
+      'Last Active': '',
+      'Reports To': '',
+      'Approved By': '',
+      'Approved At': '',
+      'Out of Office': '',
+      'Delegate Approver': '',
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(rows);
     for (let r = 1; r <= rows.length; r++) {
@@ -150,9 +220,9 @@ export function exportUnifiedEmployeesToExcel(
       { wch: 10 },
       { wch: 16 },
       { wch: 14 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 22 },
+      { wch: 20 },
+      { wch: 20 },
+      { wch: 24 },
       { wch: 14 },
       { wch: 12 },
       { wch: 18 },

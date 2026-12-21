@@ -506,6 +506,54 @@ export function ProjectsPrintHistoryModal({
                   </tbody>
                 </table>
               </div>
+
+              <div
+                aria-label="Full dataset employee compensation totals"
+                className="employees-totals-summary print-avoid-break mt-3 border-2 border-[#0F172A] bg-white px-3.5 py-3 text-[#0F172A]"
+              >
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-300 pb-1.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F172A]">
+                    End-of-Report Compensation Totals
+                  </h3>
+                  <span className="text-[11px] font-semibold text-[#111827]">
+                    Scope: Full {employeeSummary.total.toLocaleString()}-employee dataset
+                  </span>
+                </div>
+                <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <div className="border border-slate-300 bg-white px-2.5 py-2">
+                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Employees
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                      {employeeSummary.total.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-slate-300 bg-white px-2.5 py-2">
+                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Salaries (PKR)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                      PKR {employeeSummary.totalSalary.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-slate-300 bg-white px-2.5 py-2">
+                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Bonuses (PKR)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                      PKR {employeeSummary.totalBonuses.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-[#0F172A] bg-white px-2.5 py-2">
+                    <dt className="text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">
+                      Grand Total (Salary + Bonus)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                      PKR {(employeeSummary.totalSalary + employeeSummary.totalBonuses).toLocaleString()}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
             </section>
 
             {/* Footer */}

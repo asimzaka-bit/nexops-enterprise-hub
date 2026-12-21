@@ -220,6 +220,29 @@ export function EmployeesPrintDialog({
     return chunks;
   }, [employees, rowsPerPage, selection]);
 
+  const selectedTotals = useMemo(() => {
+    let salary = 0;
+    let bonuses = 0;
+    for (const emp of selection.selectedRows) {
+      salary += emp.salary;
+      bonuses += emp.bonuses;
+    }
+    const count = selection.selectedRows.length;
+    let scopeLabel = `Selected printed rows (Pages ${selection.startPage}–${selection.endPage}: ${count.toLocaleString()} of ${employees.length.toLocaleString()})`;
+    if (count > 0 && count === totalUnfilteredCount) {
+      scopeLabel = `Full ${totalUnfilteredCount.toLocaleString()}-employee dataset`;
+    } else if (count > 0 && count === employees.length) {
+      scopeLabel = `Filtered rows (${employees.length.toLocaleString()} of ${totalUnfilteredCount.toLocaleString()})`;
+    }
+    return {
+      count,
+      salary,
+      bonuses,
+      grandTotal: salary + bonuses,
+      scopeLabel,
+    };
+  }, [selection, employees.length, totalUnfilteredCount]);
+
   const handlePrintSelected = useCallback(() => {
     if (!selection.valid || pageChunks.length === 0) return;
     setGeneratedAt(new Date().toISOString());
@@ -402,6 +425,34 @@ export function EmployeesPrintDialog({
                   )}
                 </dd>
               </div>
+              {selection.valid && (
+                <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Salaries (PKR)
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                      {selectedTotals.salary.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Bonuses (PKR)
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                      {selectedTotals.bonuses.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="text-right">
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-[#0F172A] dark:text-indigo-300">
+                      Grand Total
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums dark:text-white">
+                      {selectedTotals.grandTotal.toLocaleString()}
+                    </dd>
+                  </div>
+                </div>
+              )}
               <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 Printouts always use a crisp white background (#FFFFFF) with high-contrast dark text (#0F172A) and repeating table headers, even while Dark Mode is active on screen.
               </div>
@@ -516,6 +567,56 @@ export function EmployeesPrintDialog({
                 ))}
               </tbody>
             </table>
+
+            {chunkIdx === pageChunks.length - 1 && (
+              <section
+                aria-label="Printed employee compensation totals"
+                className="employees-totals-summary print-avoid-break mt-3 border-2 border-[#0F172A] bg-white px-3 py-2.5 text-[#0F172A]"
+              >
+                <div className="mb-1.5 flex items-baseline justify-between gap-2 border-b border-slate-300 pb-1">
+                  <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#0F172A]">
+                    End-of-Report Compensation Totals
+                  </h2>
+                  <span className="text-[10px] font-semibold text-[#111827]">
+                    Scope: {selectedTotals.scopeLabel}
+                  </span>
+                </div>
+                <dl className="grid grid-cols-4 gap-2 text-[10.5px]">
+                  <div className="border border-slate-300 bg-white px-2 py-1.5">
+                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Employees
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                      {selectedTotals.count.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-slate-300 bg-white px-2 py-1.5">
+                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Salaries (PKR)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                      PKR {selectedTotals.salary.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-slate-300 bg-white px-2 py-1.5">
+                    <dt className="text-[9px] font-bold uppercase tracking-wide text-slate-600">
+                      Total Bonuses (PKR)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                      PKR {selectedTotals.bonuses.toLocaleString()}
+                    </dd>
+                  </div>
+                  <div className="border border-[#0F172A] bg-white px-2 py-1.5">
+                    <dt className="text-[9px] font-bold uppercase tracking-wide text-[#0F172A]">
+                      Grand Total (Salary + Bonus)
+                    </dt>
+                    <dd className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                      PKR {selectedTotals.grandTotal.toLocaleString()}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
           </section>
         ))}
       </div>

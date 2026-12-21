@@ -263,14 +263,19 @@ export function ExecutiveEmployeesSection({
   };
 
   const handleExportExcel = () => {
+    const isFull = filteredEmployees.length === summary.totalCount;
+    const scopeLabel = isFull
+      ? `Full ${summary.totalCount.toLocaleString()}-Employee Dataset`
+      : `Filtered Rows (${filteredEmployees.length.toLocaleString()} of ${summary.totalCount.toLocaleString()})`;
     const ok = exportUnifiedEmployeesToExcel(
       filteredEmployees,
       `NexOps_Executive_Employees_${filteredEmployees.length}.xlsx`,
+      scopeLabel,
     );
     if (ok) {
       onNotify?.(
         'Executive Employee Sheet Exported',
-        `Downloaded Excel workbook with ${filteredEmployees.length.toLocaleString()} records & all fields in PKR.`,
+        `Downloaded Excel workbook with ${filteredEmployees.length.toLocaleString()} records & Salary, Bonus & Grand Total summary in PKR.`,
         'success',
       );
     } else {
@@ -965,6 +970,59 @@ export function ExecutiveEmployeesSection({
             ))}
           </div>
         </>
+      )}
+
+      {/* Final-Page Totals Summary */}
+      {safePage === totalPages && filteredEmployees.length > 0 && (
+        <section
+          aria-label="End-of-list executive employee compensation totals"
+          className="employees-totals-summary print-avoid-break border-t-2 border-[#0F172A] bg-slate-50 px-4 py-4 sm:px-6 dark:border-indigo-500/60 dark:bg-slate-950/70"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+            <h4 className="font-display text-sm font-bold text-[#0F172A] dark:text-slate-100">
+              End-of-List Compensation Totals
+            </h4>
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+              {filteredEmployees.length === summary.totalCount
+                ? `Scope: Full ${summary.totalCount.toLocaleString()}-employee dataset`
+                : `Scope: Filtered rows (${filteredEmployees.length.toLocaleString()} of ${summary.totalCount.toLocaleString()})`}
+            </span>
+          </div>
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Total Employees
+              </dt>
+              <dd className="mt-1 font-mono text-base font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                {filteredEmployees.length.toLocaleString()}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Total Salaries (PKR)
+              </dt>
+              <dd className="mt-1 font-mono text-base font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                {formatCurrency(filteredTotals.salary, 'PKR')}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Total Bonuses (PKR)
+              </dt>
+              <dd className="mt-1 font-mono text-base font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                {formatCurrency(filteredTotals.bonuses, 'PKR')}
+              </dd>
+            </div>
+            <div className="rounded-lg border border-[#0F172A]/25 bg-slate-100 px-3.5 py-2.5 dark:border-indigo-500/40 dark:bg-indigo-950/40">
+              <dt className="text-[11px] font-semibold uppercase tracking-wide text-[#0F172A] dark:text-indigo-300">
+                Grand Total (Salary + Bonus)
+              </dt>
+              <dd className="mt-1 font-mono text-base font-bold text-[#0F172A] tabular-nums dark:text-white">
+                {formatCurrency(filteredTotals.totalPackage, 'PKR')}
+              </dd>
+            </div>
+          </dl>
+        </section>
       )}
 
       {/* Pagination Footer */}
