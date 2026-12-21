@@ -810,6 +810,42 @@ html[data-density='comfortable'] main table td {
     color: #0f172a !important;
   }
 
+  html[data-print-target='hierarchy-tree-report'] .nexops-workspace-shell,
+  html[data-print-target='hierarchy-tree-report'] .print-report-overlay {
+    display: none !important;
+  }
+
+  html[data-print-target='hierarchy-tree-report'] .hierarchy-tree-print-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #hierarchy-tree-print-sheet,
+  #hierarchy-tree-print-sheet * {
+    color-scheme: light !important;
+  }
+
+  #hierarchy-tree-print-sheet button,
+  #hierarchy-tree-print-sheet li {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  #hierarchy-tree-print-sheet p {
+    color: #111827 !important;
+  }
+
+  #hierarchy-tree-print-sheet [aria-hidden='true'] {
+    background-color: #64748b !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .print-report-overlay {
     position: static !important;
     inset: auto !important;

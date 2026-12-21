@@ -48,6 +48,7 @@ import { CompanyProject, TeamMember } from '../types/nexops';
 import { exportEmployeesToExcel } from '../utils/excelExport';
 import { convertCurrency, copyTextToClipboard, formatCurrency } from '../utils/storage';
 import { EmployeesPrintDialog, type PrintableEmployeeRow } from './EmployeesPrintDialog';
+import { OrgHierarchyTreePanel } from './OrgHierarchyTreePanel';
 import { ProjectVisualAsset } from './ProjectVisualAsset';
 import {
   ProjectContributorsSection,
@@ -890,8 +891,13 @@ export function OurPeopleView({
       </section>
 
       {activeTab === 'hierarchy' ? (
-        /* Existing Organization Hierarchy View */
+        /* Organization Hierarchy Tree + Directory View */
         <div className="space-y-4">
+          <OrgHierarchyTreePanel
+            finalBossName={currentUser.role === 'Admin' ? currentUser.name : undefined}
+            companyName={companyName}
+            printedBy={currentUser.name}
+          />
           <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900">
             <div className="relative w-full sm:w-80">
               <Search

@@ -17,6 +17,7 @@ import {
   isSuperAdminEmail,
   resolveLivePresenceOverride,
 } from '../utils/storage';
+import { OrgHierarchyTreePanel } from './OrgHierarchyTreePanel';
 import { PresenceBadge, RoleBadge } from './StatusIndicator';
 import { UserAvatar } from './UserAvatar';
 
@@ -450,9 +451,15 @@ export function OrgChartView({
             No team members matched your search or department filter.
           </div>
         ) : viewMode === 'tree' ? (
-          <div className="w-full min-w-0 overflow-x-auto bg-slate-50/40 p-5 sm:p-6 dark:bg-slate-950/40">
-            <div className="mx-auto flex w-max min-w-full flex-col items-center gap-6">
-              {roots.map((root) => renderTreeBranch(root))}
+          <div className="w-full min-w-0 space-y-5 bg-slate-50/40 p-4 sm:p-6 dark:bg-slate-950/40">
+            <OrgHierarchyTreePanel
+              finalBossName={superAdminMember?.name || currentUser.name}
+              printedBy={currentUser.name}
+            />
+            <div className="w-full min-w-0 overflow-x-auto rounded-xl border border-slate-200 bg-white p-5 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="mx-auto flex w-max min-w-full flex-col items-center gap-6">
+                {roots.map((root) => renderTreeBranch(root))}
+              </div>
             </div>
           </div>
         ) : (
