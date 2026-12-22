@@ -691,7 +691,7 @@ html[data-density='comfortable'] main table td {
   }
 
   html[data-print-target='projects-employees-report'] .nexops-workspace-shell,
-  html[data-print-target='projects-employees-report'] .print-report-overlay:not(.projects-employees-print-root) {
+  html[data-print-target='projects-employees-report'] .print-report-overlay {
     display: none !important;
   }
 
@@ -699,6 +699,10 @@ html[data-density='comfortable'] main table td {
     display: block !important;
     background: #ffffff !important;
     color: #0f172a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   #projects-employees-print-sheet {
@@ -713,6 +717,19 @@ html[data-density='comfortable'] main table td {
     background: #ffffff !important;
     color: #0f172a !important;
     overflow: visible !important;
+  }
+
+  #projects-employees-print-sheet .projects-print-page {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  #projects-employees-print-sheet .projects-print-page-break {
+    break-after: page !important;
+    page-break-after: always !important;
   }
 
   #projects-employees-print-sheet table {

@@ -23,11 +23,21 @@ interface ProjectsPrintHistoryModalProps {
   onClose: () => void;
   projects: CompanyProject[];
   requests: OperationalRequest[];
+  totalUnfilteredCount?: number;
+  activeFiltersSummary?: string;
   printedBy?: string;
 }
 
+type SelectionChoice = 'all' | '1' | '2' | '3' | '5' | 'custom_records' | 'custom_pages';
+
 const PRINT_TARGET_ATTR = 'projects-employees-report';
 const PRODUCTION_DOMAIN = 'https://nexops-enterprise-hub.vercel.app';
+const PRESET_COUNTS: Exclude<SelectionChoice, 'all' | 'custom_records' | 'custom_pages'>[] = [
+  '1',
+  '2',
+  '3',
+  '5',
+];
 
 function resolveProjectOutcome(proj: CompanyProject): ProjectOutcomeStatus {
   if (proj.outcomeStatus) return proj.outcomeStatus;
@@ -50,16 +60,109 @@ function formatPkr(amount: number): string {
   return `PKR ${Math.round(amount).toLocaleString()}`;
 }
 
+function parseNumericRange(
+  raw: string,
+  maxValue: number,
+  unitSingular: string,
+  unitPlural: string,
+  exampleRange: string,
+): { valid: boolean; start: number; end: number; error?: string } {
+  const cleaned = raw.trim();
+  if (!cleaned) {
+    return {
+      valid: false,
+      start: 1,
+      end: 1,
+      error: `Enter a ${unitSingular} number or range (e.g., ${exampleRange}).`,
+    };
+  }
+  const singleMatch = cleaned.match(/^(\d+)$/);
+  if (singleMatch) {
+    const val = parseInt(singleMatch[1], 10);
+    if (val < 1 || val > maxValue) {
+      return {
+        valid: false,
+        start: 1,
+        end: maxValue,
+        error: `${unitSingular[0].toUpperCase()}${unitSingular.slice(1)} must be between 1 and ${maxValue.toLocaleString()}.`,
+      };
+    }
+    return { valid: true, start: val, end: val };
+  }
+  const rangeMatch = cleaned.match(/^(\d+)\s*[-–to]+\s*(\d+)$/i);
+  if (rangeMatch) {
+    const start = parseInt(rangeMatch[1], 10);
+    const end = parseInt(rangeMatch[2], 10);
+    if (start < 1 || end < 1 || start > maxValue || end > maxValue) {
+      return {
+        valid: false,
+        start: 1,
+        end: maxValue,
+        error: `Range must stay within ${unitPlural} 1 to ${maxValue.toLocaleString()}.`,
+      };
+    }
+    if (start > end) {
+      return {
+        valid: false,
+        start: end,
+        end: start,
+        error: `Start ${unitSingular} cannot be greater than end ${unitSingular}.`,
+      };
+    }
+    return { valid: true, start, end };
+  }
+  return {
+    valid: false,
+    start: 1,
+    end: 1,
+    error: `Use a single ${unitSingular} (e.g., 1) or range (e.g., ${exampleRange}).`,
+  };
+}
+
 export function ProjectsPrintHistoryModal({
   open,
   onClose,
   projects,
   requests,
+  totalUnfilteredCount,
+  activeFiltersSummary = 'All projects / clients (no filters)',
   printedBy,
 }: ProjectsPrintHistoryModalProps) {
+  const [selectionChoice, setSelectionChoice] = useState<SelectionChoice>('all');
+  const [projectsPerPage, setProjectsPerPage] = useState<2 | 4 | 6 | 10>(4);
+  const [customRecordsInput, setCustomRecordsInput] = useState<string>('1-4');
+  const [customPagesInput, setCustomPagesInput] = useState<string>('1-2');
+  const [includeEmployeesHistory, setIncludeEmployeesHistory] = useState<boolean>(false);
   const [generatedAt, setGeneratedAt] = useState<string>(() => new Date().toISOString());
+
   const cleanupTimerRef = useRef<number | null>(null);
   const previousDocTitleRef = useRef<string | null>(null);
+
+  const effectiveTotalCount = totalUnfilteredCount ?? projects.length;
+  const totalPages = Math.max(1, Math.ceil(projects.length / projectsPerPage));
+
+  useEffect(() => {
+    if (!open) return;
+    setSelectionChoice('all');
+    setProjectsPerPage(4);
+    setCustomRecordsInput(`1-${Math.min(4, Math.max(1, projects.length))}`);
+    setCustomPagesInput(`1-${Math.min(2, Math.max(1, Math.ceil(projects.length / 4)))}`);
+    setIncludeEmployeesHistory(false);
+    setGeneratedAt(new Date().toISOString());
+  }, [open, projects.length]);
+
+  useEffect(() => {
+    if (
+      selectionChoice !== 'all' &&
+      selectionChoice !== 'custom_records' &&
+      selectionChoice !== 'custom_pages'
+    ) {
+      const n = parseInt(selectionChoice, 10);
+      if (n > totalPages) {
+        setSelectionChoice('all');
+      }
+    }
+  }, [selectionChoice, totalPages]);
 
   const cleanupPrintContext = useCallback(() => {
     if (cleanupTimerRef.current !== null) {
@@ -75,19 +178,9 @@ export function ProjectsPrintHistoryModal({
 
   useEffect(() => {
     if (!open) return;
-    setGeneratedAt(new Date().toISOString());
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
-      }
-    };
-    const handleBeforePrint = () => {
-      setGeneratedAt(new Date().toISOString());
-      document.documentElement.setAttribute('data-print-target', PRINT_TARGET_ATTR);
-      if (previousDocTitleRef.current === null) {
-        previousDocTitleRef.current = document.title;
-        document.title = 'NexOps Enterprise Hub - Projects & Full Employees Print History';
       }
     };
     const handleAfterPrint = () => {
@@ -95,26 +188,122 @@ export function ProjectsPrintHistoryModal({
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('beforeprint', handleBeforePrint);
     window.addEventListener('afterprint', handleAfterPrint);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('beforeprint', handleBeforePrint);
       window.removeEventListener('afterprint', handleAfterPrint);
       cleanupPrintContext();
     };
   }, [open, onClose, cleanupPrintContext]);
 
-  const handlePrintNow = useCallback(() => {
-    setGeneratedAt(new Date().toISOString());
-    document.documentElement.setAttribute('data-print-target', PRINT_TARGET_ATTR);
-    if (previousDocTitleRef.current === null) {
-      previousDocTitleRef.current = document.title;
+  const selection = useMemo(() => {
+    if (projects.length === 0) {
+      return {
+        valid: false,
+        startPage: 0,
+        endPage: 0,
+        startRecord: 0,
+        endRecord: 0,
+        selectedProjects: [] as CompanyProject[],
+        error: 'No projects or clients match the current filters.',
+      };
     }
-    document.title = 'NexOps Enterprise Hub - Projects & Full Employees Print History';
-    window.print();
-    cleanupTimerRef.current = window.setTimeout(cleanupPrintContext, 500);
-  }, [cleanupPrintContext]);
+
+    if (selectionChoice === 'custom_records') {
+      const parsed = parseNumericRange(
+        customRecordsInput,
+        projects.length,
+        'record',
+        'records',
+        `1-${Math.min(4, projects.length)}`,
+      );
+      if (!parsed.valid) {
+        return {
+          valid: false,
+          startPage: 0,
+          endPage: 0,
+          startRecord: 0,
+          endRecord: 0,
+          selectedProjects: [] as CompanyProject[],
+          error: parsed.error,
+        };
+      }
+      const selectedProjects = projects.slice(parsed.start - 1, parsed.end);
+      const pageCount = Math.max(1, Math.ceil(selectedProjects.length / projectsPerPage));
+      return {
+        valid: selectedProjects.length > 0,
+        startPage: 1,
+        endPage: pageCount,
+        startRecord: parsed.start,
+        endRecord: parsed.end,
+        selectedProjects,
+        error: undefined,
+      };
+    }
+
+    let startPage = 1;
+    let endPage = totalPages;
+
+    if (selectionChoice === 'custom_pages') {
+      const parsed = parseNumericRange(
+        customPagesInput,
+        totalPages,
+        'page',
+        'pages',
+        `1-${Math.min(2, totalPages)}`,
+      );
+      if (!parsed.valid) {
+        return {
+          valid: false,
+          startPage: 0,
+          endPage: 0,
+          startRecord: 0,
+          endRecord: 0,
+          selectedProjects: [] as CompanyProject[],
+          error: parsed.error,
+        };
+      }
+      startPage = parsed.start;
+      endPage = parsed.end;
+    } else if (selectionChoice !== 'all') {
+      const count = Math.min(parseInt(selectionChoice, 10), totalPages);
+      startPage = 1;
+      endPage = count;
+    }
+
+    const startIdx = (startPage - 1) * projectsPerPage;
+    const endIdxExclusive = Math.min(projects.length, endPage * projectsPerPage);
+    const selectedProjects = projects.slice(startIdx, endIdxExclusive);
+
+    return {
+      valid: selectedProjects.length > 0,
+      startPage,
+      endPage,
+      startRecord: startIdx + 1,
+      endRecord: endIdxExclusive,
+      selectedProjects,
+      error: undefined,
+    };
+  }, [projects, totalPages, projectsPerPage, selectionChoice, customRecordsInput, customPagesInput]);
+
+  const pageChunks = useMemo(() => {
+    if (!selection.valid) return [];
+    const chunks: { pageNumber: number; startIndex: number; items: CompanyProject[] }[] = [];
+    const selected = selection.selectedProjects;
+    const totalSelectedPages = Math.max(1, Math.ceil(selected.length / projectsPerPage));
+    for (let i = 0; i < totalSelectedPages; i += 1) {
+      const sliceStart = i * projectsPerPage;
+      const items = selected.slice(sliceStart, sliceStart + projectsPerPage);
+      if (items.length > 0) {
+        chunks.push({
+          pageNumber: i + 1,
+          startIndex: selection.startRecord - 1 + sliceStart,
+          items,
+        });
+      }
+    }
+    return chunks;
+  }, [projectsPerPage, selection]);
 
   const linkedRequestCountByCode = useMemo(() => {
     const map = new Map<string, number>();
@@ -134,7 +323,7 @@ export function ProjectsPrintHistoryModal({
     let totalInvestedPkr = 0;
     let totalParticipants = 0;
 
-    for (const proj of projects) {
+    for (const proj of selection.selectedProjects) {
       const outcome = resolveProjectOutcome(proj);
       if (outcome === 'Passed') passed += 1;
       else if (outcome === 'Dropped') dropped += 1;
@@ -149,7 +338,7 @@ export function ProjectsPrintHistoryModal({
     }
 
     return {
-      total: projects.length,
+      total: selection.selectedProjects.length,
       passed,
       active,
       dropped,
@@ -158,7 +347,7 @@ export function ProjectsPrintHistoryModal({
       netBalancePkr: totalReceivedPkr - totalInvestedPkr,
       totalParticipants,
     };
-  }, [projects]);
+  }, [selection.selectedProjects]);
 
   const employeeSummary = useMemo(() => {
     let passed = 0;
@@ -185,390 +374,553 @@ export function ProjectsPrintHistoryModal({
       managers,
       totalSalary,
       totalBonuses,
+      grandTotal: totalSalary + totalBonuses,
     };
   }, []);
+
+  const handlePrintSelected = useCallback(() => {
+    if (!selection.valid || pageChunks.length === 0) return;
+    setGeneratedAt(new Date().toISOString());
+    document.documentElement.setAttribute('data-print-target', PRINT_TARGET_ATTR);
+    if (previousDocTitleRef.current === null) {
+      previousDocTitleRef.current = document.title;
+    }
+    const labelSuffix =
+      selection.selectedProjects.length === projects.length && selection.startRecord === 1
+        ? `All ${projects.length} Projects`
+        : `Projects ${selection.startRecord}-${selection.endRecord}`;
+    document.title = `NexOps Enterprise Hub - Projects & Clients (${labelSuffix}${
+      includeEmployeesHistory ? ' + Full Employees History' : ''
+    })`;
+    window.requestAnimationFrame(() => {
+      window.print();
+      cleanupTimerRef.current = window.setTimeout(cleanupPrintContext, 500);
+    });
+  }, [selection, pageChunks.length, projects.length, includeEmployeesHistory, cleanupPrintContext]);
 
   if (!open || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div
-      className="print-report-overlay projects-employees-print-root fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/70 p-2 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="projects-employees-print-heading"
-    >
-      <div className="print-report-dialog flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl">
-        {/* Non-printable action bar */}
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
-          <div className="min-w-0">
-            <h2
-              id="projects-employees-print-heading"
-              className="font-display text-sm font-bold text-[#0F172A] sm:text-base"
-            >
-              Projects &amp; Full Employees Print History
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-600">
-              {projectSummary.total} projects · {projectSummary.totalParticipants} recorded work history entries ·{' '}
-              {employeeSummary.total.toLocaleString()} employees (white high-contrast print sheet enforced)
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrintNow}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
-            >
-              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Print Now</span>
-            </button>
+    <>
+      {/* Pre-Print Page Selection Modal (hidden during print) */}
+      <div
+        className="no-print fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/65 p-3 sm:p-4 dark:bg-slate-950/80"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="projects-print-dialog-title"
+      >
+        <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/70">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-white dark:bg-indigo-600">
+                <Printer className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  id="projects-print-dialog-title"
+                  className="font-display text-sm font-bold text-slate-900 sm:text-base dark:text-slate-100"
+                >
+                  Print Projects / Clients
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Choose how many pages or records to print before opening the print dialog
+                </p>
+              </div>
+            </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close print preview"
-              className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap"
+              aria-label="Close print options"
+              className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Close</span>
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="space-y-4 px-5 py-5">
+            {/* Side Dropdown Question Row */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <label
+                htmlFor="projects-print-page-select"
+                className="text-xs font-bold text-slate-800 dark:text-slate-100"
+              >
+                How many pages / records to print?
+              </label>
+              <select
+                id="projects-print-page-select"
+                aria-label="Select pages or project records to print"
+                value={selectionChoice}
+                onChange={(e) => setSelectionChoice(e.target.value as SelectionChoice)}
+                className="h-9 w-full shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#0F172A] focus:outline-none sm:w-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-400"
+              >
+                <option value="all">
+                  All ({projects.length} {projects.length === 1 ? 'record' : 'records'} · {totalPages}{' '}
+                  {totalPages === 1 ? 'Page' : 'Pages'})
+                </option>
+                {PRESET_COUNTS.map((cnt) => {
+                  const num = parseInt(cnt, 10);
+                  const disabled = num > totalPages;
+                  const endPreview = Math.min(num * projectsPerPage, projects.length);
+                  return (
+                    <option key={cnt} value={cnt} disabled={disabled}>
+                      {num} {num === 1 ? 'Page' : 'Pages'}
+                      {disabled ? ` (max ${totalPages})` : ` (Records 1–${endPreview})`}
+                    </option>
+                  );
+                })}
+                <option value="custom_records">Custom Record Range (e.g., 1-5)</option>
+                <option value="custom_pages">Custom Page Range (e.g., 1-2)</option>
+              </select>
+            </div>
+
+            {/* Print Density Side Dropdown */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              <label
+                htmlFor="projects-print-density-select"
+                className="text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
+                Records per printed page
+              </label>
+              <select
+                id="projects-print-density-select"
+                aria-label="Select projects per printed page"
+                value={projectsPerPage}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setProjectsPerPage(v === 10 ? 10 : v === 6 ? 6 : v === 2 ? 2 : 4);
+                }}
+                className="h-9 w-full shrink-0 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-[#0F172A] focus:outline-none sm:w-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-400"
+              >
+                <option value={2}>2 records / page (Detailed)</option>
+                <option value={4}>4 records / page (Comfortable)</option>
+                <option value={6}>6 records / page (Compact)</option>
+                <option value={10}>10 records / page (Dense)</option>
+              </select>
+            </div>
+
+            {/* Conditional Custom Record Range Input */}
+            {selectionChoice === 'custom_records' && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <label
+                    htmlFor="projects-print-custom-records"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Record range (1–{projects.length})
+                  </label>
+                  <input
+                    id="projects-print-custom-records"
+                    type="text"
+                    value={customRecordsInput}
+                    onChange={(e) => setCustomRecordsInput(e.target.value)}
+                    placeholder={`e.g., 1-${Math.min(5, Math.max(1, projects.length))}`}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-[#0F172A] focus:outline-none sm:w-48 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-indigo-400"
+                  />
+                </div>
+                {selection.error && (
+                  <p role="alert" className="mt-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                    {selection.error}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Conditional Custom Page Range Input */}
+            {selectionChoice === 'custom_pages' && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <label
+                    htmlFor="projects-print-custom-pages"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Custom page range (1–{totalPages})
+                  </label>
+                  <input
+                    id="projects-print-custom-pages"
+                    type="text"
+                    value={customPagesInput}
+                    onChange={(e) => setCustomPagesInput(e.target.value)}
+                    placeholder={`e.g., 1-${Math.min(2, totalPages)}`}
+                    className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-900 focus:border-[#0F172A] focus:outline-none sm:w-48 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-indigo-400"
+                  />
+                </div>
+                {selection.error && (
+                  <p role="alert" className="mt-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                    {selection.error}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Optional Full Employee Print History Toggle */}
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+              <input
+                type="checkbox"
+                checked={includeEmployeesHistory}
+                onChange={(e) => setIncludeEmployeesHistory(e.target.checked)}
+                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 accent-[#0F172A] dark:accent-indigo-500"
+              />
+              <span className="text-slate-700 dark:text-slate-200">
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                  Include full &ldquo;Our Employee&rdquo; print history ({employeeSummary.total.toLocaleString()} employees)
+                </strong>
+                <span className="mt-0.5 block text-[11px] text-slate-500 dark:text-slate-400">
+                  Unchecked prints only the selected Projects / Clients pages above.
+                </span>
+              </span>
+            </label>
+
+            {/* Concise Summary Box */}
+            <dl className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/70">
+              <div className="flex items-start justify-between gap-3">
+                <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
+                  Selected Projects / Clients
+                </dt>
+                <dd className="text-right font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {selection.valid
+                    ? `${selection.startRecord}–${selection.endRecord} (${projectSummary.total} of ${projects.length})`
+                    : '0'}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
+                  Estimated Pages
+                </dt>
+                <dd className="text-right font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                  {selection.valid
+                    ? `${pageChunks.length} ${pageChunks.length === 1 ? 'page' : 'pages'}${
+                        selectionChoice === 'custom_records'
+                          ? ` (${projectsPerPage}/page)`
+                          : ` of ${totalPages}`
+                      }${includeEmployeesHistory ? ' + Employee history' : ''}`
+                    : '—'}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <dt className="shrink-0 font-medium text-slate-500 dark:text-slate-400">
+                  Active Filters
+                </dt>
+                <dd className="min-w-0 break-words text-right text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  {activeFiltersSummary}
+                  {projects.length !== effectiveTotalCount && (
+                    <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                      ({projects.length} of {effectiveTotalCount})
+                    </span>
+                  )}
+                </dd>
+              </div>
+              <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                Printouts always use a crisp white background (#FFFFFF) with high-contrast dark text (#0F172A), even while Dark Mode is active on screen.
+              </div>
+            </dl>
+          </div>
+
+          {/* Footer Actions */}
+          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!selection.valid}
+              onClick={handlePrintSelected}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+            >
+              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Print Selected</span>
             </button>
           </div>
         </div>
+      </div>
 
-        {/* Scrollable print sheet preview (always crisp white background & dark ink) */}
-        <div className="print-report-scroll flex-1 overflow-y-auto bg-slate-100 p-3 sm:p-6">
-          <div
-            id="projects-employees-print-sheet"
-            className="mx-auto max-w-[1120px] space-y-6 rounded-xl border border-slate-200 bg-white p-5 text-[#0F172A] shadow-sm sm:p-8"
+      {/* Print-Only Portal Sheet: Strictly renders ONLY the selected Projects / Clients pages */}
+      <div
+        id="projects-employees-print-sheet"
+        className="projects-employees-print-root hidden bg-white text-[#0F172A]"
+        aria-hidden="true"
+      >
+        {pageChunks.map((chunk, chunkIdx) => (
+          <section
+            key={`projects-print-page-${chunk.pageNumber}`}
+            className={`projects-print-page ${
+              chunkIdx < pageChunks.length - 1 || includeEmployeesHistory
+                ? 'projects-print-page-break'
+                : ''
+            }`}
           >
-            {/* Official Report Header */}
-            <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#0F172A] pb-4">
+            {/* Page Header */}
+            <header className="mb-3 flex items-start justify-between gap-4 border-b-2 border-[#0F172A] pb-2.5">
               <div>
-                <p className="text-[11px] font-bold tracking-wider text-slate-600 uppercase">
+                <p className="text-[10px] font-bold tracking-wider text-slate-600 uppercase">
                   NexOps Enterprise Hub
                 </p>
-                <h1 className="mt-1 font-display text-xl font-bold text-[#0F172A] sm:text-2xl">
-                  Projects Portfolio &amp; Full &ldquo;Our Employee&rdquo; Print History
+                <h1 className="mt-0.5 font-display text-lg font-bold text-[#0F172A]">
+                  Projects / Clients Printout
                 </h1>
-                <p className="mt-1 text-xs text-slate-600">
-                  Unified Operations, QA &amp; Approval · {PRODUCTION_DOMAIN}
+                <p className="mt-0.5 text-[10px] text-slate-600">
+                  Filters: {activeFiltersSummary} · {PRODUCTION_DOMAIN}
                 </p>
               </div>
-              <div className="text-left text-xs text-slate-700 sm:text-right">
-                <p>
-                  <span className="font-semibold text-[#0F172A]">Generated:</span>{' '}
-                  {formatDateTime(generatedAt)}
+              <div className="text-right text-[10px] text-slate-700">
+                <p className="font-bold text-[#0F172A]">
+                  Page {chunk.pageNumber} of {pageChunks.length}
                 </p>
-                {printedBy && (
-                  <p className="mt-0.5">
-                    <span className="font-semibold text-[#0F172A]">Prepared By:</span> {printedBy}
-                  </p>
-                )}
-                <p className="mt-0.5 font-mono text-[11px] text-slate-600">
-                  Scope: {projectSummary.total} Projects · {employeeSummary.total.toLocaleString()} Employees
+                <p>
+                  Showing {chunk.startIndex + 1}–{chunk.startIndex + chunk.items.length} of{' '}
+                  {projects.length}
+                </p>
+                <p>
+                  {formatDateTime(generatedAt)}
+                  {printedBy ? ` · ${printedBy}` : ''}
                 </p>
               </div>
             </header>
 
-            {/* Executive Summary KPI Strip */}
-            <section aria-label="Portfolio and workforce summary" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Projects</p>
-                <p className="mt-0.5 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
-                  {projectSummary.total}
-                </p>
-                <p className="text-[10px] text-slate-600">
-                  {projectSummary.passed}P · {projectSummary.active}A · {projectSummary.dropped}D
-                </p>
+            {/* Portfolio KPI Strip on Page 1 only (scoped strictly to selected projects) */}
+            {chunkIdx === 0 && (
+              <div className="mb-3 grid grid-cols-4 gap-2 text-[10.5px]">
+                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
+                  <p className="text-[9.5px] font-semibold text-slate-600">Selected Projects</p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                    {projectSummary.total}
+                  </p>
+                  <p className="text-[9px] text-slate-600">
+                    {projectSummary.passed}P · {projectSummary.active}A · {projectSummary.dropped}D
+                  </p>
+                </div>
+                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
+                  <p className="text-[9.5px] font-semibold text-slate-600">Amount Received</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                    {formatPkr(projectSummary.totalReceivedPkr)}
+                  </p>
+                  <p className="text-[9px] text-slate-600">PKR equivalent</p>
+                </div>
+                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
+                  <p className="text-[9.5px] font-semibold text-slate-600">Amount Invested</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                    {formatPkr(projectSummary.totalInvestedPkr)}
+                  </p>
+                  <p className="text-[9px] text-slate-600">PKR equivalent</p>
+                </div>
+                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
+                  <p className="text-[9.5px] font-semibold text-slate-600">Net Balance</p>
+                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
+                    {formatPkr(projectSummary.netBalancePkr)}
+                  </p>
+                  <p className="text-[9px] text-slate-600">Received − Invested</p>
+                </div>
               </div>
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Amount Received</p>
-                <p className="mt-0.5 font-mono text-xs font-bold text-emerald-800 tabular-nums sm:text-sm">
-                  {formatPkr(projectSummary.totalReceivedPkr)}
-                </p>
-                <p className="text-[10px] text-slate-600">PKR equivalent</p>
-              </div>
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Amount Invested</p>
-                <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums sm:text-sm">
-                  {formatPkr(projectSummary.totalInvestedPkr)}
-                </p>
-                <p className="text-[10px] text-slate-600">PKR equivalent</p>
-              </div>
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Net Balance</p>
-                <p
-                  className={`mt-0.5 font-mono text-xs font-bold tabular-nums sm:text-sm ${
-                    projectSummary.netBalancePkr >= 0 ? 'text-emerald-800' : 'text-rose-800'
-                  }`}
-                >
-                  {formatPkr(projectSummary.netBalancePkr)}
-                </p>
-                <p className="text-[10px] text-slate-600">Received − Invested</p>
-              </div>
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Our Employee</p>
-                <p className="mt-0.5 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
-                  {employeeSummary.total.toLocaleString()}
-                </p>
-                <p className="text-[10px] text-slate-600">
-                  {employeeSummary.managers} managers
-                </p>
-              </div>
-              <div className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3">
-                <p className="text-[11px] font-semibold text-slate-600">Monthly Payroll</p>
-                <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums sm:text-sm">
-                  {formatPkr(employeeSummary.totalSalary)}
-                </p>
-                <p className="text-[10px] text-slate-600">
-                  +{formatPkr(employeeSummary.totalBonuses)} bonus
-                </p>
-              </div>
-            </section>
+            )}
 
-            {/* Section 1: Project Details, Financials & Participation */}
-            <section aria-labelledby="print-projects-section-heading" className="space-y-3">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-300 pb-2">
-                <h2
-                  id="print-projects-section-heading"
-                  className="font-display text-base font-bold text-[#0F172A]"
-                >
-                  1. Projects Details &amp; Participation ({projects.length})
-                </h2>
-                <span className="text-[11px] text-slate-600">
-                  Includes financials, Workers View, and recorded contributor participation
-                </span>
-              </div>
+            {/* Selected Project Cards */}
+            <div className="space-y-2.5">
+              {chunk.items.map((proj) => {
+                const outcome = resolveProjectOutcome(proj);
+                const cur = proj.currency || 'PKR';
+                const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
+                const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
+                const balance = received - invested;
+                const utilPct = getBudgetUtilizationPct(received, invested);
+                const linkedCount = linkedRequestCountByCode.get(proj.code.trim().toUpperCase()) ?? 0;
+                const history = proj.workHistory ?? [];
 
-              <div className="space-y-3">
-                {projects.map((proj) => {
-                  const outcome = resolveProjectOutcome(proj);
-                  const cur = proj.currency || 'PKR';
-                  const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
-                  const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
-                  const balance = received - invested;
-                  const utilPct = getBudgetUtilizationPct(received, invested);
-                  const linkedCount = linkedRequestCountByCode.get(proj.code.trim().toUpperCase()) ?? 0;
-                  const history = proj.workHistory ?? [];
-
-                  return (
-                    <article
-                      key={proj.id}
-                      className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3.5 text-xs text-[#111827]"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 pb-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-mono text-xs font-bold text-[#0F172A]">
-                              {proj.code}
-                            </span>
-                            <h3 className="font-display text-sm font-bold text-[#0F172A]">
-                              {proj.name}
-                            </h3>
-                            <span
-                              className={`print-color-exact inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${getOutcomeBadgeClasses(
-                                outcome,
-                              )}`}
-                            >
-                              {outcome}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-[11px] text-slate-600">
-                            {proj.type} · Dept: {proj.department} · Lead: {proj.leadManager} ·{' '}
-                            Target Hours: {proj.budgetHours.toLocaleString()}h · Linked Requests: {linkedCount}
-                          </p>
+                return (
+                  <article
+                    key={proj.id}
+                    className="print-avoid-break rounded-lg border border-slate-300 bg-white p-3 text-[11px] text-[#111827]"
+                  >
+                    <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-1.5">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-[11px] font-bold text-[#0F172A]">
+                            {proj.code}
+                          </span>
+                          <h2 className="font-display text-xs font-bold text-[#0F172A]">
+                            {proj.name}
+                          </h2>
+                          <span
+                            className={`print-color-exact inline-flex items-center rounded border px-1.5 py-0.5 text-[9.5px] font-bold ${getOutcomeBadgeClasses(
+                              outcome,
+                            )}`}
+                          >
+                            {outcome}
+                          </span>
                         </div>
-
-                        <div className="text-left font-mono text-[11px] tabular-nums sm:text-right">
-                          <p className="text-emerald-800">
-                            <span className="font-semibold text-slate-700">Received:</span>{' '}
-                            {formatCurrency(received, cur)}
-                          </p>
-                          <p className="text-[#0F172A]">
-                            <span className="font-semibold text-slate-700">Invested:</span>{' '}
-                            {formatCurrency(invested, cur)} ({utilPct}%)
-                          </p>
-                          <p className={balance >= 0 ? 'text-emerald-800' : 'text-rose-800'}>
-                            <span className="font-semibold text-slate-700">Balance:</span>{' '}
-                            {balance >= 0
-                              ? `${formatCurrency(balance, cur)} remaining`
-                              : `${formatCurrency(Math.abs(balance), cur)} over`}
-                          </p>
-                        </div>
+                        <p className="mt-0.5 text-[10px] text-slate-600">
+                          {proj.type} · Dept: {proj.department} · Lead: {proj.leadManager} ·{' '}
+                          Target Hours: {proj.budgetHours.toLocaleString()}h · Linked Requests: {linkedCount}
+                        </p>
                       </div>
 
-                      {proj.summary && (
-                        <p className="mt-2 leading-relaxed text-[#111827]">
-                          <span className="font-bold text-[#0F172A]">Summary:</span> {proj.summary}
+                      <div className="shrink-0 text-right font-mono text-[10px] tabular-nums">
+                        <p>
+                          <span className="font-semibold text-slate-700">Received:</span>{' '}
+                          {formatCurrency(received, cur)}
                         </p>
-                      )}
-                      <p className="mt-1 leading-relaxed text-[#111827]">
-                        <span className="font-bold text-[#0F172A]">Workers View:</span>{' '}
-                        {proj.workersView || buildDefaultWorkersView(proj)}
+                        <p>
+                          <span className="font-semibold text-slate-700">Invested:</span>{' '}
+                          {formatCurrency(invested, cur)} ({utilPct}%)
+                        </p>
+                        <p>
+                          <span className="font-semibold text-slate-700">Balance:</span>{' '}
+                          {balance >= 0
+                            ? `${formatCurrency(balance, cur)} remaining`
+                            : `${formatCurrency(Math.abs(balance), cur)} over`}
+                        </p>
+                      </div>
+                    </div>
+
+                    {proj.summary && (
+                      <p className="mt-1.5 text-[10.5px] leading-snug text-[#111827]">
+                        <span className="font-bold text-[#0F172A]">Summary:</span> {proj.summary}
                       </p>
+                    )}
+                    <p className="mt-1 text-[10.5px] leading-snug text-[#111827]">
+                      <span className="font-bold text-[#0F172A]">Workers View:</span>{' '}
+                      {proj.workersView || buildDefaultWorkersView(proj)}
+                    </p>
 
-                      {history.length > 0 && (
-                        <div className="mt-2.5 border-t border-slate-200 pt-2">
-                          <p className="text-[11px] font-bold text-[#0F172A]">
-                            Participation &amp; Work History ({history.length})
-                          </p>
-                          <div className="mt-1 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                            {history.map((entry) => (
-                              <div
-                                key={entry.id}
-                                className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px]"
-                              >
-                                <div className="flex flex-wrap items-baseline justify-between gap-1">
-                                  <span className="font-bold text-[#0F172A]">
-                                    {entry.contributorName}
-                                  </span>
-                                  <span className="font-mono text-[10px] text-slate-600">
-                                    {entry.milestoneTag} · {entry.dateLabel}
-                                  </span>
-                                </div>
-                                <p className="text-[10px] text-slate-600">
-                                  {entry.contributorRole} · {entry.contributorDepartment}
-                                </p>
-                                <p className="mt-0.5 leading-snug text-[#111827]">
-                                  {entry.workSummary}
-                                </p>
+                    {history.length > 0 && (
+                      <div className="mt-2 border-t border-slate-200 pt-1.5">
+                        <p className="text-[10px] font-bold text-[#0F172A]">
+                          Participation &amp; Work History ({history.length})
+                        </p>
+                        <div className="mt-1 grid grid-cols-2 gap-1.5">
+                          {history.map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="rounded border border-slate-200 bg-white px-2 py-1 text-[9.5px]"
+                            >
+                              <div className="flex items-baseline justify-between gap-1">
+                                <span className="font-bold text-[#0F172A]">
+                                  {entry.contributorName}
+                                </span>
+                                <span className="font-mono text-[9px] text-slate-600">
+                                  {entry.milestoneTag} · {entry.dateLabel}
+                                </span>
                               </div>
-                            ))}
-                          </div>
+                              <p className="text-[9px] text-slate-600">
+                                {entry.contributorRole} · {entry.contributorDepartment}
+                              </p>
+                              <p className="mt-0.5 leading-snug text-[#111827]">
+                                {entry.workSummary}
+                              </p>
+                            </div>
+                          ))}
                         </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        ))}
 
-            {/* Section 2: Complete "Our Employee" Print History (All 1,150 Employees) */}
-            <section
-              aria-labelledby="print-employees-history-heading"
-              className="space-y-2.5 border-t-2 border-[#0F172A] pt-4"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2
-                  id="print-employees-history-heading"
-                  className="font-display text-base font-bold text-[#0F172A]"
-                >
-                  2. Full &ldquo;Our Employee&rdquo; Print History ({employeeSummary.total.toLocaleString()} Employees)
-                </h2>
-                <span className="text-[11px] text-slate-600">
-                  Passed: {employeeSummary.passed} · Active: {employeeSummary.active} · Dropped: {employeeSummary.dropped} · Managers: {employeeSummary.managers}
-                </span>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse border border-slate-300 text-left text-[10.5px] leading-snug text-[#111827]">
-                  <thead>
-                    <tr className="bg-slate-100 text-[#0F172A]">
-                      <th className="border border-slate-300 px-1.5 py-1.5 text-center font-bold">#</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold whitespace-nowrap">Code</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold">Employee Name</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold">Designation</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold">Department</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold">Region</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 font-bold">Category</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 text-center font-bold">Status</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 text-right font-bold whitespace-nowrap">Salary (PKR)</th>
-                      <th className="border border-slate-300 px-1.5 py-1.5 text-right font-bold whitespace-nowrap">Bonuses (PKR)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {ENTERPRISE_EMPLOYEES.map((emp, idx) => (
-                      <tr key={emp.id} className="even:bg-slate-50/70">
-                        <td className="border border-slate-200 px-1.5 py-1 text-center font-mono tabular-nums text-slate-600">
-                          {idx + 1}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1 font-mono font-semibold whitespace-nowrap text-[#0F172A]">
-                          {emp.employeeCode}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1 font-semibold text-[#0F172A]">
-                          {emp.name}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1">{emp.designation}</td>
-                        <td className="border border-slate-200 px-1.5 py-1">{emp.department}</td>
-                        <td className="border border-slate-200 px-1.5 py-1 whitespace-nowrap">{emp.region}</td>
-                        <td className="border border-slate-200 px-1.5 py-1">
-                          {emp.isManager ? `${emp.staffCategory} (Mgr)` : emp.staffCategory}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1 text-center font-semibold">
-                          {emp.approvalOutcome}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1 text-right font-mono tabular-nums whitespace-nowrap">
-                          {emp.salary.toLocaleString()}
-                        </td>
-                        <td className="border border-slate-200 px-1.5 py-1 text-right font-mono tabular-nums whitespace-nowrap">
-                          {emp.bonuses.toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div
-                aria-label="Full dataset employee compensation totals"
-                className="employees-totals-summary print-avoid-break mt-3 border-2 border-[#0F172A] bg-white px-3.5 py-3 text-[#0F172A]"
+        {/* Optional Section 2: Complete "Our Employee" Print History (All 1,150 Employees) */}
+        {includeEmployeesHistory && (
+          <section
+            aria-labelledby="print-employees-history-heading"
+            className="space-y-2 pt-2"
+          >
+            <header className="flex items-baseline justify-between gap-2 border-b-2 border-[#0F172A] pb-2">
+              <h2
+                id="print-employees-history-heading"
+                className="font-display text-base font-bold text-[#0F172A]"
               >
-                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-300 pb-1.5">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F172A]">
-                    End-of-Report Compensation Totals
-                  </h3>
-                  <span className="text-[11px] font-semibold text-[#111827]">
-                    Scope: Full {employeeSummary.total.toLocaleString()}-employee dataset
-                  </span>
-                </div>
-                <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="border border-slate-300 bg-white px-2.5 py-2">
-                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Employees
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                      {employeeSummary.total.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-slate-300 bg-white px-2.5 py-2">
-                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Salaries (PKR)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                      PKR {employeeSummary.totalSalary.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-slate-300 bg-white px-2.5 py-2">
-                    <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                      Total Bonuses (PKR)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                      PKR {employeeSummary.totalBonuses.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="border border-[#0F172A] bg-white px-2.5 py-2">
-                    <dt className="text-[10px] font-bold uppercase tracking-wide text-[#0F172A]">
-                      Grand Total (Salary + Bonus)
-                    </dt>
-                    <dd className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                      PKR {(employeeSummary.totalSalary + employeeSummary.totalBonuses).toLocaleString()}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            </section>
+                Full &ldquo;Our Employee&rdquo; Print History ({employeeSummary.total.toLocaleString()} Employees)
+              </h2>
+              <span className="text-[10px] text-slate-600">
+                Passed: {employeeSummary.passed} · Active: {employeeSummary.active} · Dropped: {employeeSummary.dropped} · Managers: {employeeSummary.managers}
+              </span>
+            </header>
 
-            {/* Footer */}
-            <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-300 pt-3 text-[11px] text-slate-600">
-              <span>
-                NexOps Enterprise Hub · {PRODUCTION_DOMAIN}
-              </span>
-              <span>
-                Verified Print History · {projectSummary.total} Projects &amp; {employeeSummary.total.toLocaleString()} Employees
-              </span>
-            </footer>
-          </div>
-        </div>
+            <table className="w-full border-collapse border border-slate-300 text-left text-[10px] leading-snug text-[#111827]">
+              <thead>
+                <tr className="bg-slate-100 text-[#0F172A]">
+                  <th className="border border-slate-300 px-1.5 py-1 text-center font-bold">#</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold whitespace-nowrap">Code</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold">Employee Name</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold">Designation</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold">Department</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold">Region</th>
+                  <th className="border border-slate-300 px-1.5 py-1 font-bold">Category</th>
+                  <th className="border border-slate-300 px-1.5 py-1 text-center font-bold">Status</th>
+                  <th className="border border-slate-300 px-1.5 py-1 text-right font-bold whitespace-nowrap">Salary (PKR)</th>
+                  <th className="border border-slate-300 px-1.5 py-1 text-right font-bold whitespace-nowrap">Bonuses (PKR)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ENTERPRISE_EMPLOYEES.map((emp, idx) => (
+                  <tr key={emp.id}>
+                    <td className="border border-slate-200 px-1.5 py-0.5 text-center font-mono tabular-nums text-slate-600">
+                      {idx + 1}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 font-mono font-semibold whitespace-nowrap text-[#0F172A]">
+                      {emp.employeeCode}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 font-semibold text-[#0F172A]">
+                      {emp.name}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5">{emp.designation}</td>
+                    <td className="border border-slate-200 px-1.5 py-0.5">{emp.department}</td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 whitespace-nowrap">{emp.region}</td>
+                    <td className="border border-slate-200 px-1.5 py-0.5">
+                      {emp.isManager ? `${emp.staffCategory} (Mgr)` : emp.staffCategory}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 text-center font-semibold">
+                      {emp.approvalOutcome}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 text-right font-mono tabular-nums whitespace-nowrap">
+                      {emp.salary.toLocaleString()}
+                    </td>
+                    <td className="border border-slate-200 px-1.5 py-0.5 text-right font-mono tabular-nums whitespace-nowrap">
+                      {emp.bonuses.toLocaleString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="print-avoid-break">
+                <tr className="bg-white font-bold text-[#0F172A]">
+                  <td
+                    colSpan={8}
+                    className="border-t-2 border-r border-b border-l border-[#0F172A] px-2 py-1.5 text-right text-[10px] font-bold text-[#0F172A]"
+                  >
+                    Total
+                  </td>
+                  <td className="border-t-2 border-r border-b border-[#0F172A] px-1.5 py-1.5 text-right font-mono text-[10px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
+                    PKR {employeeSummary.totalSalary.toLocaleString()}
+                  </td>
+                  <td className="border-t-2 border-r border-b border-[#0F172A] px-1.5 py-1.5 text-right font-mono text-[10px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
+                    PKR {employeeSummary.totalBonuses.toLocaleString()}
+                  </td>
+                </tr>
+                <tr className="bg-white font-bold text-[#0F172A]">
+                  <td
+                    colSpan={8}
+                    className="border-r border-b border-l border-[#0F172A] px-2 py-1.5 text-right text-[10px] font-bold text-[#0F172A]"
+                  >
+                    Combined Total (Salary + Bonus)
+                  </td>
+                  <td
+                    colSpan={2}
+                    className="border-r border-b border-[#0F172A] px-1.5 py-1.5 text-right font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]"
+                  >
+                    PKR {employeeSummary.grandTotal.toLocaleString()}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </section>
+        )}
       </div>
-    </div>,
+    </>,
     document.body,
   );
 }
