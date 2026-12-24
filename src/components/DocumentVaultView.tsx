@@ -57,6 +57,10 @@ import {
   sanitizeSafeUploadDataUrl,
   TEN_GB_BYTES,
 } from '../utils/storage';
+import {
+  PdfExtractorInitialSource,
+  PdfTextExtractorModal,
+} from './PdfTextExtractorModal';
 import { DeadlineStatusBadge, PendingApprovalBadge } from './StatusIndicator';
 
 export interface VaultNewVersionPayload {
@@ -227,6 +231,9 @@ export function DocumentVaultView({
   const [signOffNote, setSignOffNote] = useState('');
   const [signOffError, setSignOffError] = useState('');
   const [showVaultBin, setShowVaultBin] = useState(false);
+  const [pdfExtractorOpen, setPdfExtractorOpen] = useState(false);
+  const [pdfExtractorSource, setPdfExtractorSource] =
+    useState<PdfExtractorInitialSource | null>(null);
   const [rejectModalTarget, setRejectModalTarget] = useState<{
     kind: 'document' | 'signoff';
     doc: DocumentVaultItem;
@@ -769,6 +776,17 @@ export function DocumentVaultView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setPdfExtractorSource(null);
+              setPdfExtractorOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+          >
+            <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            <span>Upload PDF / Extract Text</span>
+          </button>
           {isSuperAdmin && vaultRecycleItems.length > 0 && (
             <button
               type="button"
@@ -1796,6 +1814,25 @@ export function DocumentVaultView({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
+                {isPdfMime(previewDoc.mimeType, previewDoc.fileName) &&
+                  resolveDownloadSource(previewDoc) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = resolveDownloadSource(previewDoc);
+                        if (!url) return;
+                        setPdfExtractorSource({
+                          fileName: previewDoc.fileName || `${previewDoc.title}.pdf`,
+                          url,
+                        });
+                        setPdfExtractorOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      Extract Text
+                    </button>
+                  )}
                 {resolveDownloadSource(previewDoc) && (
                   <a
                     href={resolveDownloadSource(previewDoc)}
@@ -2467,6 +2504,15 @@ export function DocumentVaultView({
           </div>
         </div>
       )}
+
+      <PdfTextExtractorModal
+        open={pdfExtractorOpen}
+        initialSource={pdfExtractorSource}
+        onClose={() => {
+          setPdfExtractorOpen(false);
+          setPdfExtractorSource(null);
+        }}
+      />
     </div>
   );
 }

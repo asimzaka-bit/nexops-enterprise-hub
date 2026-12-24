@@ -1,4 +1,4 @@
-import { Printer, X } from 'lucide-react';
+import { Download, Printer, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -11,6 +11,7 @@ import {
   OperationalRequest,
   ProjectOutcomeStatus,
 } from '../types/nexops';
+import { exportProjectsToExcel } from '../utils/excelExport';
 import {
   convertCurrency,
   formatCurrency,
@@ -319,6 +320,7 @@ export function ProjectsPrintHistoryModal({
     let passed = 0;
     let active = 0;
     let dropped = 0;
+    let totalBudgetPkr = 0;
     let totalReceivedPkr = 0;
     let totalInvestedPkr = 0;
     let totalParticipants = 0;
@@ -330,8 +332,10 @@ export function ProjectsPrintHistoryModal({
       else active += 1;
 
       const cur = proj.currency || 'PKR';
+      const budget = proj.estimatedBudget ?? proj.amountReceived ?? 0;
       const received = proj.amountReceived ?? proj.estimatedBudget ?? 0;
       const invested = proj.amountInvested ?? proj.actualSpend ?? 0;
+      totalBudgetPkr += convertCurrency(budget, cur, 'PKR');
       totalReceivedPkr += convertCurrency(received, cur, 'PKR');
       totalInvestedPkr += convertCurrency(invested, cur, 'PKR');
       totalParticipants += proj.workHistory?.length ?? 0;
@@ -342,6 +346,7 @@ export function ProjectsPrintHistoryModal({
       passed,
       active,
       dropped,
+      totalBudgetPkr,
       totalReceivedPkr,
       totalInvestedPkr,
       netBalancePkr: totalReceivedPkr - totalInvestedPkr,
@@ -611,6 +616,34 @@ export function ProjectsPrintHistoryModal({
                   )}
                 </dd>
               </div>
+              {selection.valid && (
+                <div className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Total Budget
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums dark:text-slate-100">
+                      {formatPkr(projectSummary.totalBudgetPkr)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Total Received
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                      {formatPkr(projectSummary.totalReceivedPkr)}
+                    </dd>
+                  </div>
+                  <div className="text-right">
+                    <dt className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      Total Invested
+                    </dt>
+                    <dd className="font-mono text-[11px] font-bold text-[#0F172A] tabular-nums dark:text-white">
+                      {formatPkr(projectSummary.totalInvestedPkr)}
+                    </dd>
+                  </div>
+                </div>
+              )}
               <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 Printouts always use a crisp white background (#FFFFFF) with high-contrast dark text (#0F172A), even while Dark Mode is active on screen.
               </div>
@@ -618,23 +651,44 @@ export function ProjectsPrintHistoryModal({
           </div>
 
           {/* Footer Actions */}
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              Cancel
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-950/60">
             <button
               type="button"
               disabled={!selection.valid}
-              onClick={handlePrintSelected}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              onClick={() => {
+                if (!selection.valid) return;
+                const label =
+                  selection.selectedProjects.length === projects.length && selection.startRecord === 1
+                    ? `All_${projects.length}`
+                    : `Rows_${selection.startRecord}-${selection.endRecord}`;
+                exportProjectsToExcel(
+                  selection.selectedProjects,
+                  `NexOps_Projects_Clients_${label}.xlsx`,
+                );
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
             >
-              <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Print Selected</span>
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Export Selected (.xlsx)</span>
             </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-9 items-center rounded-lg border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selection.valid}
+                onClick={handlePrintSelected}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Print Selected</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -681,42 +735,6 @@ export function ProjectsPrintHistoryModal({
                 </p>
               </div>
             </header>
-
-            {/* Portfolio KPI Strip on Page 1 only (scoped strictly to selected projects) */}
-            {chunkIdx === 0 && (
-              <div className="mb-3 grid grid-cols-4 gap-2 text-[10.5px]">
-                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
-                  <p className="text-[9.5px] font-semibold text-slate-600">Selected Projects</p>
-                  <p className="mt-0.5 font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                    {projectSummary.total}
-                  </p>
-                  <p className="text-[9px] text-slate-600">
-                    {projectSummary.passed}P · {projectSummary.active}A · {projectSummary.dropped}D
-                  </p>
-                </div>
-                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
-                  <p className="text-[9.5px] font-semibold text-slate-600">Amount Received</p>
-                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                    {formatPkr(projectSummary.totalReceivedPkr)}
-                  </p>
-                  <p className="text-[9px] text-slate-600">PKR equivalent</p>
-                </div>
-                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
-                  <p className="text-[9.5px] font-semibold text-slate-600">Amount Invested</p>
-                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                    {formatPkr(projectSummary.totalInvestedPkr)}
-                  </p>
-                  <p className="text-[9px] text-slate-600">PKR equivalent</p>
-                </div>
-                <div className="print-avoid-break rounded border border-slate-300 bg-white px-2.5 py-2">
-                  <p className="text-[9.5px] font-semibold text-slate-600">Net Balance</p>
-                  <p className="mt-0.5 font-mono text-xs font-bold text-[#0F172A] tabular-nums">
-                    {formatPkr(projectSummary.netBalancePkr)}
-                  </p>
-                  <p className="text-[9px] text-slate-600">Received − Invested</p>
-                </div>
-              </div>
-            )}
 
             {/* Selected Project Cards */}
             <div className="space-y-2.5">
@@ -820,6 +838,39 @@ export function ProjectsPrintHistoryModal({
                 );
               })}
             </div>
+
+            {chunkIdx === pageChunks.length - 1 && (
+              <table
+                aria-label="Selected projects and clients totals"
+                className="print-avoid-break mt-3 w-full border-collapse border-2 border-[#0F172A] bg-white text-[10.5px] text-[#0F172A]"
+              >
+                <tfoot className="print-avoid-break">
+                  <tr className="bg-white font-bold text-[#0F172A]">
+                    <td className="border-t-2 border-r border-b border-l border-[#0F172A] px-2.5 py-2 text-left text-[10.5px] font-bold whitespace-nowrap text-[#0F172A]">
+                      Total ({projectSummary.total})
+                    </td>
+                    <td className="border-t-2 border-r border-b border-[#0F172A] px-2.5 py-2 text-right font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
+                      <span className="mr-1.5 font-sans text-[9.5px] font-semibold uppercase tracking-wide text-slate-600">
+                        Total Budget:
+                      </span>
+                      {formatPkr(projectSummary.totalBudgetPkr)}
+                    </td>
+                    <td className="border-t-2 border-r border-b border-[#0F172A] px-2.5 py-2 text-right font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
+                      <span className="mr-1.5 font-sans text-[9.5px] font-semibold uppercase tracking-wide text-slate-600">
+                        Total Received:
+                      </span>
+                      {formatPkr(projectSummary.totalReceivedPkr)}
+                    </td>
+                    <td className="border-t-2 border-r border-b border-[#0F172A] px-2.5 py-2 text-right font-mono text-[10.5px] font-bold tabular-nums whitespace-nowrap text-[#0F172A]">
+                      <span className="mr-1.5 font-sans text-[9.5px] font-semibold uppercase tracking-wide text-slate-600">
+                        Total Invested:
+                      </span>
+                      {formatPkr(projectSummary.totalInvestedPkr)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            )}
           </section>
         ))}
 

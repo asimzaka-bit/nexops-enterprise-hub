@@ -863,6 +863,50 @@ html[data-density='comfortable'] main table td {
     print-color-adjust: exact !important;
   }
 
+  html[data-print-target='pdf-extracted-text'] .nexops-workspace-shell,
+  html[data-print-target='pdf-extracted-text'] .print-report-overlay {
+    display: none !important;
+  }
+
+  html[data-print-target='pdf-extracted-text'] .pdf-extracted-print-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  #pdf-extracted-print-sheet,
+  #pdf-extracted-print-sheet * {
+    color-scheme: light !important;
+    background-color: #ffffff !important;
+    color: #111827 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  #pdf-extracted-print-sheet h1,
+  #pdf-extracted-print-sheet h2,
+  #pdf-extracted-print-sheet strong {
+    color: #0f172a !important;
+  }
+
+  #pdf-extracted-print-sheet header {
+    border-bottom-color: #0f172a !important;
+  }
+
+  #pdf-extracted-print-sheet .pdf-print-page-block {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    margin-bottom: 14px !important;
+  }
+
+  #pdf-extracted-print-sheet h2 {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
   .print-report-overlay {
     position: static !important;
     inset: auto !important;

@@ -2,6 +2,8 @@ import {
   Briefcase,
   CheckCircle2,
   Coins,
+  Download,
+  FileSpreadsheet,
   FolderKanban,
   History,
   LayoutGrid,
@@ -44,6 +46,10 @@ import {
   getBudgetHealthTone,
   getBudgetUtilizationPct,
 } from '../utils/storage';
+import {
+  exportProjectsToCsv,
+  exportProjectsToExcel,
+} from '../utils/excelExport';
 import { ContributorAvatar } from './ContributorAvatar';
 import { ProjectVisualAsset } from './ProjectVisualAsset';
 import {
@@ -544,7 +550,39 @@ export function ProjectsDirectoryView({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              exportProjectsToExcel(
+                filteredProjects,
+                `NexOps_Projects_Clients_${filteredProjects.length}.xlsx`,
+              )
+            }
+            aria-label="Export Projects and Clients to Excel"
+            title="Export filtered Projects / Clients to Excel (.xlsx) with live SUM formulas"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Export Excel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              exportProjectsToCsv(
+                filteredProjects,
+                `NexOps_Projects_Clients_${filteredProjects.length}.csv`,
+              )
+            }
+            aria-label="Export Projects and Clients to CSV"
+            title="Export filtered Projects / Clients to CSV with PKR totals"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>CSV</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setPrintModalOpen(true)}
