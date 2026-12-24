@@ -907,6 +907,29 @@ html[data-density='comfortable'] main table td {
     page-break-after: avoid !important;
   }
 
+  #pdf-extracted-print-sheet table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+  }
+
+  #pdf-extracted-print-sheet thead {
+    display: table-header-group !important;
+  }
+
+  #pdf-extracted-print-sheet thead th {
+    background-color: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  #pdf-extracted-print-sheet .pdf-print-table-row,
+  #pdf-extracted-print-sheet .pdf-print-form-section,
+  #pdf-extracted-print-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
   .print-report-overlay {
     position: static !important;
     inset: auto !important;

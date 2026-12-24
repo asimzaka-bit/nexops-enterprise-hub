@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Copy,
   Download,
   FileText,
@@ -19,6 +20,7 @@ import {
   ScanText,
   Search,
   StopCircle,
+  Table2,
   Upload,
   X,
 } from 'lucide-react';
@@ -35,7 +37,16 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
+import {
+  parseExtractedPagesToForm,
+  parseExtractedPagesToTable,
+  type ParsedFormField,
+  type ParsedPdfTable,
+  type PdfAcroFormField,
+  type PdfOutputMode,
+} from '../utils/pdfStructureParser';
 import { copyTextToClipboard, formatStorageSize } from '../utils/storage';
+import { PdfAutoFillFormView, PdfTableOutputView } from './PdfStructuredOutputViews';
 
 // Configure local bundled pdf.js worker (no external CDN dependency)
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -1031,6 +1042,43 @@ async function createLocalOcrWorker(
   }
 }
 
+async function extractPageAcroFormFields(
+  page: pdfjsLib.PDFPageProxy,
+  pageNumber: number,
+): Promise<PdfAcroFormField[]> {
+  try {
+    const annotations = await page.getAnnotations({ intent: 'display' });
+    const fields: PdfAcroFormField[] = [];
+    for (const raw of annotations) {
+      if (!raw || typeof raw !== 'object') continue;
+      const ann = raw as {
+        subtype?: string;
+        fieldName?: string;
+        alternativeText?: string;
+        fieldValue?: unknown;
+        fieldType?: string;
+      };
+      if (ann.subtype !== 'Widget') continue;
+      const name = (ann.fieldName || ann.alternativeText || '').trim();
+      if (!name) continue;
+
+      let value = '';
+      if (typeof ann.fieldValue === 'string') {
+        value = ann.fieldValue.trim();
+      } else if (Array.isArray(ann.fieldValue)) {
+        value = ann.fieldValue
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .join(', ');
+      }
+      if (!value || value === 'Off') continue;
+      fields.push({ name, value, fieldType: ann.fieldType, pageNumber });
+    }
+    return fields;
+  } catch {
+    return [];
+  }
+}
+
 export function PdfTextExtractorPanel({
   variant = 'page',
   initialSource,
@@ -1042,10 +1090,25 @@ export function PdfTextExtractorPanel({
   const [totalPages, setTotalPages] = useState(0);
 
   // Pre-extraction configuration
+  const [outputMode, setOutputMode] = useState<PdfOutputMode>('extract_text');
   const [extractionMode, setExtractionMode] = useState<PdfExtractionMode>('auto');
   const [ocrLanguage, setOcrLanguage] = useState('eng');
   const [rangePreset, setRangePreset] = useState<PdfPageRangePreset>('all');
   const [customRangeInput, setCustomRangeInput] = useState('1-25');
+
+  // Structured output state (preserved when switching modes without re-uploading)
+  const [acroFormFields, setAcroFormFields] = useState<PdfAcroFormField[]>([]);
+  const [tableMeta, setTableMeta] = useState<ParsedPdfTable>({
+    headers: ['Page', 'Column 1', 'Column 2'],
+    rows: [],
+    detectedStrategy: 'Waiting for extracted text',
+    sourcePageCount: 0,
+  });
+  const [tableHeaders, setTableHeaders] = useState<string[]>(['Page', 'Column 1', 'Column 2']);
+  const [tableRows, setTableRows] = useState<string[][]>([]);
+  const [tableDirty, setTableDirty] = useState(false);
+  const [formFields, setFormFields] = useState<ParsedFormField[]>([]);
+  const [formDirty, setFormDirty] = useState(false);
 
   // Extraction progress & diagnostics
   const [selectedCount, setSelectedCount] = useState(0);
@@ -1133,8 +1196,21 @@ export function PdfTextExtractorPanel({
     setFileName('');
     setFileSize(0);
     setTotalPages(0);
+    setOutputMode('extract_text');
     setRangePreset('all');
     setCustomRangeInput('1-25');
+    setAcroFormFields([]);
+    setTableMeta({
+      headers: ['Page', 'Column 1', 'Column 2'],
+      rows: [],
+      detectedStrategy: 'Waiting for extracted text',
+      sourcePageCount: 0,
+    });
+    setTableHeaders(['Page', 'Column 1', 'Column 2']);
+    setTableRows([]);
+    setTableDirty(false);
+    setFormFields([]);
+    setFormDirty(false);
     setSelectedCount(0);
     setProcessedCount(0);
     setCurrentPageNum(0);
@@ -1173,6 +1249,12 @@ export function PdfTextExtractorPanel({
       setFileName(name);
       setFileSize(size);
       setTotalPages(0);
+      setOutputMode('extract_text');
+      setAcroFormFields([]);
+      setTableDirty(false);
+      setFormDirty(false);
+      setTableRows([]);
+      setFormFields([]);
       setExtractedPages([]);
       setErrorMessage('');
       setPasswordError('');
@@ -1250,6 +1332,11 @@ export function PdfTextExtractorPanel({
       );
       setEngineDiagnosticKind('info');
       setExtractedPages([]);
+      setAcroFormFields([]);
+      setTableDirty(false);
+      setFormDirty(false);
+      setTableRows([]);
+      setFormFields([]);
       setSearchQuery('');
       setMatchingOnly(false);
       setStatusFilter('all');
@@ -1321,6 +1408,7 @@ export function PdfTextExtractorPanel({
         }
 
         const accumulated: ExtractedPageRecord[] = [];
+        const accumulatedAcroFields: PdfAcroFormField[] = [];
         const batchFlushSize = activeMode === 'text_only' ? TEXT_ONLY_BATCH_SIZE : OCR_BATCH_SIZE;
         let pendingBatch: ExtractedPageRecord[] = [];
 
@@ -1353,6 +1441,12 @@ export function PdfTextExtractorPanel({
           }
 
           try {
+            const pageAcroFields = await extractPageAcroFormFields(page, pageNum);
+            if (pageAcroFields.length > 0) {
+              accumulatedAcroFields.push(...pageAcroFields);
+              setAcroFormFields([...accumulatedAcroFields]);
+            }
+
             let embeddedText = '';
             let textLayerError = '';
             if (activeMode !== 'force_ocr') {
@@ -1822,6 +1916,46 @@ export function PdfTextExtractorPanel({
     return extractedPages.map(formatPageBlockText).join('\n\n');
   }, [extractedPages]);
 
+  const rebuildTableFromPdf = useCallback(() => {
+    const parsed = parseExtractedPagesToTable(
+      extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+    );
+    setTableMeta(parsed);
+    setTableHeaders(parsed.headers);
+    setTableRows(parsed.rows);
+    setTableDirty(false);
+  }, [extractedPages]);
+
+  const rebuildFormFromPdf = useCallback(() => {
+    const parsed = parseExtractedPagesToForm(
+      extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+      acroFormFields,
+    );
+    setFormFields(parsed);
+    setFormDirty(false);
+  }, [extractedPages, acroFormFields]);
+
+  // Keep Table and Auto-Fill Form automatically populated from extracted text/OCR + AcroForm fields
+  // unless the user has started manually editing them.
+  useEffect(() => {
+    if (extractedPages.length === 0 && acroFormFields.length === 0) return;
+    if (!tableDirty) {
+      const parsedTable = parseExtractedPagesToTable(
+        extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+      );
+      setTableMeta(parsedTable);
+      setTableHeaders(parsedTable.headers);
+      setTableRows(parsedTable.rows);
+    }
+    if (!formDirty) {
+      const parsedForm = parseExtractedPagesToForm(
+        extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
+        acroFormFields,
+      );
+      setFormFields(parsedForm);
+    }
+  }, [extractedPages, acroFormFields, tableDirty, formDirty]);
+
   const isFilteredPrint =
     statusFilter !== 'all' ||
     (matchingOnly && Boolean(lowerQuery) && filteredPages.length !== extractedPages.length);
@@ -1957,10 +2091,10 @@ export function PdfTextExtractorPanel({
             </div>
             <div className="min-w-0">
               <h2 className="truncate font-display text-sm font-bold text-white sm:text-base">
-                Upload PDF / Extract Text (Text Layer + Scanned OCR)
+                Upload PDF — Extract Text, Create Table &amp; Auto-Fill Form
               </h2>
               <p className="truncate text-[11px] text-slate-300">
-                Local Tesseract WASM worker · 2.25× contrast-normalized OCR · 300–500+ page safe batching
+                Choose your output before generating · Switch modes anytime without re-uploading · Local Tesseract WASM OCR
               </p>
             </div>
           </div>
@@ -2048,21 +2182,21 @@ export function PdfTextExtractorPanel({
 
                 <div className="mt-6 grid w-full grid-cols-1 gap-2.5 border-t border-slate-100 pt-5 text-left text-[11px] text-slate-600 sm:grid-cols-3 dark:border-slate-800 dark:text-slate-400">
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Real Diagnostics</p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Extract Text</p>
                     <p className="mt-0.5">
-                      Badges clearly show <strong>Text Layer</strong>, <strong>OCR</strong>, or exact <strong>OCR Failed</strong> errors.
+                      Full text &amp; scanned OCR viewer with thumbnails, Copy All, .txt export, and white printouts.
                     </p>
                   </div>
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Test Page 1 First</p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Create Table</p>
                     <p className="mt-0.5">
-                      Run a 1-page OCR test before starting a 300–500+ page extraction batch.
+                      Auto-parses PDF data into editable rows &amp; columns with search, CSV/Excel (.xlsx) export, and Print.
                     </p>
                   </div>
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Copy, .txt &amp; Print</p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Auto-Fill Form</p>
                     <p className="mt-0.5">
-                      Pause/Resume, Cancel, search, Copy All, per-page Copy, .txt export, and white printouts.
+                      Detects Name, Email, Phone, CNIC, Education, Skills, Dates &amp; Amounts and fills them automatically.
                     </p>
                   </div>
                 </div>
@@ -2105,10 +2239,77 @@ export function PdfTextExtractorPanel({
                   </div>
                 </div>
 
-                {/* Extraction Mode Selector */}
+                {/* Step 1: Pre-Generation Output Mode Picker */}
                 <div className="mt-5">
+                  <label className="block text-xs font-bold uppercase tracking-wide text-[#0F172A] dark:text-slate-100">
+                    1. What output would you like to generate?
+                  </label>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Select an output before processing. You can freely switch between all three outputs later without re-uploading.
+                  </p>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    {(
+                      [
+                        {
+                          value: 'extract_text' as const,
+                          title: 'Extract Text',
+                          desc: 'Page-by-page text & OCR viewer with Copy All, Download .txt, and crisp white Print.',
+                          Icon: FileText,
+                        },
+                        {
+                          value: 'create_table' as const,
+                          title: 'Create Table',
+                          desc: 'Automatically parses text into editable columns & rows with search, CSV/Excel (.xlsx), and Print.',
+                          Icon: Table2,
+                        },
+                        {
+                          value: 'auto_fill_form' as const,
+                          title: 'Auto-Fill Form',
+                          desc: 'Detects Name, Email, Phone, CNIC, Education, Experience, Skills, Dates & Amounts and fills them automatically.',
+                          Icon: ClipboardList,
+                        },
+                      ]
+                    ).map((opt) => {
+                      const active = outputMode === opt.value;
+                      const Icon = opt.Icon;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setOutputMode(opt.value)}
+                          className={`group flex flex-col items-start rounded-xl border p-3.5 text-left transition-all ${
+                            active
+                              ? 'border-[#0F172A] bg-[#0F172A] text-white shadow-sm dark:border-indigo-500 dark:bg-indigo-600'
+                              : 'border-slate-200 bg-slate-50/60 text-slate-900 hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <div
+                            className={`flex h-8 w-8 items-center justify-center rounded-lg ${
+                              active
+                                ? 'bg-white/15 text-white'
+                                : 'bg-[#0F172A]/10 text-[#0F172A] dark:bg-indigo-500/20 dark:text-indigo-300'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4" />
+                          </div>
+                          <p className="mt-2.5 text-xs font-bold">{opt.title}</p>
+                          <p
+                            className={`mt-1 text-[11px] leading-snug ${
+                              active ? 'text-slate-200' : 'text-slate-600 dark:text-slate-400'
+                            }`}
+                          >
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Step 2: Extraction Mode Selector */}
+                <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
                   <label className="block text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                    Extraction Mode
+                    2. Extraction Mode
                   </label>
                   <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
                     {(
@@ -2263,8 +2464,19 @@ export function PdfTextExtractorPanel({
                       onClick={handleStartExtraction}
                       className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                     >
-                      <ScanText className="h-4 w-4" />
-                      Start Extraction ({selection.pages.length}{' '}
+                      {outputMode === 'create_table' ? (
+                        <Table2 className="h-4 w-4" />
+                      ) : outputMode === 'auto_fill_form' ? (
+                        <ClipboardList className="h-4 w-4" />
+                      ) : (
+                        <ScanText className="h-4 w-4" />
+                      )}
+                      {outputMode === 'create_table'
+                        ? 'Generate Table'
+                        : outputMode === 'auto_fill_form'
+                          ? 'Generate & Auto-Fill Form'
+                          : 'Extract Text'}{' '}
+                      ({selection.pages.length}{' '}
                       {selection.pages.length === 1 ? 'Page' : 'Pages'})
                     </button>
                   </div>
@@ -2581,45 +2793,89 @@ export function PdfTextExtractorPanel({
                             <span>Options / Range</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={handleCopyAll}
-                          disabled={!hasOutput}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          {copiedAll ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                              <span>Copied!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3.5 w-3.5" />
-                              <span>Copy All</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleDownloadTxt}
-                          disabled={!hasOutput}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          <span>Download .txt</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handlePrintText}
-                          disabled={!hasOutput || printingActive}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          <span>Print Text</span>
-                        </button>
+                        {outputMode === 'extract_text' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={handleCopyAll}
+                              disabled={!hasOutput}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              {copiedAll ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                  <span>Copied!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  <span>Copy All</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleDownloadTxt}
+                              disabled={!hasOutput}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>Download .txt</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handlePrintText}
+                              disabled={!hasOutput || printingActive}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              <span>Print Text</span>
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
+                </div>
+
+                {/* 3-Mode Output Switcher (switch without re-uploading) */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                  <span className="mr-1 text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Output:
+                  </span>
+                  {(
+                    [
+                      { id: 'extract_text' as const, label: 'Extract Text', Icon: FileText },
+                      {
+                        id: 'create_table' as const,
+                        label: `Create Table${tableRows.length > 0 ? ` (${tableRows.length})` : ''}`,
+                        Icon: Table2,
+                      },
+                      {
+                        id: 'auto_fill_form' as const,
+                        label: `Auto-Fill Form${formFields.length > 0 ? ` (${formFields.length})` : ''}`,
+                        Icon: ClipboardList,
+                      },
+                    ]
+                  ).map((tab) => {
+                    const active = outputMode === tab.id;
+                    const Icon = tab.Icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setOutputMode(tab.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Live OCR Diagnostic Line */}
@@ -2682,6 +2938,36 @@ export function PdfTextExtractorPanel({
                 )}
               </div>
 
+              {/* Mode-Specific Output Body */}
+              {outputMode === 'create_table' ? (
+                <PdfTableOutputView
+                  fileName={fileName}
+                  totalPages={extractedPages.length || totalPages}
+                  initialTable={tableMeta}
+                  headers={tableHeaders}
+                  rows={tableRows}
+                  onChangeTable={(nextHeaders, nextRows) => {
+                    setTableHeaders(nextHeaders);
+                    setTableRows(nextRows);
+                    setTableDirty(true);
+                  }}
+                  onResetFromPdf={rebuildTableFromPdf}
+                  isExtracting={status === 'extracting'}
+                />
+              ) : outputMode === 'auto_fill_form' ? (
+                <PdfAutoFillFormView
+                  fileName={fileName}
+                  totalPages={extractedPages.length || totalPages}
+                  fields={formFields}
+                  onChangeFields={(nextFields) => {
+                    setFormFields(nextFields);
+                    setFormDirty(true);
+                  }}
+                  onResetFromPdf={rebuildFormFromPdf}
+                  isExtracting={status === 'extracting'}
+                />
+              ) : (
+                <>
               {/* Search, Jump & View Mode Toolbar */}
               {hasOutput && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-4 py-2 sm:px-6 dark:border-slate-800 dark:bg-slate-900/60">
@@ -2997,6 +3283,8 @@ export function PdfTextExtractorPanel({
                     </button>
                   </div>
                 </div>
+              )}
+                </>
               )}
             </>
           )}
