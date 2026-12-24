@@ -13,6 +13,9 @@ import {
   FlaskConical,
   Loader2,
   Lock,
+  Maximize2,
+  Minimize2,
+  Minus,
   Pause,
   Play,
   Printer,
@@ -81,6 +84,8 @@ export type PageExtractionStatus =
   | 'ocr_failed'
   | 'skipped_scan';
 
+export type PdfWindowState = 'maximized' | 'restored' | 'minimized';
+
 export interface PdfExtractorInitialSource {
   fileName: string;
   url: string;
@@ -93,6 +98,8 @@ interface PdfTextExtractorPanelProps {
   userKey?: string;
   onSaveCvToEmployee?: (data: FixedCvFormData) => { employeeId: string; name: string } | null;
   onNavigateToOurEmployee?: () => void;
+  windowState?: PdfWindowState;
+  onWindowStateChange?: (next: PdfWindowState) => void;
 }
 
 interface ExtractedPageRecord {
@@ -1098,11 +1105,46 @@ export function PdfTextExtractorPanel({
   userKey,
   onSaveCvToEmployee,
   onNavigateToOurEmployee,
+  windowState: controlledWindowState,
+  onWindowStateChange,
 }: PdfTextExtractorPanelProps) {
   const [status, setStatus] = useState<ExtractorStatus>('idle');
   const [fileName, setFileName] = useState('');
   const [fileSize, setFileSize] = useState<number>(0);
   const [totalPages, setTotalPages] = useState(0);
+
+  // Window state (Minimize / Restore Down / Maximize) — keeps panel mounted so OCR & form data never reset
+  const [internalWindowState, setInternalWindowState] = useState<PdfWindowState>('restored');
+  const activeWindowState = controlledWindowState ?? internalWindowState;
+  const lastExpandedStateRef = useRef<'maximized' | 'restored'>('restored');
+  useEffect(() => {
+    if (activeWindowState !== 'minimized') {
+      lastExpandedStateRef.current = activeWindowState;
+    }
+  }, [activeWindowState]);
+
+  const setWindowState = useCallback(
+    (next: PdfWindowState) => {
+      if (controlledWindowState === undefined) {
+        setInternalWindowState(next);
+      }
+      onWindowStateChange?.(next);
+    },
+    [controlledWindowState, onWindowStateChange],
+  );
+
+  const handleMinimizeWindow = useCallback(() => {
+    setMobileFormsDrawerOpen(false);
+    setWindowState('minimized');
+  }, [setWindowState]);
+
+  const handleToggleMaximizeWindow = useCallback(() => {
+    setWindowState(activeWindowState === 'maximized' ? 'restored' : 'maximized');
+  }, [activeWindowState, setWindowState]);
+
+  const handleRestoreFromMinimized = useCallback(() => {
+    setWindowState(lastExpandedStateRef.current);
+  }, [setWindowState]);
 
   // Per-user/session isolated Forms Menu preferences — default lands directly on the fixed CV Form
   const initialPrefs = useMemo(() => readPdfWorkspaceSessionPrefs(userKey), [userKey]);
@@ -2199,27 +2241,95 @@ export function PdfTextExtractorPanel({
       : null;
   const hasOutput = extractedPages.length > 0;
   const isModal = variant === 'modal';
+  const isMinimized = activeWindowState === 'minimized';
+  const isMaximized = activeWindowState === 'maximized';
 
-  const containerClass = isModal
-    ? 'flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900'
-    : 'flex min-h-[calc(100vh-8.5rem)] w-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900';
+  const activeWorkspaceLabel = isFormMode
+    ? activeFormDef.label
+    : outputMode === 'create_table'
+      ? 'Table Builder'
+      : 'Extract Text';
+
+  const handleCloseWorkspace = useCallback(() => {
+    cancelRef.current = true;
+    void destroyActiveResources();
+    setWindowState('restored');
+    onClose?.();
+  }, [destroyActiveResources, onClose, setWindowState]);
+
+  // Escape in maximized page mode restores down cleanly (never closes while minimized)
+  useEffect(() => {
+    if (isModal || isMinimized || !isMaximized) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWindowState('restored');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModal, isMinimized, isMaximized, setWindowState]);
+
+  const containerClass = isMinimized
+    ? 'hidden'
+    : isMaximized
+      ? 'fixed inset-0 z-[75] flex h-screen w-screen flex-col overflow-hidden rounded-none border-0 bg-white shadow-2xl dark:bg-slate-900'
+      : isModal
+        ? 'flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900'
+        : 'mx-auto flex h-[calc(100vh-9rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900';
 
   return (
     <>
+      {/* In-page placeholder while minimized (keeps workspace panel mounted underneath) */}
+      {!isModal && isMinimized && (
+        <div className="flex min-h-[16rem] items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-900">
+          <div className="max-w-md space-y-3">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#0F172A]/10 text-[#0F172A] dark:bg-indigo-500/20 dark:text-indigo-300">
+              <ScanText className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
+                {activeWorkspaceLabel} is minimized
+              </h3>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                {fileName
+                  ? `"${fileName}" and all extracted text, OCR progress, and form values remain preserved.`
+                  : 'All selected forms, values, and PDF extraction state remain preserved.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={handleRestoreFromMinimized}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                Restore Window
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={handleCloseWorkspace}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Close
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className={containerClass}>
         {/* Header Bar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F172A] px-4 py-3 text-white sm:px-6 sm:py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-[#0F172A] px-4 py-3 text-white sm:px-5 sm:py-3">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-sky-300">
               <ScanText className="h-5 w-5" />
             </div>
             <div className="min-w-0">
               <h2 className="truncate font-display text-sm font-bold text-white sm:text-base">
-                {isFormMode
-                  ? `${activeFormDef.label} · Document Vault Forms Hub`
-                  : outputMode === 'create_table'
-                    ? 'Table Builder · Document Vault Forms Hub'
-                    : 'Extract Text · Document Vault Forms Hub'}
+                {activeWorkspaceLabel} · Document Vault Forms Hub
               </h2>
               <p className="truncate text-[11px] text-slate-300">
                 Search or switch forms in the left &ldquo;Forms&rdquo; folder without losing extracted PDF text
@@ -2227,7 +2337,7 @@ export function PdfTextExtractorPanel({
             </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {!isFormMode &&
               (hasOutput ||
                 status === 'ready' ||
@@ -2239,23 +2349,50 @@ export function PdfTextExtractorPanel({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">New PDF</span>
+                  <span className="hidden sm:inline">Upload Another PDF</span>
                 </button>
               )}
-            {isModal && onClose && (
+
+            {/* Window Controls: Minimize (−), Restore Down / Maximize, Close (×) */}
+            <div
+              className="flex items-center gap-0.5 rounded-lg border border-white/15 bg-white/5 p-0.5"
+              role="group"
+              aria-label="Workspace window controls"
+            >
               <button
                 type="button"
-                onClick={() => {
-                  cancelRef.current = true;
-                  void destroyActiveResources();
-                  onClose();
-                }}
-                aria-label="Close PDF Text Extractor"
-                className="rounded-lg p-1.5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white"
+                onClick={handleMinimizeWindow}
+                aria-label="Minimize workspace"
+                title="Minimize"
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-white/15 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
-                <X className="h-5 w-5" />
+                <Minus className="h-3.5 w-3.5" />
               </button>
-            )}
+              <button
+                type="button"
+                onClick={handleToggleMaximizeWindow}
+                aria-label={isMaximized ? 'Restore down workspace' : 'Maximize workspace'}
+                title={isMaximized ? 'Restore Down' : 'Maximize'}
+                className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-white/15 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                {isMaximized ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={handleCloseWorkspace}
+                  aria-label="Close workspace"
+                  title="Close"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-slate-200 transition-colors hover:bg-rose-600 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -3458,6 +3595,72 @@ export function PdfTextExtractorPanel({
           </div>
         </div>
       </div>
+
+      {/* Docked Bottom-Right Minimized Bar Chip (preserves OCR, extracted text & form values) */}
+      {isMinimized &&
+        createPortal(
+          <div
+            className="no-print fixed bottom-4 right-4 z-[85] w-[min(92vw,390px)] overflow-hidden rounded-xl border border-slate-700 bg-[#0F172A] text-white shadow-2xl"
+            role="region"
+            aria-label="Minimized Document Vault Forms Hub"
+          >
+            <div className="flex items-center gap-2.5 px-3 py-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/10 text-sky-300">
+                {status === 'extracting' || status === 'inspecting' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ScanText className="h-4 w-4" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-bold text-white">
+                  {activeWorkspaceLabel}
+                </p>
+                <p className="truncate text-[10.5px] text-slate-300">
+                  {status === 'extracting'
+                    ? `${isPaused ? 'Paused' : 'Processing'} ${processedCount}/${selectedCount} (${progressPct}%)`
+                    : fileName
+                      ? fileName
+                      : 'No PDF loaded · Ready'}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleRestoreFromMinimized}
+                  aria-label="Restore workspace"
+                  title="Restore"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                  <span>Restore</span>
+                </button>
+                {onClose && (
+                  <button
+                    type="button"
+                    onClick={handleCloseWorkspace}
+                    aria-label="Close minimized workspace"
+                    title="Close"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-rose-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            {status === 'extracting' && (
+              <div className="h-1 w-full bg-white/10">
+                <div
+                  className={`h-full origin-left transition-transform duration-150 ${
+                    isPaused ? 'bg-amber-400' : 'bg-sky-400'
+                  }`}
+                  style={{ transform: `scaleX(${Math.max(0.02, progressPct / 100)})` }}
+                />
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
 
       {/* Dedicated Crisp White Print Sheet Portal */}
       {printingActive &&

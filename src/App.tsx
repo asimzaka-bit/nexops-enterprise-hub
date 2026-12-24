@@ -11896,6 +11896,7 @@ export default function App() {
                   <PdfTextExtractorPanel
                     variant="page"
                     userKey={currentUser.email || currentUser.id}
+                    onClose={() => handleSelectSection('vault')}
                     onSaveCvToEmployee={handleSaveCvToEmployee}
                     onNavigateToOurEmployee={() => handleSelectSection('dashboard')}
                   />
