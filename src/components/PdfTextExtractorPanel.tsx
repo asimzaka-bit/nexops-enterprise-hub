@@ -56,6 +56,7 @@ export type PdfPageRangePreset = 'all' | '1-10' | '1-25' | '1-50' | 'custom';
 export type PageExtractionStatus =
   | 'text_layer'
   | 'ocr'
+  | 'render_failed'
   | 'ocr_blank'
   | 'ocr_failed'
   | 'skipped_scan';
@@ -81,6 +82,8 @@ interface ExtractedPageRecord {
   diagnostic?: string;
   canvasSize?: string;
   sourceNote?: string;
+  thumbnailUrl?: string;
+  renderMethod?: string;
 }
 
 type ExtractorStatus =
@@ -134,6 +137,8 @@ function getPageStatusLabel(status: PageExtractionStatus): string {
       return 'Text Layer';
     case 'ocr':
       return 'OCR';
+    case 'render_failed':
+      return 'Render Failed / Blank Canvas';
     case 'ocr_blank':
       return 'Blank After OCR';
     case 'ocr_failed':
@@ -145,6 +150,9 @@ function getPageStatusLabel(status: PageExtractionStatus): string {
 
 function formatPageHeader(page: ExtractedPageRecord): string {
   if (page.pageStatus === 'ocr') return `--- Page ${page.pageNumber} [OCR] ---`;
+  if (page.pageStatus === 'render_failed') {
+    return `--- Page ${page.pageNumber} [Render Failed / Blank Canvas] ---`;
+  }
   if (page.pageStatus === 'ocr_failed') return `--- Page ${page.pageNumber} [OCR Failed] ---`;
   if (page.pageStatus === 'ocr_blank') return `--- Page ${page.pageNumber} [Blank After OCR] ---`;
   if (page.pageStatus === 'skipped_scan') return `--- Page ${page.pageNumber} [OCR Skipped] ---`;
@@ -153,6 +161,9 @@ function formatPageHeader(page: ExtractedPageRecord): string {
 
 function formatPageBody(page: ExtractedPageRecord): string {
   if (page.text.trim().length > 0) return page.text;
+  if (page.pageStatus === 'render_failed') {
+    return `[Render Failed / Blank Canvas: ${page.diagnostic || 'PDF.js rendered an empty white canvas (0.00% ink) after fallback attempts.'}]`;
+  }
   if (page.pageStatus === 'ocr_failed') {
     return `[OCR Failed: ${page.diagnostic || 'Unknown OCR worker or rendering error.'}]`;
   }
@@ -427,83 +438,333 @@ function formatErrorText(err: unknown, fallback: string): string {
 
 interface RenderedOcrImage {
   dataUrl: string;
+  thumbnailUrl: string;
   width: number;
   height: number;
   scale: number;
   nonWhitePct: number;
   isVisuallyBlank: boolean;
+  renderMethod: string;
+  xObjectCount: number;
+  attemptsSummary: string;
 }
 
 /**
- * Renders a PDF page onto a high-DPI offscreen canvas (2x–2.5x scale),
- * composites onto a solid #FFFFFF background, applies grayscale +
- * contrast normalization, and encodes to PNG for safe cross-worker OCR.
+ * Builds PDF.js v6 DocumentInitParameters with all local decoder assets
+ * (/pdfjs/wasm/, /pdfjs/cmaps/, /pdfjs/iccs/, /pdfjs/standard_fonts/)
+ * so JBIG2, JPEG2000, ICC, and embedded fonts render reliably on scanned PDFs.
  */
-async function renderAndNormalizePageForOcr(
-  page: pdfjsLib.PDFPageProxy,
-): Promise<RenderedOcrImage> {
-  const baseViewport = page.getViewport({ scale: 1.0 });
-  const maxDim = Math.max(baseViewport.width, baseViewport.height, 1);
-  const clampedScale = Math.min(DEFAULT_OCR_SCALE, MAX_OCR_CANVAS_DIM / maxDim);
-  const scale = Math.max(1.25, clampedScale);
-  const viewport = page.getViewport({ scale });
+function buildPdfDocumentInit(
+  data: Uint8Array,
+  password?: string,
+): Parameters<typeof pdfjsLib.getDocument>[0] {
+  const origin = window.location.origin;
+  return {
+    data,
+    password: password || undefined,
+    cMapUrl: `${origin}/pdfjs/cmaps/`,
+    cMapPacked: true,
+    standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
+    wasmUrl: `${origin}/pdfjs/wasm/`,
+    iccUrl: `${origin}/pdfjs/iccs/`,
+    useWasm: true,
+    useSystemFonts: true,
+    enableHWA: false,
+    ownerDocument: document,
+    disableFontFace: false,
+  };
+}
 
-  const renderCanvas = document.createElement('canvas');
-  renderCanvas.width = Math.max(1, Math.floor(viewport.width));
-  renderCanvas.height = Math.max(1, Math.floor(viewport.height));
-
-  const compositeCanvas = document.createElement('canvas');
-  compositeCanvas.width = renderCanvas.width;
-  compositeCanvas.height = renderCanvas.height;
-
+function measureCanvasInk(canvas: HTMLCanvasElement): {
+  nonWhitePct: number;
+  imageData: ImageData;
+} {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Canvas render blocked: 2D canvas context could not be created.');
+  }
+  let imageData: ImageData;
   try {
-    // pdfjs-dist v6 recommends passing `canvas` + `viewport` (without conflicting canvasContext)
-    await page.render({
-      canvas: renderCanvas,
-      viewport,
-      intent: 'print',
-    }).promise;
+    imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } catch (secErr) {
+    throw new Error(
+      `Canvas render blocked (pixel read denied): ${formatErrorText(secErr, 'SecurityError')}`,
+    );
+  }
+  const pixels = imageData.data;
+  const totalPixels = canvas.width * canvas.height;
+  let nonWhiteCount = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const a = pixels[i + 3];
+    if (a < 16) continue; // transparent counts as white backdrop
+    const gray = (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
+    if (gray < 245) nonWhiteCount += 1;
+  }
+  return {
+    nonWhitePct: totalPixels > 0 ? (nonWhiteCount / totalPixels) * 100 : 0,
+    imageData,
+  };
+}
 
-    const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) {
-      throw new Error('Canvas render blocked: 2D canvas context could not be created.');
+function buildThumbnailDataUrl(sourceCanvas: HTMLCanvasElement): string {
+  const maxThumbWidth = 148;
+  const ratio = Math.min(1, maxThumbWidth / Math.max(sourceCanvas.width, 1));
+  const thumbW = Math.max(1, Math.round(sourceCanvas.width * ratio));
+  const thumbH = Math.max(1, Math.round(sourceCanvas.height * ratio));
+  const thumb = document.createElement('canvas');
+  thumb.width = thumbW;
+  thumb.height = thumbH;
+  try {
+    const tCtx = thumb.getContext('2d');
+    if (!tCtx) return '';
+    tCtx.fillStyle = '#FFFFFF';
+    tCtx.fillRect(0, 0, thumbW, thumbH);
+    tCtx.drawImage(sourceCanvas, 0, 0, thumbW, thumbH);
+    return thumb.toDataURL('image/jpeg', 0.68);
+  } catch {
+    return '';
+  } finally {
+    thumb.width = 0;
+    thumb.height = 0;
+  }
+}
+
+function resolvePdfObjWithTimeout(
+  objs: pdfjsLib.PDFPageProxy['objs'],
+  key: string,
+): Promise<unknown> {
+  return new Promise((resolve) => {
+    try {
+      if (objs.has(key)) {
+        resolve(objs.get(key));
+        return;
+      }
+      let settled = false;
+      const timer = window.setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      }, 2000);
+      objs.get(key, (val: unknown) => {
+        if (!settled) {
+          settled = true;
+          window.clearTimeout(timer);
+          resolve(val);
+        }
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function drawPdfImageObjToCanvas(obj: unknown): HTMLCanvasElement | null {
+  if (!obj || typeof obj !== 'object') return null;
+  const rec = obj as {
+    bitmap?: ImageBitmap;
+    width?: number;
+    height?: number;
+    data?: Uint8Array | Uint8ClampedArray;
+    kind?: number;
+  };
+
+  const directBitmap =
+    typeof ImageBitmap !== 'undefined' && obj instanceof ImageBitmap
+      ? obj
+      : typeof ImageBitmap !== 'undefined' && rec.bitmap instanceof ImageBitmap
+        ? rec.bitmap
+        : null;
+  if (directBitmap) {
+    const c = document.createElement('canvas');
+    c.width = directBitmap.width;
+    c.height = directBitmap.height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(directBitmap, 0, 0);
+    return c;
+  }
+
+  if (
+    (typeof HTMLImageElement !== 'undefined' && obj instanceof HTMLImageElement) ||
+    (typeof HTMLCanvasElement !== 'undefined' && obj instanceof HTMLCanvasElement) ||
+    (typeof OffscreenCanvas !== 'undefined' && obj instanceof OffscreenCanvas)
+  ) {
+    const w = 'naturalWidth' in obj ? obj.naturalWidth || obj.width : obj.width;
+    const h = 'naturalHeight' in obj ? obj.naturalHeight || obj.height : obj.height;
+    if (w <= 0 || h <= 0) return null;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(obj as CanvasImageSource, 0, 0);
+    return c;
+  }
+
+  if (rec.data && typeof rec.width === 'number' && typeof rec.height === 'number') {
+    const w = rec.width;
+    const h = rec.height;
+    if (w <= 0 || h <= 0) return null;
+    const expectedPixels = w * h;
+    const src = rec.data;
+    const rgba = new Uint8ClampedArray(expectedPixels * 4);
+
+    if (rec.kind === 3 || src.length === expectedPixels * 4) {
+      rgba.set(src.subarray(0, rgba.length));
+    } else if (rec.kind === 2 || src.length === expectedPixels * 3) {
+      for (let p = 0, s = 0, d = 0; p < expectedPixels; p += 1, s += 3, d += 4) {
+        rgba[d] = src[s];
+        rgba[d + 1] = src[s + 1];
+        rgba[d + 2] = src[s + 2];
+        rgba[d + 3] = 255;
+      }
+    } else if (rec.kind === 1 || src.length * 8 >= expectedPixels) {
+      const rowBytes = Math.ceil(w / 8);
+      for (let y = 0; y < h; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const byte = src[y * rowBytes + (x >> 3)];
+          const bit = (byte >> (7 - (x & 7))) & 1;
+          const v = bit ? 255 : 0;
+          const d = (y * w + x) * 4;
+          rgba[d] = v;
+          rgba[d + 1] = v;
+          rgba[d + 2] = v;
+          rgba[d + 3] = 255;
+        }
+      }
+    } else {
+      return null;
     }
 
-    // Solid white backdrop fixes transparent scanned PDF overlays
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, compositeCanvas.width, compositeCanvas.height);
-    ctx.drawImage(renderCanvas, 0, 0);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.putImageData(new ImageData(rgba, w, h), 0, 0);
+    return c;
+  }
 
-    // Grayscale + percentile contrast normalization (greatly boosts faint/yellowed scans)
-    let imageData: ImageData;
-    try {
-      imageData = ctx.getImageData(0, 0, compositeCanvas.width, compositeCanvas.height);
-    } catch (secErr) {
-      throw new Error(
-        `Canvas render blocked (pixel read denied): ${formatErrorText(secErr, 'SecurityError')}`,
-      );
+  return null;
+}
+
+/**
+ * Fallback XObject extractor: reads embedded scanned images directly from
+ * PDF operatorList + page.objs when normal page.render produces 0% ink.
+ */
+async function tryExtractLargestXObjectCanvas(page: pdfjsLib.PDFPageProxy): Promise<{
+  canvas: HTMLCanvasElement | null;
+  xObjectCount: number;
+  note: string;
+}> {
+  let opList: { fnArray: number[]; argsArray: unknown[][] };
+  try {
+    opList = await page.getOperatorList();
+  } catch (err) {
+    return {
+      canvas: null,
+      xObjectCount: 0,
+      note: `getOperatorList failed: ${formatErrorText(err, 'error')}`,
+    };
+  }
+
+  const imageOps = new Set<number>([
+    pdfjsLib.OPS.paintImageXObject,
+    pdfjsLib.OPS.paintInlineImageXObject,
+    pdfjsLib.OPS.paintImageXObjectRepeat,
+  ]);
+
+  let count = 0;
+  let bestCanvas: HTMLCanvasElement | null = null;
+  let bestArea = 0;
+
+  for (let i = 0; i < opList.fnArray.length; i += 1) {
+    const fn = opList.fnArray[i];
+    if (!imageOps.has(fn)) continue;
+    count += 1;
+
+    const firstArg = opList.argsArray[i]?.[0];
+    let imgObj: unknown = null;
+    if (fn === pdfjsLib.OPS.paintInlineImageXObject) {
+      imgObj = firstArg;
+    } else if (typeof firstArg === 'string') {
+      const targetObjs = firstArg.startsWith('g_') ? page.commonObjs : page.objs;
+      imgObj = await resolvePdfObjWithTimeout(targetObjs, firstArg);
+    }
+
+    const candidate = drawPdfImageObjToCanvas(imgObj);
+    if (!candidate) continue;
+    const area = candidate.width * candidate.height;
+    if (area > bestArea) {
+      if (bestCanvas) {
+        bestCanvas.width = 0;
+        bestCanvas.height = 0;
+      }
+      bestCanvas = candidate;
+      bestArea = area;
+    } else {
+      candidate.width = 0;
+      candidate.height = 0;
+    }
+  }
+
+  return {
+    canvas: bestCanvas,
+    xObjectCount: count,
+    note:
+      count === 0
+        ? '0 image XObjects found on page'
+        : bestCanvas
+          ? `Extracted largest XObject (${bestCanvas.width}×${bestCanvas.height}px from ${count} image(s))`
+          : `Found ${count} image XObject(s), none decoded to pixels`,
+  };
+}
+
+function finalizeOcrCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  scale: number,
+  renderMethod: string,
+  xObjectCount: number,
+  attemptsSummary: string,
+): RenderedOcrImage {
+  const { nonWhitePct, imageData } = measureCanvasInk(sourceCanvas);
+  const thumbnailUrl = buildThumbnailDataUrl(sourceCanvas);
+
+  const normalizedCanvas = document.createElement('canvas');
+  normalizedCanvas.width = sourceCanvas.width;
+  normalizedCanvas.height = sourceCanvas.height;
+
+  try {
+    const nCtx = normalizedCanvas.getContext('2d', { willReadFrequently: true });
+    if (!nCtx) {
+      throw new Error('Canvas render blocked: 2D context unavailable for normalization.');
     }
 
     const pixels = imageData.data;
-    const totalPixels = compositeCanvas.width * compositeCanvas.height;
+    const totalPixels = sourceCanvas.width * sourceCanvas.height;
     const histogram = new Uint32Array(256);
-    let nonWhiteCount = 0;
 
     for (let i = 0; i < pixels.length; i += 4) {
-      const gray = (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
+      const a = pixels[i + 3];
+      const gray =
+        a < 16 ? 255 : (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
       histogram[gray] += 1;
-      if (gray < 248) nonWhiteCount += 1;
       pixels[i] = gray;
       pixels[i + 1] = gray;
       pixels[i + 2] = gray;
+      pixels[i + 3] = 255;
     }
 
-    // Find 1st and 95th percentile luminance to stretch faint text cleanly
     let lowCut = 0;
     let highCut = 255;
     let accum = 0;
     const lowTarget = totalPixels * 0.01;
-    const highTarget = totalPixels * 0.95;
+    const highTarget = totalPixels * 0.96;
 
     for (let v = 0; v < 256; v += 1) {
       accum += histogram[v];
@@ -522,27 +783,24 @@ async function renderAndNormalizePageForOcr(
     }
 
     const spread = highCut - lowCut;
-    const shouldStretch = spread >= 20 && (lowCut > 12 || highCut < 242);
-    if (shouldStretch) {
+    if (spread >= 20 && (lowCut > 12 || highCut < 242)) {
       const invSpread = 255 / spread;
       for (let i = 0; i < pixels.length; i += 4) {
         const g = pixels[i];
-        const stretched = g <= lowCut ? 0 : g >= highCut ? 255 : Math.round((g - lowCut) * invSpread);
-        // Gentle boost toward crisp black/white for OCR clarity without destroying thin strokes
-        const boosted = stretched > 215 ? 255 : stretched < 65 ? 0 : stretched;
+        const stretched =
+          g <= lowCut ? 0 : g >= highCut ? 255 : Math.round((g - lowCut) * invSpread);
+        const boosted = stretched > 218 ? 255 : stretched < 60 ? 0 : stretched;
         pixels[i] = boosted;
         pixels[i + 1] = boosted;
         pixels[i + 2] = boosted;
       }
-      ctx.putImageData(imageData, 0, 0);
-    } else {
-      ctx.putImageData(imageData, 0, 0);
     }
 
-    const nonWhitePct = totalPixels > 0 ? (nonWhiteCount / totalPixels) * 100 : 0;
+    nCtx.putImageData(imageData, 0, 0);
+
     let dataUrl: string;
     try {
-      dataUrl = compositeCanvas.toDataURL('image/png');
+      dataUrl = normalizedCanvas.toDataURL('image/png');
     } catch (exportErr) {
       throw new Error(
         `Canvas render blocked (image export failed): ${formatErrorText(exportErr, 'SecurityError')}`,
@@ -551,17 +809,156 @@ async function renderAndNormalizePageForOcr(
 
     return {
       dataUrl,
-      width: compositeCanvas.width,
-      height: compositeCanvas.height,
+      thumbnailUrl,
+      width: sourceCanvas.width,
+      height: sourceCanvas.height,
       scale,
       nonWhitePct,
       isVisuallyBlank: nonWhitePct < 0.04,
+      renderMethod,
+      xObjectCount,
+      attemptsSummary,
     };
   } finally {
-    renderCanvas.width = 0;
-    renderCanvas.height = 0;
-    compositeCanvas.width = 0;
-    compositeCanvas.height = 0;
+    normalizedCanvas.width = 0;
+    normalizedCanvas.height = 0;
+  }
+}
+
+/**
+ * 3-tier PDF page renderer preventing blank 0.00% ink canvases:
+ *  Tier 1: Fresh non-pooled canvas at 2.0× with canvasContext + intent:'display' + white backdrop
+ *  Tier 2: Fresh retry canvas at 1.5× with intent:'any' + explicit canvas param
+ *  Tier 3: Direct XObject / inline image extraction from page operatorList
+ */
+async function renderAndNormalizePageForOcr(
+  page: pdfjsLib.PDFPageProxy,
+): Promise<RenderedOcrImage> {
+  const baseViewport = page.getViewport({ scale: 1.0 });
+  const maxDim = Math.max(baseViewport.width, baseViewport.height, 1);
+  const attempts: string[] = [];
+
+  const renderWithScale = async (
+    targetScale: number,
+    intent: 'display' | 'any',
+    passCanvasDirectly: boolean,
+  ): Promise<{ canvas: HTMLCanvasElement; scale: number; nonWhitePct: number }> => {
+    const scale = Math.max(1.0, Math.min(targetScale, MAX_OCR_CANVAS_DIM / maxDim));
+    const viewport = page.getViewport({ scale });
+    const freshCanvas = document.createElement('canvas');
+    freshCanvas.width = Math.max(1, Math.floor(viewport.width));
+    freshCanvas.height = Math.max(1, Math.floor(viewport.height));
+
+    const ctx = freshCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+    if (!ctx) {
+      freshCanvas.width = 0;
+      freshCanvas.height = 0;
+      throw new Error('Could not obtain 2D canvas context.');
+    }
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, freshCanvas.width, freshCanvas.height);
+
+    const renderParams = passCanvasDirectly
+      ? {
+          canvas: freshCanvas,
+          viewport,
+          intent,
+          background: 'rgb(255,255,255)',
+        }
+      : {
+          canvas: null,
+          canvasContext: ctx,
+          viewport,
+          intent,
+          background: 'rgb(255,255,255)',
+        };
+
+    await page.render(renderParams).promise;
+    const { nonWhitePct } = measureCanvasInk(freshCanvas);
+    return { canvas: freshCanvas, scale, nonWhitePct };
+  };
+
+  let bestCanvas: HTMLCanvasElement | null = null;
+  let bestScale = DEFAULT_OCR_SCALE;
+  let bestInk = -1;
+  let bestMethod = '';
+
+  // Tier 1: 2.0× scale via explicit canvasContext + intent:'display'
+  try {
+    const t1 = await renderWithScale(DEFAULT_OCR_SCALE, 'display', false);
+    attempts.push(`2.0× display/ctx → ${t1.nonWhitePct.toFixed(2)}% ink`);
+    bestCanvas = t1.canvas;
+    bestScale = t1.scale;
+    bestInk = t1.nonWhitePct;
+    bestMethod = `${t1.scale.toFixed(1)}× display`;
+    if (bestInk >= 0.04) {
+      return finalizeOcrCanvas(bestCanvas, bestScale, bestMethod, 0, attempts.join(' | '));
+    }
+  } catch (err1) {
+    attempts.push(`2.0× display/ctx error: ${formatErrorText(err1, 'render failed')}`);
+  }
+
+  // Tier 2: Retry at 1.5× scale via intent:'any' + explicit canvas
+  try {
+    const t2 = await renderWithScale(1.5, 'any', true);
+    attempts.push(`1.5× any/canvas → ${t2.nonWhitePct.toFixed(2)}% ink`);
+    if (t2.nonWhitePct > bestInk) {
+      if (bestCanvas) {
+        bestCanvas.width = 0;
+        bestCanvas.height = 0;
+      }
+      bestCanvas = t2.canvas;
+      bestScale = t2.scale;
+      bestInk = t2.nonWhitePct;
+      bestMethod = `${t2.scale.toFixed(1)}× fallback`;
+    } else {
+      t2.canvas.width = 0;
+      t2.canvas.height = 0;
+    }
+    if (bestInk >= 0.04 && bestCanvas) {
+      return finalizeOcrCanvas(bestCanvas, bestScale, bestMethod, 0, attempts.join(' | '));
+    }
+  } catch (err2) {
+    attempts.push(`1.5× any/canvas error: ${formatErrorText(err2, 'render failed')}`);
+  }
+
+  // Tier 3: Direct XObject / inline image extraction for scanned image-only PDFs
+  const xObjResult = await tryExtractLargestXObjectCanvas(page);
+  attempts.push(xObjResult.note);
+  if (xObjResult.canvas) {
+    const xInk = measureCanvasInk(xObjResult.canvas).nonWhitePct;
+    attempts.push(`XObject ink → ${xInk.toFixed(2)}%`);
+    if (xInk > bestInk) {
+      if (bestCanvas) {
+        bestCanvas.width = 0;
+        bestCanvas.height = 0;
+      }
+      bestCanvas = xObjResult.canvas;
+      bestScale = 1.0;
+      bestInk = xInk;
+      bestMethod = 'Direct XObject';
+    } else {
+      xObjResult.canvas.width = 0;
+      xObjResult.canvas.height = 0;
+    }
+  }
+
+  if (!bestCanvas) {
+    throw new Error(`Render Failed / Blank Canvas — ${attempts.join(' | ')}`);
+  }
+
+  try {
+    return finalizeOcrCanvas(
+      bestCanvas,
+      bestScale,
+      bestMethod,
+      xObjResult.xObjectCount,
+      attempts.join(' | '),
+    );
+  } finally {
+    bestCanvas.width = 0;
+    bestCanvas.height = 0;
   }
 }
 
@@ -785,11 +1182,7 @@ export function PdfTextExtractorPanel({
       let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
       try {
         const dataCopy = new Uint8Array(buffer.slice(0));
-        loadingTask = pdfjsLib.getDocument({
-          data: dataCopy,
-          password: password || undefined,
-          useSystemFonts: true,
-        });
+        loadingTask = pdfjsLib.getDocument(buildPdfDocumentInit(dataCopy, password));
         activeLoadingTaskRef.current = loadingTask;
         const pdfDoc = await loadingTask.promise;
         if (cancelRef.current) return;
@@ -917,11 +1310,9 @@ export function PdfTextExtractorPanel({
 
       try {
         const dataCopy = new Uint8Array(buffer.slice(0));
-        loadingTask = pdfjsLib.getDocument({
-          data: dataCopy,
-          password: unlockedPasswordRef.current,
-          useSystemFonts: true,
-        });
+        loadingTask = pdfjsLib.getDocument(
+          buildPdfDocumentInit(dataCopy, unlockedPasswordRef.current),
+        );
         activeLoadingTaskRef.current = loadingTask;
         const pdfDoc = await loadingTask.promise;
         if (cancelRef.current) {
@@ -1002,7 +1393,7 @@ export function PdfTextExtractorPanel({
                 };
               }
             } else {
-              // Step 1: Render page onto high-DPI offscreen canvas + grayscale/contrast normalize
+              // Step 1: 3-tier page render onto fresh non-pooled canvas + thumbnail + ink check
               setStageLabel(`Rendering page ${pageNum} at ${DEFAULT_OCR_SCALE}× for OCR...`);
               let rendered: RenderedOcrImage;
               try {
@@ -1013,10 +1404,10 @@ export function PdfTextExtractorPanel({
                   text: embeddedText,
                   wordCount: countWords(embeddedText),
                   charCount: embeddedText.length,
-                  pageStatus: 'ocr_failed',
+                  pageStatus: 'render_failed',
                   diagnostic: formatErrorText(
                     renderErr,
-                    'Canvas render blocked — could not rasterize PDF page for OCR.',
+                    'Render Failed / Blank Canvas — could not rasterize PDF page for OCR.',
                   ),
                 };
                 accumulated.push(record);
@@ -1025,7 +1416,28 @@ export function PdfTextExtractorPanel({
                 continue;
               }
 
-              const canvasInfo = `${rendered.width}×${rendered.height}px @ ${rendered.scale.toFixed(1)}× (${rendered.nonWhitePct.toFixed(2)}% ink)`;
+              const canvasInfo = `${rendered.width}×${rendered.height}px @ ${rendered.renderMethod} (${rendered.nonWhitePct.toFixed(2)}% ink)`;
+
+              // If ALL 3 render attempts still produced 0.00% ink, stop & report Render Failed / Blank Canvas
+              // instead of mislabeling it as "Blank After OCR"
+              if (rendered.isVisuallyBlank) {
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'render_failed',
+                  canvasSize: canvasInfo,
+                  thumbnailUrl: rendered.thumbnailUrl,
+                  renderMethod: rendered.renderMethod,
+                  diagnostic: `Render Failed / Blank Canvas — measured ${rendered.nonWhitePct.toFixed(2)}% ink after fallback (${rendered.attemptsSummary}).`,
+                };
+                accumulated.push(record);
+                setExtractedPages([...accumulated]);
+                setProcessedCount(idx + 1);
+                continue;
+              }
+
               await waitWhilePaused();
               if (cancelRef.current) break;
 
@@ -1042,6 +1454,8 @@ export function PdfTextExtractorPanel({
                   charCount: embeddedText.length,
                   pageStatus: 'ocr_failed',
                   canvasSize: canvasInfo,
+                  thumbnailUrl: rendered.thumbnailUrl,
+                  renderMethod: rendered.renderMethod,
                   diagnostic: formatErrorText(workerErr, 'OCR Worker failed to load.'),
                 };
                 accumulated.push(record);
@@ -1079,6 +1493,8 @@ export function PdfTextExtractorPanel({
                     pageStatus: 'ocr',
                     ocrConfidence: confidence,
                     canvasSize: canvasInfo,
+                    thumbnailUrl: rendered.thumbnailUrl,
+                    renderMethod: rendered.renderMethod,
                     sourceNote: ocrWorkerHolder.sourceNote,
                     diagnostic: `Page rendered (${canvasInfo}) — OCR extracted ${countWords(ocrText)} words${confidence !== undefined ? ` (${confidence}% confidence)` : ''}.`,
                   };
@@ -1090,6 +1506,8 @@ export function PdfTextExtractorPanel({
                     charCount: embeddedText.length,
                     pageStatus: 'text_layer',
                     canvasSize: canvasInfo,
+                    thumbnailUrl: rendered.thumbnailUrl,
+                    renderMethod: rendered.renderMethod,
                     diagnostic: `OCR found no extra text; kept ${countNonWhitespace(embeddedText)} chars from embedded text layer.`,
                   };
                 } else {
@@ -1101,9 +1519,9 @@ export function PdfTextExtractorPanel({
                     pageStatus: 'ocr_blank',
                     ocrConfidence: confidence,
                     canvasSize: canvasInfo,
-                    diagnostic: rendered.isVisuallyBlank
-                      ? `Blank page after OCR — canvas showed almost no ink (${rendered.nonWhitePct.toFixed(3)}% non-white pixels).`
-                      : `Blank page after OCR — rendered ${canvasInfo}, but Tesseract recognized 0 characters. Try a different OCR language if non-English.`,
+                    thumbnailUrl: rendered.thumbnailUrl,
+                    renderMethod: rendered.renderMethod,
+                    diagnostic: `Blank page after OCR — page preview has ${rendered.nonWhitePct.toFixed(2)}% ink (${rendered.renderMethod}), but Tesseract recognized 0 characters. Try a different OCR language if non-English.`,
                   };
                 }
               } catch (ocrErr) {
@@ -1118,6 +1536,8 @@ export function PdfTextExtractorPanel({
                   charCount: embeddedText.length,
                   pageStatus: 'ocr_failed',
                   canvasSize: canvasInfo,
+                  thumbnailUrl: rendered.thumbnailUrl,
+                  renderMethod: rendered.renderMethod,
                   diagnostic: `OCR failed on page ${pageNum}: ${formatErrorText(ocrErr, 'Recognition error')}${runtimeDetail}`,
                 };
               }
@@ -1326,6 +1746,7 @@ export function PdfTextExtractorPanel({
   const stats = useMemo(() => {
     let textLayer = 0;
     let ocr = 0;
+    let renderFailed = 0;
     let ocrBlank = 0;
     let ocrFailed = 0;
     let skippedScan = 0;
@@ -1334,13 +1755,23 @@ export function PdfTextExtractorPanel({
     for (const p of extractedPages) {
       if (p.pageStatus === 'text_layer') textLayer += 1;
       else if (p.pageStatus === 'ocr') ocr += 1;
+      else if (p.pageStatus === 'render_failed') renderFailed += 1;
       else if (p.pageStatus === 'ocr_blank') ocrBlank += 1;
       else if (p.pageStatus === 'ocr_failed') ocrFailed += 1;
       else if (p.pageStatus === 'skipped_scan') skippedScan += 1;
       totalWords += p.wordCount;
       totalChars += p.charCount;
     }
-    return { textLayer, ocr, ocrBlank, ocrFailed, skippedScan, totalWords, totalChars };
+    return {
+      textLayer,
+      ocr,
+      renderFailed,
+      ocrBlank,
+      ocrFailed,
+      skippedScan,
+      totalWords,
+      totalChars,
+    };
   }, [extractedPages]);
 
   const trimmedQuery = searchQuery.trim();
@@ -1431,7 +1862,7 @@ export function PdfTextExtractorPanel({
       `Document: ${fileName || 'document.pdf'}`,
       `Mode: ${modeLabel} | OCR Language: ${ocrLanguage}`,
       `Pages Processed: ${extractedPages.length}${totalPages > extractedPages.length ? ` of ${totalPages}` : ''}`,
-      `Text Layer: ${stats.textLayer} | OCR: ${stats.ocr} | Blank After OCR: ${stats.ocrBlank} | OCR Failed: ${stats.ocrFailed} | OCR Skipped: ${stats.skippedScan}`,
+      `Text Layer: ${stats.textLayer} | OCR: ${stats.ocr} | Render Failed: ${stats.renderFailed} | Blank After OCR: ${stats.ocrBlank} | OCR Failed: ${stats.ocrFailed} | OCR Skipped: ${stats.skippedScan}`,
       `Total Words: ${stats.totalWords.toLocaleString()} | Characters: ${stats.totalChars.toLocaleString()}`,
       `Exported: ${new Date().toLocaleString()}`,
       '========================================================================',
@@ -1995,6 +2426,24 @@ export function PdfTextExtractorPanel({
                           OCR ({stats.ocr})
                         </button>
                       )}
+                      {stats.renderFailed > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatusFilter((prev) =>
+                              prev === 'render_failed' ? 'all' : 'render_failed',
+                            )
+                          }
+                          className={`tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'render_failed'
+                              ? 'border-orange-600 bg-orange-100 text-orange-900 dark:bg-orange-900/60 dark:text-orange-100'
+                              : 'border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-300'
+                          }`}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          Render Failed ({stats.renderFailed})
+                        </button>
+                      )}
                       {stats.ocrBlank > 0 && (
                         <button
                           type="button"
@@ -2089,19 +2538,27 @@ export function PdfTextExtractorPanel({
                       </>
                     ) : (
                       <>
-                        {stats.ocrFailed > 0 && (
+                        {stats.ocrFailed + stats.renderFailed > 0 && (
                           <button
                             type="button"
                             onClick={() => {
-                              const failedNums = extractedPages
-                                .filter((p) => p.pageStatus === 'ocr_failed')
+                              const retryNums = extractedPages
+                                .filter(
+                                  (p) =>
+                                    p.pageStatus === 'ocr_failed' ||
+                                    p.pageStatus === 'render_failed',
+                                )
                                 .map((p) => p.pageNumber);
-                              void runExtraction(failedNums, 'force_ocr', 'Retrying failed OCR pages');
+                              void runExtraction(
+                                retryNums,
+                                'force_ocr',
+                                'Retrying failed / blank pages',
+                              );
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
-                            <span>Retry OCR ({stats.ocrFailed})</span>
+                            <span>Retry Failed ({stats.ocrFailed + stats.renderFailed})</span>
                           </button>
                         )}
                         {totalPages > 0 && (
@@ -2352,29 +2809,35 @@ export function PdfTextExtractorPanel({
                       const cardBorder =
                         page.pageStatus === 'ocr_failed'
                           ? 'border-rose-300 dark:border-rose-800/80'
-                          : page.pageStatus === 'skipped_scan'
-                            ? 'border-amber-300 dark:border-amber-800/80'
-                            : page.pageStatus === 'ocr'
-                              ? 'border-indigo-200 dark:border-indigo-800/80'
-                              : 'border-slate-200 dark:border-slate-800';
+                          : page.pageStatus === 'render_failed'
+                            ? 'border-orange-300 dark:border-orange-800/80'
+                            : page.pageStatus === 'skipped_scan'
+                              ? 'border-amber-300 dark:border-amber-800/80'
+                              : page.pageStatus === 'ocr'
+                                ? 'border-indigo-200 dark:border-indigo-800/80'
+                                : 'border-slate-200 dark:border-slate-800';
                       const headerBg =
                         page.pageStatus === 'ocr_failed'
                           ? 'border-rose-200 bg-rose-50/70 dark:border-rose-900/60 dark:bg-rose-950/35'
-                          : page.pageStatus === 'skipped_scan'
-                            ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/35'
-                            : page.pageStatus === 'ocr'
-                              ? 'border-indigo-100 bg-indigo-50/60 dark:border-indigo-900/60 dark:bg-indigo-950/35'
-                              : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60';
+                          : page.pageStatus === 'render_failed'
+                            ? 'border-orange-200 bg-orange-50/70 dark:border-orange-900/60 dark:bg-orange-950/35'
+                            : page.pageStatus === 'skipped_scan'
+                              ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/35'
+                              : page.pageStatus === 'ocr'
+                                ? 'border-indigo-100 bg-indigo-50/60 dark:border-indigo-900/60 dark:bg-indigo-950/35'
+                                : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60';
                       const badgeStyle =
                         page.pageStatus === 'ocr_failed'
                           ? 'border-rose-300 bg-rose-100 text-rose-900 dark:border-rose-700 dark:bg-rose-900/70 dark:text-rose-100'
-                          : page.pageStatus === 'skipped_scan'
-                            ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-900/70 dark:text-amber-100'
-                            : page.pageStatus === 'ocr'
-                              ? 'border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-700 dark:bg-indigo-900/70 dark:text-indigo-100'
-                              : page.pageStatus === 'ocr_blank'
-                                ? 'border-slate-300 bg-slate-200 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
-                                : 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-100';
+                          : page.pageStatus === 'render_failed'
+                            ? 'border-orange-300 bg-orange-100 text-orange-900 dark:border-orange-700 dark:bg-orange-900/70 dark:text-orange-100'
+                            : page.pageStatus === 'skipped_scan'
+                              ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-900/70 dark:text-amber-100'
+                              : page.pageStatus === 'ocr'
+                                ? 'border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-700 dark:bg-indigo-900/70 dark:text-indigo-100'
+                                : page.pageStatus === 'ocr_blank'
+                                  ? 'border-slate-300 bg-slate-200 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
+                                  : 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-100';
 
                       return (
                         <article
@@ -2393,7 +2856,8 @@ export function PdfTextExtractorPanel({
                                 className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${badgeStyle}`}
                               >
                                 {page.pageStatus === 'ocr' && <ScanText className="h-3 w-3" />}
-                                {page.pageStatus === 'ocr_failed' && (
+                                {(page.pageStatus === 'ocr_failed' ||
+                                  page.pageStatus === 'render_failed') && (
                                   <AlertTriangle className="h-3 w-3" />
                                 )}
                                 {badgeLabel}
@@ -2438,31 +2902,52 @@ export function PdfTextExtractorPanel({
                             </button>
                           </div>
 
-                          <div className="px-4 py-3.5">
-                            {page.text.trim().length === 0 ? (
-                              <p
-                                className={`text-xs leading-relaxed ${
-                                  page.pageStatus === 'ocr_failed'
-                                    ? 'font-medium text-rose-700 dark:text-rose-300'
-                                    : page.pageStatus === 'skipped_scan'
-                                      ? 'font-medium text-amber-800 dark:text-amber-300'
-                                      : 'italic text-slate-600 dark:text-slate-400'
-                                }`}
-                              >
-                                {formatPageBody(page)}
-                              </p>
-                            ) : (
-                              <>
-                                <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-800 sm:text-[13px] dark:text-slate-200">
-                                  {renderHighlightedText(page.text, searchQuery)}
-                                </pre>
-                                {page.pageStatus === 'ocr_failed' && page.diagnostic && (
-                                  <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                                    {page.diagnostic}
+                          <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-start">
+                            {page.thumbnailUrl && (
+                              <div className="shrink-0">
+                                <img
+                                  src={page.thumbnailUrl}
+                                  alt={`Rendered preview of page ${page.pageNumber}`}
+                                  className="h-auto w-24 rounded-md border border-slate-300 bg-white object-contain shadow-xs sm:w-28 dark:border-slate-700"
+                                />
+                                {page.renderMethod && (
+                                  <p className="mt-1 text-center text-[10px] text-slate-500 dark:text-slate-400">
+                                    {page.renderMethod}
                                   </p>
                                 )}
-                              </>
+                              </div>
                             )}
+
+                            <div className="min-w-0 flex-1">
+                              {page.text.trim().length === 0 ? (
+                                <p
+                                  className={`text-xs leading-relaxed ${
+                                    page.pageStatus === 'ocr_failed'
+                                      ? 'font-medium text-rose-700 dark:text-rose-300'
+                                      : page.pageStatus === 'render_failed'
+                                        ? 'font-medium text-orange-800 dark:text-orange-300'
+                                        : page.pageStatus === 'skipped_scan'
+                                          ? 'font-medium text-amber-800 dark:text-amber-300'
+                                          : 'italic text-slate-600 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {formatPageBody(page)}
+                                </p>
+                              ) : (
+                                <>
+                                  <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-800 sm:text-[13px] dark:text-slate-200">
+                                    {renderHighlightedText(page.text, searchQuery)}
+                                  </pre>
+                                  {(page.pageStatus === 'ocr_failed' ||
+                                    page.pageStatus === 'render_failed') &&
+                                    page.diagnostic && (
+                                      <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+                                        {page.diagnostic}
+                                      </p>
+                                    )}
+                                </>
+                              )}
+                            </div>
                           </div>
                         </article>
                       );
@@ -2544,6 +3029,10 @@ export function PdfTextExtractorPanel({
                   {totalPages > printPages.length ? ` of ${totalPages}` : ''} · Text Layer:{' '}
                   <strong>{printPages.filter((p) => p.pageStatus === 'text_layer').length}</strong>{' '}
                   · OCR: <strong>{printPages.filter((p) => p.pageStatus === 'ocr').length}</strong>{' '}
+                  · Render Failed:{' '}
+                  <strong>
+                    {printPages.filter((p) => p.pageStatus === 'render_failed').length}
+                  </strong>{' '}
                   · OCR Failed:{' '}
                   <strong>{printPages.filter((p) => p.pageStatus === 'ocr_failed').length}</strong>
                   {isFilteredPrint && trimmedQuery ? ` · Search filter: "${trimmedQuery}"` : ''}
