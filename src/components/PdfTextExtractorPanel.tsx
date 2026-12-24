@@ -3,11 +3,13 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   FileText,
+  FlaskConical,
   Loader2,
   Lock,
   Pause,
@@ -42,16 +44,21 @@ const TEXT_ONLY_BATCH_SIZE = 10;
 const OCR_BATCH_SIZE = 4;
 const PAGES_PER_VIEW = 25;
 const MAX_HIGHLIGHTS_PER_PAGE = 250;
-const OCR_TEXT_THRESHOLD = 20; // Min non-whitespace chars to treat page as having a usable text layer
-const MAX_OCR_CANVAS_DIM = 2200;
-const DEFAULT_OCR_SCALE = 2.0;
+const OCR_TEXT_THRESHOLD = 20; // Min non-whitespace chars to trust embedded text layer
+const MAX_OCR_CANVAS_DIM = 2400;
+const DEFAULT_OCR_SCALE = 2.25; // Crisp 2x–2.5x render scale for OCR accuracy
 
-const NO_TEXT_MARKER = '[No text detected on this page]';
-const SCANNED_SKIPPED_MARKER =
-  '[No embedded text layer detected — switch to Auto (Text + OCR) or Force OCR to extract text]';
+const OCR_WORKER_TIMEOUT_MS = 90_000;
+const FALLBACK_LANG_PATH = 'https://tessdata.projectnaptha.com/4.0.0';
 
 export type PdfExtractionMode = 'auto' | 'force_ocr' | 'text_only';
 export type PdfPageRangePreset = 'all' | '1-10' | '1-25' | '1-50' | 'custom';
+export type PageExtractionStatus =
+  | 'text_layer'
+  | 'ocr'
+  | 'ocr_blank'
+  | 'ocr_failed'
+  | 'skipped_scan';
 
 export interface PdfExtractorInitialSource {
   fileName: string;
@@ -69,11 +76,11 @@ interface ExtractedPageRecord {
   text: string;
   wordCount: number;
   charCount: number;
-  isOcr: boolean;
-  isBlank: boolean;
-  isSkippedScan: boolean;
+  pageStatus: PageExtractionStatus;
   ocrConfidence?: number;
-  ocrError?: string;
+  diagnostic?: string;
+  canvasSize?: string;
+  sourceNote?: string;
 }
 
 type ExtractorStatus =
@@ -121,15 +128,41 @@ function buildSafeBaseName(fileName: string): string {
   return stripped.replace(/[^\w\-(). ]+/g, '_').replace(/\s+/g, '_');
 }
 
+function getPageStatusLabel(status: PageExtractionStatus): string {
+  switch (status) {
+    case 'text_layer':
+      return 'Text Layer';
+    case 'ocr':
+      return 'OCR';
+    case 'ocr_blank':
+      return 'Blank After OCR';
+    case 'ocr_failed':
+      return 'OCR Failed';
+    case 'skipped_scan':
+      return 'OCR Skipped';
+  }
+}
+
 function formatPageHeader(page: ExtractedPageRecord): string {
-  return page.isOcr ? `--- Page ${page.pageNumber} [OCR] ---` : `--- Page ${page.pageNumber} ---`;
+  if (page.pageStatus === 'ocr') return `--- Page ${page.pageNumber} [OCR] ---`;
+  if (page.pageStatus === 'ocr_failed') return `--- Page ${page.pageNumber} [OCR Failed] ---`;
+  if (page.pageStatus === 'ocr_blank') return `--- Page ${page.pageNumber} [Blank After OCR] ---`;
+  if (page.pageStatus === 'skipped_scan') return `--- Page ${page.pageNumber} [OCR Skipped] ---`;
+  return `--- Page ${page.pageNumber} [Text Layer] ---`;
 }
 
 function formatPageBody(page: ExtractedPageRecord): string {
   if (page.text.trim().length > 0) return page.text;
-  if (page.ocrError) return `[OCR unavailable: ${page.ocrError}]`;
-  if (page.isSkippedScan) return SCANNED_SKIPPED_MARKER;
-  return NO_TEXT_MARKER;
+  if (page.pageStatus === 'ocr_failed') {
+    return `[OCR Failed: ${page.diagnostic || 'Unknown OCR worker or rendering error.'}]`;
+  }
+  if (page.pageStatus === 'ocr_blank') {
+    return `[Blank page after OCR${page.diagnostic ? ` — ${page.diagnostic}` : ' — no readable characters found'}]`;
+  }
+  if (page.pageStatus === 'skipped_scan') {
+    return '[Scanned / image-based page — embedded text is empty. Switch to Auto (Text + OCR) or Force OCR to extract text.]';
+  }
+  return '[No readable text found]';
 }
 
 function formatPageBlockText(page: ExtractedPageRecord): string {
@@ -168,15 +201,14 @@ function parsePageRangeInput(
       if (start > end) {
         return { pages: [], error: `Invalid range "${token}": start page is after end page.` };
       }
-      const clampedEnd = Math.min(end, totalPages);
-      const clampedStart = Math.min(start, totalPages);
       if (start > totalPages) {
         return {
           pages: [],
           error: `Page ${start} exceeds this document's total (${totalPages} pages).`,
         };
       }
-      for (let p = clampedStart; p <= clampedEnd; p += 1) {
+      const clampedEnd = Math.min(end, totalPages);
+      for (let p = start; p <= clampedEnd; p += 1) {
         pageSet.add(p);
       }
     } else if (/^\d+$/.test(token)) {
@@ -207,11 +239,8 @@ function buildSelectedPages(
 ): { pages: number[]; error: string | null } {
   if (totalPages <= 0) return { pages: [], error: null };
   switch (preset) {
-    case 'all': {
-      const pages: number[] = [];
-      for (let i = 1; i <= totalPages; i += 1) pages.push(i);
-      return { pages, error: null };
-    }
+    case 'all':
+      return { pages: Array.from({ length: totalPages }, (_, i) => i + 1), error: null };
     case '1-10': {
       const end = Math.min(10, totalPages);
       return { pages: Array.from({ length: end }, (_, i) => i + 1), error: null };
@@ -372,33 +401,237 @@ function yieldToMainThread(): Promise<void> {
   });
 }
 
-async function renderPdfPageToCanvas(page: pdfjsLib.PDFPageProxy): Promise<HTMLCanvasElement> {
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: number | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = window.setTimeout(() => {
+        reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+      }, ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) window.clearTimeout(timer);
+  });
+}
+
+function formatErrorText(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) return err.message.trim();
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string' && msg.trim()) return msg.trim();
+  }
+  return fallback;
+}
+
+interface RenderedOcrImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+  scale: number;
+  nonWhitePct: number;
+  isVisuallyBlank: boolean;
+}
+
+/**
+ * Renders a PDF page onto a high-DPI offscreen canvas (2x–2.5x scale),
+ * composites onto a solid #FFFFFF background, applies grayscale +
+ * contrast normalization, and encodes to PNG for safe cross-worker OCR.
+ */
+async function renderAndNormalizePageForOcr(
+  page: pdfjsLib.PDFPageProxy,
+): Promise<RenderedOcrImage> {
   const baseViewport = page.getViewport({ scale: 1.0 });
   const maxDim = Math.max(baseViewport.width, baseViewport.height, 1);
   const clampedScale = Math.min(DEFAULT_OCR_SCALE, MAX_OCR_CANVAS_DIM / maxDim);
-  const scale = Math.max(1.0, clampedScale);
+  const scale = Math.max(1.25, clampedScale);
   const viewport = page.getViewport({ scale });
 
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.floor(viewport.width));
-  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const renderCanvas = document.createElement('canvas');
+  renderCanvas.width = Math.max(1, Math.floor(viewport.width));
+  renderCanvas.height = Math.max(1, Math.floor(viewport.height));
 
-  const context = canvas.getContext('2d', { alpha: false });
-  if (!context) {
-    throw new Error('Could not initialize canvas for OCR rendering.');
+  const compositeCanvas = document.createElement('canvas');
+  compositeCanvas.width = renderCanvas.width;
+  compositeCanvas.height = renderCanvas.height;
+
+  try {
+    // pdfjs-dist v6 recommends passing `canvas` + `viewport` (without conflicting canvasContext)
+    await page.render({
+      canvas: renderCanvas,
+      viewport,
+      intent: 'print',
+    }).promise;
+
+    const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Canvas render blocked: 2D canvas context could not be created.');
+    }
+
+    // Solid white backdrop fixes transparent scanned PDF overlays
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, compositeCanvas.width, compositeCanvas.height);
+    ctx.drawImage(renderCanvas, 0, 0);
+
+    // Grayscale + percentile contrast normalization (greatly boosts faint/yellowed scans)
+    let imageData: ImageData;
+    try {
+      imageData = ctx.getImageData(0, 0, compositeCanvas.width, compositeCanvas.height);
+    } catch (secErr) {
+      throw new Error(
+        `Canvas render blocked (pixel read denied): ${formatErrorText(secErr, 'SecurityError')}`,
+      );
+    }
+
+    const pixels = imageData.data;
+    const totalPixels = compositeCanvas.width * compositeCanvas.height;
+    const histogram = new Uint32Array(256);
+    let nonWhiteCount = 0;
+
+    for (let i = 0; i < pixels.length; i += 4) {
+      const gray = (pixels[i] * 77 + pixels[i + 1] * 150 + pixels[i + 2] * 29) >> 8;
+      histogram[gray] += 1;
+      if (gray < 248) nonWhiteCount += 1;
+      pixels[i] = gray;
+      pixels[i + 1] = gray;
+      pixels[i + 2] = gray;
+    }
+
+    // Find 1st and 95th percentile luminance to stretch faint text cleanly
+    let lowCut = 0;
+    let highCut = 255;
+    let accum = 0;
+    const lowTarget = totalPixels * 0.01;
+    const highTarget = totalPixels * 0.95;
+
+    for (let v = 0; v < 256; v += 1) {
+      accum += histogram[v];
+      if (accum >= lowTarget) {
+        lowCut = v;
+        break;
+      }
+    }
+    accum = 0;
+    for (let v = 0; v < 256; v += 1) {
+      accum += histogram[v];
+      if (accum >= highTarget) {
+        highCut = v;
+        break;
+      }
+    }
+
+    const spread = highCut - lowCut;
+    const shouldStretch = spread >= 20 && (lowCut > 12 || highCut < 242);
+    if (shouldStretch) {
+      const invSpread = 255 / spread;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const g = pixels[i];
+        const stretched = g <= lowCut ? 0 : g >= highCut ? 255 : Math.round((g - lowCut) * invSpread);
+        // Gentle boost toward crisp black/white for OCR clarity without destroying thin strokes
+        const boosted = stretched > 215 ? 255 : stretched < 65 ? 0 : stretched;
+        pixels[i] = boosted;
+        pixels[i + 1] = boosted;
+        pixels[i + 2] = boosted;
+      }
+      ctx.putImageData(imageData, 0, 0);
+    } else {
+      ctx.putImageData(imageData, 0, 0);
+    }
+
+    const nonWhitePct = totalPixels > 0 ? (nonWhiteCount / totalPixels) * 100 : 0;
+    let dataUrl: string;
+    try {
+      dataUrl = compositeCanvas.toDataURL('image/png');
+    } catch (exportErr) {
+      throw new Error(
+        `Canvas render blocked (image export failed): ${formatErrorText(exportErr, 'SecurityError')}`,
+      );
+    }
+
+    return {
+      dataUrl,
+      width: compositeCanvas.width,
+      height: compositeCanvas.height,
+      scale,
+      nonWhitePct,
+      isVisuallyBlank: nonWhitePct < 0.04,
+    };
+  } finally {
+    renderCanvas.width = 0;
+    renderCanvas.height = 0;
+    compositeCanvas.width = 0;
+    compositeCanvas.height = 0;
   }
+}
 
-  // Crisp white background improves OCR accuracy on transparent PDF layers
-  context.fillStyle = '#FFFFFF';
-  context.fillRect(0, 0, canvas.width, canvas.height);
+/**
+ * Initializes a local same-origin Tesseract.js worker (/tesseract/worker.min.js + WASM core)
+ * with automatic fallback language CDN and real error diagnostics.
+ */
+async function createLocalOcrWorker(
+  lang: string,
+  onProgress: (statusText: string, pct: number | null) => void,
+  onRuntimeError: (msg: string) => void,
+): Promise<{ worker: TesseractWorker; sourceNote: string }> {
+  const origin = window.location.origin;
+  const baseWorkerOptions = {
+    workerPath: `${origin}/tesseract/worker.min.js`,
+    corePath: `${origin}/tesseract`,
+    workerBlobURL: false,
+    gzip: true,
+    logger: (msg: { status?: string; progress?: number }) => {
+      const pct =
+        typeof msg.progress === 'number' && Number.isFinite(msg.progress)
+          ? Math.round(msg.progress * 100)
+          : null;
+      if (msg.status === 'loading tesseract core') {
+        onProgress('Loading local OCR WebAssembly core...', pct);
+      } else if (msg.status === 'initializing tesseract') {
+        onProgress('Initializing Tesseract WASM...', pct);
+      } else if (msg.status === 'loading language traineddata') {
+        onProgress(`Downloading OCR language data (${lang})...`, pct);
+      } else if (msg.status === 'initializing api') {
+        onProgress('Starting OCR recognizer...', pct);
+      } else if (msg.status === 'recognizing text') {
+        onProgress('Running OCR on rendered page...', pct);
+      }
+    },
+    errorHandler: (err: unknown) => {
+      onRuntimeError(formatErrorText(err, 'OCR worker runtime error'));
+    },
+  };
 
-  await page.render({
-    canvas,
-    canvasContext: context,
-    viewport,
-  }).promise;
-
-  return canvas;
+  // Attempt 1: Local worker + local WASM core + default jsDelivr fast traineddata
+  try {
+    onProgress(`Loading local OCR worker (${lang})...`, 0);
+    const worker = await withTimeout(
+      createWorker(lang, 1, baseWorkerOptions),
+      OCR_WORKER_TIMEOUT_MS,
+      'OCR worker initialization',
+    );
+    return { worker, sourceNote: 'Local Worker + WASM Core (jsDelivr traineddata)' };
+  } catch (firstErr) {
+    // Attempt 2: Local worker + local WASM core + ProjectNaptha traineddata mirror
+    const firstMsg = formatErrorText(firstErr, 'primary language source failed');
+    onProgress(`Primary OCR data failed — retrying mirror for (${lang})...`, 0);
+    try {
+      const worker = await withTimeout(
+        createWorker(lang, 1, {
+          ...baseWorkerOptions,
+          langPath: FALLBACK_LANG_PATH,
+        }),
+        OCR_WORKER_TIMEOUT_MS,
+        'OCR worker fallback initialization',
+      );
+      return { worker, sourceNote: 'Local Worker + WASM Core (tessdata mirror)' };
+    } catch (secondErr) {
+      const secondMsg = formatErrorText(secondErr, 'mirror failed');
+      throw new Error(
+        `OCR Worker failed to load (${firstMsg}; fallback: ${secondMsg}). Ensure the browser can fetch "${lang}.traineddata.gz" once or check network/firewall rules.`,
+      );
+    }
+  }
 }
 
 export function PdfTextExtractorPanel({
@@ -417,12 +650,14 @@ export function PdfTextExtractorPanel({
   const [rangePreset, setRangePreset] = useState<PdfPageRangePreset>('all');
   const [customRangeInput, setCustomRangeInput] = useState('1-25');
 
-  // Extraction progress
+  // Extraction progress & diagnostics
   const [selectedCount, setSelectedCount] = useState(0);
   const [processedCount, setProcessedCount] = useState(0);
   const [currentPageNum, setCurrentPageNum] = useState(0);
   const [stageLabel, setStageLabel] = useState('');
   const [ocrSubProgress, setOcrSubProgress] = useState<number | null>(null);
+  const [engineDiagnostic, setEngineDiagnostic] = useState<string>('');
+  const [engineDiagnosticKind, setEngineDiagnosticKind] = useState<'info' | 'ok' | 'error'>('info');
   const [isPaused, setIsPaused] = useState(false);
   const [extractedPages, setExtractedPages] = useState<ExtractedPageRecord[]>([]);
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -434,8 +669,7 @@ export function PdfTextExtractorPanel({
   // Viewer controls
   const [searchQuery, setSearchQuery] = useState('');
   const [matchingOnly, setMatchingOnly] = useState(false);
-  const [ocrOnly, setOcrOnly] = useState(false);
-  const [skippedOnly, setSkippedOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | PageExtractionStatus>('all');
   const [viewMode, setViewMode] = useState<'paginated' | 'all'>('paginated');
   const [viewerPage, setViewerPage] = useState(1);
   const [jumpInput, setJumpInput] = useState('');
@@ -451,6 +685,7 @@ export function PdfTextExtractorPanel({
   const pauseResolverRef = useRef<(() => void) | null>(null);
   const activeLoadingTaskRef = useRef<pdfjsLib.PDFDocumentLoadingTask | null>(null);
   const activeOcrWorkerRef = useRef<TesseractWorker | null>(null);
+  const lastRuntimeOcrErrorRef = useRef<string>('');
   const lastLoadedSourceKeyRef = useRef<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const printCleanupRef = useRef<(() => void) | null>(null);
@@ -496,6 +731,7 @@ export function PdfTextExtractorPanel({
     sourceBufferRef.current = null;
     unlockedPasswordRef.current = undefined;
     lastLoadedSourceKeyRef.current = null;
+    lastRuntimeOcrErrorRef.current = '';
     setStatus('idle');
     setFileName('');
     setFileSize(0);
@@ -507,6 +743,8 @@ export function PdfTextExtractorPanel({
     setCurrentPageNum(0);
     setStageLabel('');
     setOcrSubProgress(null);
+    setEngineDiagnostic('');
+    setEngineDiagnosticKind('info');
     setExtractedPages([]);
     setElapsedMs(0);
     setErrorMessage('');
@@ -514,8 +752,7 @@ export function PdfTextExtractorPanel({
     setPasswordError('');
     setSearchQuery('');
     setMatchingOnly(false);
-    setOcrOnly(false);
-    setSkippedOnly(false);
+    setStatusFilter('all');
     setViewMode('paginated');
     setViewerPage(1);
     setJumpInput('');
@@ -542,6 +779,7 @@ export function PdfTextExtractorPanel({
       setExtractedPages([]);
       setErrorMessage('');
       setPasswordError('');
+      setEngineDiagnostic('');
       setStatus('inspecting');
 
       let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
@@ -551,7 +789,6 @@ export function PdfTextExtractorPanel({
           data: dataCopy,
           password: password || undefined,
           useSystemFonts: true,
-          disableFontFace: true,
         });
         activeLoadingTaskRef.current = loadingTask;
         const pdfDoc = await loadingTask.promise;
@@ -568,17 +805,17 @@ export function PdfTextExtractorPanel({
         const errorObj = err as { name?: string; code?: number; message?: string };
         if (errorObj?.name === 'PasswordException') {
           setStatus('password_required');
-          if (errorObj.code === 2) {
-            setPasswordError('Incorrect PDF password. Please try again.');
-          } else {
-            setPasswordError('');
-          }
+          setPasswordError(
+            errorObj.code === 2 ? 'Incorrect PDF password. Please try again.' : '',
+          );
           return;
         }
         setStatus('error');
         setErrorMessage(
-          errorObj?.message ||
+          formatErrorText(
+            err,
             'Unable to open this PDF file. Please verify it is a valid, uncorrupted PDF document.',
+          ),
         );
       } finally {
         if (activeLoadingTaskRef.current === loadingTask) {
@@ -597,276 +834,372 @@ export function PdfTextExtractorPanel({
     [rangePreset, customRangeInput, totalPages],
   );
 
-  const handleStartExtraction = useCallback(async () => {
-    const buffer = sourceBufferRef.current;
-    if (!buffer || selection.error || selection.pages.length === 0) return;
+  const runExtraction = useCallback(
+    async (pagesToProcess: number[], activeMode: PdfExtractionMode, labelPrefix?: string) => {
+      const buffer = sourceBufferRef.current;
+      if (!buffer || pagesToProcess.length === 0) return;
 
-    const pagesToProcess = selection.pages;
-    const activeMode = extractionMode;
-    const activeLang = ocrLanguage;
+      const activeLang = ocrLanguage;
 
-    cancelRef.current = false;
-    pausedRef.current = false;
-    setIsPaused(false);
-    setSelectedCount(pagesToProcess.length);
-    setProcessedCount(0);
-    setCurrentPageNum(pagesToProcess[0]);
-    setStageLabel('Opening document...');
-    setOcrSubProgress(null);
-    setExtractedPages([]);
-    setSearchQuery('');
-    setMatchingOnly(false);
-    setOcrOnly(false);
-    setSkippedOnly(false);
-    setViewerPage(1);
-    setCopiedAll(false);
-    setCopiedPageNum(null);
-    setErrorMessage('');
-    startTimeRef.current = performance.now();
-    setElapsedMs(0);
-    setStatus('extracting');
+      cancelRef.current = false;
+      pausedRef.current = false;
+      lastRuntimeOcrErrorRef.current = '';
+      setIsPaused(false);
+      setSelectedCount(pagesToProcess.length);
+      setProcessedCount(0);
+      setCurrentPageNum(pagesToProcess[0]);
+      setStageLabel(labelPrefix ? `${labelPrefix} — opening PDF...` : 'Opening PDF document...');
+      setOcrSubProgress(null);
+      setEngineDiagnostic(
+        activeMode === 'text_only'
+          ? 'Text Layer Only mode — OCR worker disabled.'
+          : 'Ready — OCR worker will launch automatically on any scanned page.',
+      );
+      setEngineDiagnosticKind('info');
+      setExtractedPages([]);
+      setSearchQuery('');
+      setMatchingOnly(false);
+      setStatusFilter('all');
+      setViewerPage(1);
+      setCopiedAll(false);
+      setCopiedPageNum(null);
+      setErrorMessage('');
+      startTimeRef.current = performance.now();
+      setElapsedMs(0);
+      setStatus('extracting');
 
-    let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
-    let ocrWorker: TesseractWorker | null = null;
-    let ocrInitError: string | null = null;
+      let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+      let ocrWorkerHolder: { worker: TesseractWorker | null; sourceNote: string } = {
+        worker: null,
+        sourceNote: '',
+      };
+      let ocrInitError: string | null = null;
 
-    const ensureOcrWorker = async (): Promise<TesseractWorker> => {
-      if (ocrWorker) return ocrWorker;
-      if (ocrInitError) throw new Error(ocrInitError);
+      const ensureOcrWorker = async (): Promise<TesseractWorker> => {
+        if (ocrWorkerHolder.worker) return ocrWorkerHolder.worker;
+        if (ocrInitError) throw new Error(ocrInitError);
 
-      setStageLabel(`Loading OCR engine (${activeLang})...`);
-      setOcrSubProgress(0);
-      try {
-        const worker = await createWorker(activeLang, 1, {
-          logger: (msg) => {
-            if (cancelRef.current) return;
-            if (typeof msg.progress === 'number' && Number.isFinite(msg.progress)) {
-              setOcrSubProgress(Math.round(msg.progress * 100));
-            }
-            if (msg.status === 'loading language traineddata') {
-              setStageLabel(`Downloading OCR language (${activeLang})...`);
-            } else if (msg.status === 'initializing api') {
-              setStageLabel('Initializing OCR engine...');
-            } else if (msg.status === 'recognizing text') {
-              setStageLabel(`Running OCR on PDF page ${currentPageNumRef.current}...`);
-            }
-          },
-        });
-        if (cancelRef.current) {
-          await worker.terminate().catch(() => {});
-          throw new Error('Cancelled');
-        }
-        ocrWorker = worker;
-        activeOcrWorkerRef.current = worker;
-        return worker;
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : 'Unable to initialize client-side OCR engine (check internet access for first-time language download).';
-        ocrInitError = message;
-        throw new Error(message);
-      }
-    };
-
-    try {
-      const dataCopy = new Uint8Array(buffer.slice(0));
-      loadingTask = pdfjsLib.getDocument({
-        data: dataCopy,
-        password: unlockedPasswordRef.current,
-        useSystemFonts: true,
-        disableFontFace: true,
-      });
-      activeLoadingTaskRef.current = loadingTask;
-      const pdfDoc = await loadingTask.promise;
-      if (cancelRef.current) {
-        setStatus('cancelled');
-        return;
-      }
-
-      const accumulated: ExtractedPageRecord[] = [];
-      const batchFlushSize = activeMode === 'text_only' ? TEXT_ONLY_BATCH_SIZE : OCR_BATCH_SIZE;
-      let pendingBatch: ExtractedPageRecord[] = [];
-
-      for (let idx = 0; idx < pagesToProcess.length; idx += 1) {
-        await waitWhilePaused();
-        if (cancelRef.current) break;
-
-        const pageNum = pagesToProcess[idx];
-        currentPageNumRef.current = pageNum;
-        setCurrentPageNum(pageNum);
-        setOcrSubProgress(null);
-
-        let page: pdfjsLib.PDFPageProxy | null = null;
-        let record: ExtractedPageRecord;
+        setEngineDiagnostic(`Initializing local OCR worker (/tesseract/worker.min.js) for "${activeLang}"...`);
+        setEngineDiagnosticKind('info');
 
         try {
-          page = await pdfDoc.getPage(pageNum);
-
-          let embeddedText = '';
-          if (activeMode !== 'force_ocr') {
-            setStageLabel(`Reading text layer on page ${pageNum}...`);
-            try {
-              const content = await page.getTextContent();
-              embeddedText = extractReadablePageText(content.items);
-            } catch {
-              embeddedText = '';
-            }
+          const result = await createLocalOcrWorker(
+            activeLang,
+            (msg, pct) => {
+              if (cancelRef.current) return;
+              setStageLabel(msg);
+              setOcrSubProgress(pct);
+            },
+            (runtimeErr) => {
+              lastRuntimeOcrErrorRef.current = runtimeErr;
+            },
+          );
+          if (cancelRef.current) {
+            await result.worker.terminate().catch(() => {});
+            throw new Error('Cancelled');
           }
+          ocrWorkerHolder = result;
+          activeOcrWorkerRef.current = result.worker;
+          setEngineDiagnostic(`OCR worker ready — ${result.sourceNote}`);
+          setEngineDiagnosticKind('ok');
+          return result.worker;
+        } catch (err) {
+          const msg = formatErrorText(
+            err,
+            'OCR Worker failed to load — verify network access for language data.',
+          );
+          ocrInitError = msg;
+          setEngineDiagnostic(msg);
+          setEngineDiagnosticKind('error');
+          throw new Error(msg);
+        }
+      };
 
-          const hasUsableText = countNonWhitespace(embeddedText) >= OCR_TEXT_THRESHOLD;
-          const needsOcr =
-            activeMode === 'force_ocr' || (activeMode === 'auto' && !hasUsableText);
+      try {
+        const dataCopy = new Uint8Array(buffer.slice(0));
+        loadingTask = pdfjsLib.getDocument({
+          data: dataCopy,
+          password: unlockedPasswordRef.current,
+          useSystemFonts: true,
+        });
+        activeLoadingTaskRef.current = loadingTask;
+        const pdfDoc = await loadingTask.promise;
+        if (cancelRef.current) {
+          setStatus('cancelled');
+          return;
+        }
 
-          if (!needsOcr) {
-            const isBlank = embeddedText.trim().length === 0;
-            const isSkippedScan = activeMode === 'text_only' && !hasUsableText;
+        const accumulated: ExtractedPageRecord[] = [];
+        const batchFlushSize = activeMode === 'text_only' ? TEXT_ONLY_BATCH_SIZE : OCR_BATCH_SIZE;
+        let pendingBatch: ExtractedPageRecord[] = [];
+
+        for (let idx = 0; idx < pagesToProcess.length; idx += 1) {
+          await waitWhilePaused();
+          if (cancelRef.current) break;
+
+          const pageNum = pagesToProcess[idx];
+          setCurrentPageNum(pageNum);
+          setOcrSubProgress(null);
+
+          let page: pdfjsLib.PDFPageProxy | null = null;
+          let record: ExtractedPageRecord;
+
+          try {
+            page = await pdfDoc.getPage(pageNum);
+          } catch (getPageErr) {
             record = {
               pageNumber: pageNum,
-              text: embeddedText,
-              wordCount: countWords(embeddedText),
-              charCount: embeddedText.length,
-              isOcr: false,
-              isBlank: isBlank && !isSkippedScan,
-              isSkippedScan,
+              text: '',
+              wordCount: 0,
+              charCount: 0,
+              pageStatus: 'ocr_failed',
+              diagnostic: `PDF page read failed: ${formatErrorText(getPageErr, 'Unable to load page from PDF.')}`,
             };
-          } else {
-            await waitWhilePaused();
-            if (cancelRef.current) break;
+            accumulated.push(record);
+            setExtractedPages([...accumulated]);
+            setProcessedCount(idx + 1);
+            continue;
+          }
 
-            let canvas: HTMLCanvasElement | null = null;
-            try {
-              const worker = await ensureOcrWorker();
-              if (cancelRef.current) break;
-
-              setStageLabel(`Rendering page ${pageNum} for OCR...`);
-              setOcrSubProgress(null);
-              canvas = await renderPdfPageToCanvas(page);
-
-              if (cancelRef.current) break;
-              setStageLabel(`Running OCR on PDF page ${pageNum}...`);
-              setOcrSubProgress(0);
-
-              const ocrResult = await worker.recognize(canvas);
-              const ocrText = (ocrResult.data.text || '').trim();
-              const confidence =
-                typeof ocrResult.data.confidence === 'number'
-                  ? Math.round(ocrResult.data.confidence)
-                  : undefined;
-
-              // If Auto mode had a tiny snippet (<20 chars) and OCR found nothing, keep snippet
-              const finalText = ocrText.length > 0 ? ocrText : embeddedText;
-              record = {
-                pageNumber: pageNum,
-                text: finalText,
-                wordCount: countWords(finalText),
-                charCount: finalText.length,
-                isOcr: true,
-                isBlank: finalText.trim().length === 0,
-                isSkippedScan: false,
-                ocrConfidence: confidence,
-              };
-            } catch (ocrErr) {
-              if (cancelRef.current) break;
-              const errMsg =
-                ocrErr instanceof Error ? ocrErr.message : 'OCR processing failed for this page.';
-              record = {
-                pageNumber: pageNum,
-                text: embeddedText,
-                wordCount: countWords(embeddedText),
-                charCount: embeddedText.length,
-                isOcr: false,
-                isBlank: false,
-                isSkippedScan: embeddedText.trim().length === 0,
-                ocrError: errMsg,
-              };
-            } finally {
-              if (canvas) {
-                canvas.width = 0;
-                canvas.height = 0;
-                canvas = null;
+          try {
+            let embeddedText = '';
+            let textLayerError = '';
+            if (activeMode !== 'force_ocr') {
+              setStageLabel(`Checking embedded text layer on page ${pageNum}...`);
+              try {
+                const content = await page.getTextContent();
+                embeddedText = extractReadablePageText(content.items);
+              } catch (textErr) {
+                textLayerError = formatErrorText(textErr, 'Embedded text layer read failed');
+                embeddedText = '';
               }
             }
+
+            const hasUsableText = countNonWhitespace(embeddedText) >= OCR_TEXT_THRESHOLD;
+            const shouldRunOcr =
+              activeMode === 'force_ocr' || (activeMode === 'auto' && !hasUsableText);
+
+            if (!shouldRunOcr) {
+              if (hasUsableText) {
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'text_layer',
+                  diagnostic: `${countWords(embeddedText)} words extracted from PDF text layer`,
+                };
+              } else {
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'skipped_scan',
+                  diagnostic:
+                    textLayerError ||
+                    `Embedded text empty (${countNonWhitespace(embeddedText)} chars). Switch to Auto (Text + OCR) or Force OCR.`,
+                };
+              }
+            } else {
+              // Step 1: Render page onto high-DPI offscreen canvas + grayscale/contrast normalize
+              setStageLabel(`Rendering page ${pageNum} at ${DEFAULT_OCR_SCALE}× for OCR...`);
+              let rendered: RenderedOcrImage;
+              try {
+                rendered = await renderAndNormalizePageForOcr(page);
+              } catch (renderErr) {
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'ocr_failed',
+                  diagnostic: formatErrorText(
+                    renderErr,
+                    'Canvas render blocked — could not rasterize PDF page for OCR.',
+                  ),
+                };
+                accumulated.push(record);
+                setExtractedPages([...accumulated]);
+                setProcessedCount(idx + 1);
+                continue;
+              }
+
+              const canvasInfo = `${rendered.width}×${rendered.height}px @ ${rendered.scale.toFixed(1)}× (${rendered.nonWhitePct.toFixed(2)}% ink)`;
+              await waitWhilePaused();
+              if (cancelRef.current) break;
+
+              // Step 2: Initialize OCR worker (local /tesseract/worker.min.js + WASM core)
+              let worker: TesseractWorker;
+              try {
+                setStageLabel(`Page ${pageNum} rendered (${canvasInfo}) — starting OCR worker...`);
+                worker = await ensureOcrWorker();
+              } catch (workerErr) {
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'ocr_failed',
+                  canvasSize: canvasInfo,
+                  diagnostic: formatErrorText(workerErr, 'OCR Worker failed to load.'),
+                };
+                accumulated.push(record);
+                setExtractedPages([...accumulated]);
+                setProcessedCount(idx + 1);
+                continue;
+              }
+
+              if (cancelRef.current) break;
+
+              // Step 3: Run OCR recognition on normalized PNG data URL
+              try {
+                lastRuntimeOcrErrorRef.current = '';
+                setStageLabel(`Page ${pageNum} rendered — running OCR (${activeLang})...`);
+                setOcrSubProgress(0);
+                const ocrResult = await withTimeout(
+                  worker.recognize(rendered.dataUrl),
+                  OCR_WORKER_TIMEOUT_MS,
+                  `OCR on page ${pageNum}`,
+                );
+
+                const ocrText = (ocrResult.data.text || '').trim();
+                const confidence =
+                  typeof ocrResult.data.confidence === 'number' &&
+                  Number.isFinite(ocrResult.data.confidence)
+                    ? Math.round(ocrResult.data.confidence)
+                    : undefined;
+
+                if (ocrText.length > 0) {
+                  record = {
+                    pageNumber: pageNum,
+                    text: ocrText,
+                    wordCount: countWords(ocrText),
+                    charCount: ocrText.length,
+                    pageStatus: 'ocr',
+                    ocrConfidence: confidence,
+                    canvasSize: canvasInfo,
+                    sourceNote: ocrWorkerHolder.sourceNote,
+                    diagnostic: `Page rendered (${canvasInfo}) — OCR extracted ${countWords(ocrText)} words${confidence !== undefined ? ` (${confidence}% confidence)` : ''}.`,
+                  };
+                } else if (embeddedText.length > 0) {
+                  record = {
+                    pageNumber: pageNum,
+                    text: embeddedText,
+                    wordCount: countWords(embeddedText),
+                    charCount: embeddedText.length,
+                    pageStatus: 'text_layer',
+                    canvasSize: canvasInfo,
+                    diagnostic: `OCR found no extra text; kept ${countNonWhitespace(embeddedText)} chars from embedded text layer.`,
+                  };
+                } else {
+                  record = {
+                    pageNumber: pageNum,
+                    text: '',
+                    wordCount: 0,
+                    charCount: 0,
+                    pageStatus: 'ocr_blank',
+                    ocrConfidence: confidence,
+                    canvasSize: canvasInfo,
+                    diagnostic: rendered.isVisuallyBlank
+                      ? `Blank page after OCR — canvas showed almost no ink (${rendered.nonWhitePct.toFixed(3)}% non-white pixels).`
+                      : `Blank page after OCR — rendered ${canvasInfo}, but Tesseract recognized 0 characters. Try a different OCR language if non-English.`,
+                  };
+                }
+              } catch (ocrErr) {
+                if (cancelRef.current) break;
+                const runtimeDetail = lastRuntimeOcrErrorRef.current
+                  ? ` (${lastRuntimeOcrErrorRef.current})`
+                  : '';
+                record = {
+                  pageNumber: pageNum,
+                  text: embeddedText,
+                  wordCount: countWords(embeddedText),
+                  charCount: embeddedText.length,
+                  pageStatus: 'ocr_failed',
+                  canvasSize: canvasInfo,
+                  diagnostic: `OCR failed on page ${pageNum}: ${formatErrorText(ocrErr, 'Recognition error')}${runtimeDetail}`,
+                };
+              }
+            }
+          } finally {
+            try {
+              page?.cleanup();
+            } catch {
+              // ignore cleanup errors
+            }
           }
-        } catch {
-          record = {
-            pageNumber: pageNum,
-            text: '',
-            wordCount: 0,
-            charCount: 0,
-            isOcr: false,
-            isBlank: true,
-            isSkippedScan: false,
-          };
-        } finally {
+
+          pendingBatch.push(record);
+          accumulated.push(record);
+          setProcessedCount(idx + 1);
+          setElapsedMs(performance.now() - startTimeRef.current);
+
+          if (
+            activeMode !== 'text_only' ||
+            record.pageStatus !== 'text_layer' ||
+            pendingBatch.length >= batchFlushSize ||
+            idx === pagesToProcess.length - 1
+          ) {
+            pendingBatch = [];
+            setExtractedPages([...accumulated]);
+            await yieldToMainThread();
+          }
+        }
+
+        if (cancelRef.current) {
+          setElapsedMs(performance.now() - startTimeRef.current);
+          setStageLabel('Cancelled');
+          setOcrSubProgress(null);
+          setStatus('cancelled');
+        } else {
+          setElapsedMs(performance.now() - startTimeRef.current);
+          setStageLabel('Complete');
+          setOcrSubProgress(null);
+          setStatus('done');
+        }
+      } catch (err) {
+        if (cancelRef.current) {
+          setStatus('cancelled');
+          return;
+        }
+        setStatus('error');
+        setErrorMessage(
+          formatErrorText(err, 'An unexpected error occurred during PDF extraction.'),
+        );
+      } finally {
+        setIsPaused(false);
+        pausedRef.current = false;
+        releasePauseWaiter();
+        if (activeLoadingTaskRef.current === loadingTask) {
+          activeLoadingTaskRef.current = null;
+        }
+        if (loadingTask) {
+          loadingTask.destroy().catch(() => {});
+        }
+        const workerToClose = activeOcrWorkerRef.current;
+        activeOcrWorkerRef.current = null;
+        if (workerToClose) {
           try {
-            page?.cleanup();
+            await workerToClose.terminate();
           } catch {
-            // ignore cleanup errors
+            // ignore terminate errors
           }
         }
+      }
+    },
+    [ocrLanguage, waitWhilePaused, releasePauseWaiter],
+  );
 
-        pendingBatch.push(record);
-        accumulated.push(record);
-        setProcessedCount(idx + 1);
-        setElapsedMs(performance.now() - startTimeRef.current);
+  const handleStartExtraction = useCallback(() => {
+    if (selection.error || selection.pages.length === 0) return;
+    void runExtraction(selection.pages, extractionMode);
+  }, [selection, extractionMode, runExtraction]);
 
-        // Flush immediately for OCR pages (so user sees each page right away) or in batches for fast text mode
-        if (
-          activeMode !== 'text_only' ||
-          record.isOcr ||
-          pendingBatch.length >= batchFlushSize ||
-          idx === pagesToProcess.length - 1
-        ) {
-          pendingBatch = [];
-          setExtractedPages([...accumulated]);
-          await yieldToMainThread();
-        }
-      }
-
-      if (cancelRef.current) {
-        setElapsedMs(performance.now() - startTimeRef.current);
-        setStageLabel('Cancelled');
-        setOcrSubProgress(null);
-        setStatus('cancelled');
-      } else {
-        setElapsedMs(performance.now() - startTimeRef.current);
-        setStageLabel('Complete');
-        setOcrSubProgress(null);
-        setStatus('done');
-      }
-    } catch (err) {
-      if (cancelRef.current) {
-        setStatus('cancelled');
-        return;
-      }
-      setStatus('error');
-      setErrorMessage(
-        err instanceof Error ? err.message : 'An unexpected error occurred during extraction.',
-      );
-    } finally {
-      setIsPaused(false);
-      pausedRef.current = false;
-      releasePauseWaiter();
-      if (activeLoadingTaskRef.current === loadingTask) {
-        activeLoadingTaskRef.current = null;
-      }
-      if (loadingTask) {
-        loadingTask.destroy().catch(() => {});
-      }
-      const workerToClose = activeOcrWorkerRef.current;
-      activeOcrWorkerRef.current = null;
-      if (workerToClose) {
-        try {
-          await workerToClose.terminate();
-        } catch {
-          // ignore terminate errors
-        }
-      }
-    }
-  }, [selection, extractionMode, ocrLanguage, waitWhilePaused, releasePauseWaiter]);
-
-  const currentPageNumRef = useRef<number>(0);
+  const handleTestOcrPage1 = useCallback(() => {
+    if (!sourceBufferRef.current) return;
+    void runExtraction([1], 'force_ocr', 'Testing OCR on Page 1');
+  }, [runExtraction]);
 
   const handleFile = useCallback(
     async (file: File) => {
@@ -887,9 +1220,7 @@ export function PdfTextExtractorPanel({
         setStatus('error');
         setFileName(file.name);
         setFileSize(file.size);
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Failed to read the selected PDF file.',
-        );
+        setErrorMessage(formatErrorText(err, 'Failed to read the selected PDF file.'));
       }
     },
     [inspectPdfBuffer],
@@ -919,9 +1250,10 @@ export function PdfTextExtractorPanel({
         if (cancelled) return;
         setStatus('error');
         setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : 'Unable to fetch this PDF from the Document Vault. Try uploading the file directly.',
+          formatErrorText(
+            err,
+            'Unable to fetch this PDF from the Document Vault. Try uploading the file directly.',
+          ),
         );
       }
     })();
@@ -931,7 +1263,6 @@ export function PdfTextExtractorPanel({
     };
   }, [initialSource, inspectPdfBuffer]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       cancelRef.current = true;
@@ -993,31 +1324,23 @@ export function PdfTextExtractorPanel({
   };
 
   const stats = useMemo(() => {
-    let textLayerPages = 0;
-    let ocrPages = 0;
-    let skippedScanPages = 0;
-    let blankPages = 0;
-    let ocrErrorPages = 0;
+    let textLayer = 0;
+    let ocr = 0;
+    let ocrBlank = 0;
+    let ocrFailed = 0;
+    let skippedScan = 0;
     let totalWords = 0;
     let totalChars = 0;
     for (const p of extractedPages) {
-      if (p.isOcr) ocrPages += 1;
-      else if (p.ocrError) ocrErrorPages += 1;
-      else if (p.isSkippedScan) skippedScanPages += 1;
-      else if (p.isBlank) blankPages += 1;
-      else textLayerPages += 1;
+      if (p.pageStatus === 'text_layer') textLayer += 1;
+      else if (p.pageStatus === 'ocr') ocr += 1;
+      else if (p.pageStatus === 'ocr_blank') ocrBlank += 1;
+      else if (p.pageStatus === 'ocr_failed') ocrFailed += 1;
+      else if (p.pageStatus === 'skipped_scan') skippedScan += 1;
       totalWords += p.wordCount;
       totalChars += p.charCount;
     }
-    return {
-      textLayerPages,
-      ocrPages,
-      skippedScanPages,
-      blankPages,
-      ocrErrorPages,
-      totalWords,
-      totalChars,
-    };
+    return { textLayer, ocr, ocrBlank, ocrFailed, skippedScan, totalWords, totalChars };
   }, [extractedPages]);
 
   const trimmedQuery = searchQuery.trim();
@@ -1042,21 +1365,20 @@ export function PdfTextExtractorPanel({
 
   const filteredPages = useMemo(() => {
     return extractedPages.filter((p) => {
-      if (ocrOnly && !p.isOcr) return false;
-      if (skippedOnly && !p.isSkippedScan && !p.ocrError) return false;
+      if (statusFilter !== 'all' && p.pageStatus !== statusFilter) return false;
       if (matchingOnly && lowerQuery && !searchMetrics.matchCounts.has(p.pageNumber)) {
         return false;
       }
       return true;
     });
-  }, [extractedPages, ocrOnly, skippedOnly, matchingOnly, lowerQuery, searchMetrics]);
+  }, [extractedPages, statusFilter, matchingOnly, lowerQuery, searchMetrics]);
 
   const totalViewerPages = Math.max(1, Math.ceil(filteredPages.length / PAGES_PER_VIEW));
   const safeViewerPage = Math.min(Math.max(1, viewerPage), totalViewerPages);
 
   useEffect(() => {
     setViewerPage(1);
-  }, [trimmedQuery, matchingOnly, ocrOnly, skippedOnly, viewMode]);
+  }, [trimmedQuery, matchingOnly, statusFilter, viewMode]);
 
   const visiblePages = useMemo(() => {
     if (viewMode === 'all') return filteredPages;
@@ -1070,8 +1392,7 @@ export function PdfTextExtractorPanel({
   }, [extractedPages]);
 
   const isFilteredPrint =
-    ocrOnly ||
-    skippedOnly ||
+    statusFilter !== 'all' ||
     (matchingOnly && Boolean(lowerQuery) && filteredPages.length !== extractedPages.length);
   const printPages = useMemo(
     () => (isFilteredPrint && filteredPages.length > 0 ? filteredPages : extractedPages),
@@ -1106,14 +1427,14 @@ export function PdfTextExtractorPanel({
           : 'Text Layer Only (Fast)';
 
     const headerLines = [
-      `NexOps Enterprise Hub — Extracted PDF Text`,
+      'NexOps Enterprise Hub — Extracted PDF Text',
       `Document: ${fileName || 'document.pdf'}`,
-      `Mode: ${modeLabel}`,
-      `Pages Extracted: ${extractedPages.length}${totalPages > extractedPages.length ? ` of ${totalPages}` : ''}`,
-      `Text Layer Pages: ${stats.textLayerPages} | [OCR] Pages: ${stats.ocrPages} | Blank/Skipped: ${stats.blankPages + stats.skippedScanPages}`,
+      `Mode: ${modeLabel} | OCR Language: ${ocrLanguage}`,
+      `Pages Processed: ${extractedPages.length}${totalPages > extractedPages.length ? ` of ${totalPages}` : ''}`,
+      `Text Layer: ${stats.textLayer} | OCR: ${stats.ocr} | Blank After OCR: ${stats.ocrBlank} | OCR Failed: ${stats.ocrFailed} | OCR Skipped: ${stats.skippedScan}`,
       `Total Words: ${stats.totalWords.toLocaleString()} | Characters: ${stats.totalChars.toLocaleString()}`,
       `Exported: ${new Date().toLocaleString()}`,
-      `========================================================================`,
+      '========================================================================',
       '',
     ].join('\n');
 
@@ -1187,7 +1508,6 @@ export function PdfTextExtractorPanel({
     processedCount > 0 && selectedCount > processedCount
       ? (elapsedMs / processedCount) * (selectedCount - processedCount)
       : null;
-  const isBusy = status === 'inspecting' || status === 'extracting';
   const hasOutput = extractedPages.length > 0;
   const isModal = variant === 'modal';
 
@@ -1209,7 +1529,7 @@ export function PdfTextExtractorPanel({
                 Upload PDF / Extract Text (Text Layer + Scanned OCR)
               </h2>
               <p className="truncate text-[11px] text-slate-300">
-                Supports digital and scanned PDFs (300–500+ pages) with batched OCR, Pause/Resume, Cancel, Search &amp; Print
+                Local Tesseract WASM worker · 2.25× contrast-normalized OCR · 300–500+ page safe batching
               </p>
             </div>
           </div>
@@ -1271,7 +1591,7 @@ export function PdfTextExtractorPanel({
                   Upload a Normal or Scanned PDF
                 </h3>
                 <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  Extracts embedded text via PDF.js and automatically runs client-side OCR (Tesseract WebAssembly) on scanned or image-based pages. Supports large files (300, 500+ pages) with range selection, Pause/Resume, and safe batching.
+                  Embedded text layers are extracted immediately via PDF.js. When a page is scanned or below the text threshold, it is rendered at 2.25× scale with grayscale/contrast normalization and processed through a local Tesseract WebAssembly OCR worker with real diagnostics.
                 </p>
 
                 <input
@@ -1297,22 +1617,21 @@ export function PdfTextExtractorPanel({
 
                 <div className="mt-6 grid w-full grid-cols-1 gap-2.5 border-t border-slate-100 pt-5 text-left text-[11px] text-slate-600 sm:grid-cols-3 dark:border-slate-800 dark:text-slate-400">
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Auto Text + OCR</p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Real Diagnostics</p>
                     <p className="mt-0.5">
-                      Reads digital text fast and runs OCR automatically on scanned pages, marking them{' '}
-                      <strong className="text-indigo-700 dark:text-indigo-300">[OCR]</strong>.
+                      Badges clearly show <strong>Text Layer</strong>, <strong>OCR</strong>, or exact <strong>OCR Failed</strong> errors.
                     </p>
                   </div>
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Large-PDF Controls</p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Test Page 1 First</p>
                     <p className="mt-0.5">
-                      Pick page ranges before starting, plus live progress, Pause/Resume, and Cancel.
+                      Run a 1-page OCR test before starting a 300–500+ page extraction batch.
                     </p>
                   </div>
                   <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
                     <p className="font-bold text-slate-900 dark:text-slate-100">Copy, .txt &amp; Print</p>
                     <p className="mt-0.5">
-                      Search extracted text, copy all or per page, export .txt, or print crisp white pages.
+                      Pause/Resume, Cancel, search, Copy All, per-page Copy, .txt export, and white printouts.
                     </p>
                   </div>
                 </div>
@@ -1320,7 +1639,7 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Inspecting PDF structure */}
+          {/* Inspecting PDF */}
           {status === 'inspecting' && (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-600 dark:text-indigo-400" />
@@ -1331,7 +1650,7 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Pre-Extraction Setup Screen (Mode + Page Range BEFORE starting OCR) */}
+          {/* Pre-Extraction Setup Screen */}
           {status === 'ready' && (
             <div className="flex flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6">
               <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-slate-900">
@@ -1366,17 +1685,17 @@ export function PdfTextExtractorPanel({
                         {
                           value: 'auto',
                           title: 'Auto (Text + OCR for Scans)',
-                          desc: 'Reads embedded text first; runs OCR automatically on scanned pages.',
+                          desc: 'Reads embedded text first; renders & runs OCR on scanned/empty pages.',
                         },
                         {
                           value: 'force_ocr',
                           title: 'Force OCR (All Pages)',
-                          desc: 'Renders every selected page and extracts text via Tesseract OCR.',
+                          desc: 'Renders every page at 2.25× (grayscale/contrast) and runs OCR.',
                         },
                         {
                           value: 'text_only',
                           title: 'Text Layer Only (Fast)',
-                          desc: 'Skips OCR completely for instant extraction on digital PDFs.',
+                          desc: 'Reads embedded PDF text only without launching OCR worker.',
                         },
                       ] as const
                     ).map((opt) => {
@@ -1445,7 +1764,7 @@ export function PdfTextExtractorPanel({
                         <strong className="tabular-nums text-slate-800 dark:text-slate-200">
                           {selection.pages.length}
                         </strong>{' '}
-                        {selection.pages.length === 1 ? 'page' : 'pages'} selected for extraction
+                        {selection.pages.length === 1 ? 'page' : 'pages'} selected
                       </p>
                     )}
                   </div>
@@ -1471,7 +1790,7 @@ export function PdfTextExtractorPanel({
                         ))}
                       </select>
                       <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                        Runs locally in a WebAssembly worker — first OCR run downloads language data once.
+                        Worker &amp; WASM core load locally from <span className="font-semibold">/tesseract/</span>.
                       </p>
                     </div>
                   )}
@@ -1483,31 +1802,41 @@ export function PdfTextExtractorPanel({
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                     <span>
                       You selected <strong>{selection.pages.length} pages</strong> with OCR enabled.
-                      Pages are processed safely in the background with Pause/Resume and Cancel, though
-                      large scanned batches take longer. You can also test a smaller range first (such as
-                      Pages 1–25).
+                      Run <strong>Test OCR on Page 1</strong> first to verify speed and accuracy, then
+                      use Pause/Resume or a page range for large 300–500+ page scans.
                     </span>
                   </div>
                 )}
 
-                <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
                   <button
                     type="button"
-                    onClick={resetState}
-                    className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    onClick={handleTestOcrPage1}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/60"
                   >
-                    Change PDF
+                    <FlaskConical className="h-3.5 w-3.5" />
+                    Test OCR on Page 1
                   </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(selection.error) || selection.pages.length === 0}
-                    onClick={() => void handleStartExtraction()}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-                  >
-                    <ScanText className="h-4 w-4" />
-                    Start Extraction ({selection.pages.length}{' '}
-                    {selection.pages.length === 1 ? 'Page' : 'Pages'})
-                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={resetState}
+                      className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      Change PDF
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(selection.error) || selection.pages.length === 0}
+                      onClick={handleStartExtraction}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#0F172A] px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                    >
+                      <ScanText className="h-4 w-4" />
+                      Start Extraction ({selection.pages.length}{' '}
+                      {selection.pages.length === 1 ? 'Page' : 'Pages'})
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1602,7 +1931,6 @@ export function PdfTextExtractorPanel({
           {/* Extracting / Done / Cancelled View */}
           {(status === 'extracting' || hasOutput) && (
             <>
-              {/* Summary & Progress Header */}
               <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -1622,50 +1950,102 @@ export function PdfTextExtractorPanel({
                       )}
                     </div>
 
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400">
-                      <span className="tabular-nums">
-                        <strong className="text-slate-900 dark:text-slate-100">
-                          {extractedPages.length}
-                        </strong>
-                        {selectedCount > 0 ? ` / ${selectedCount}` : ''} pages extracted
-                      </span>
-                      <span className="tabular-nums">
-                        <strong className="text-emerald-700 dark:text-emerald-400">
-                          {stats.textLayerPages}
-                        </strong>{' '}
-                        text layer
-                      </span>
-                      {stats.ocrPages > 0 && (
+                    {/* Interactive Status Filter Chips */}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => setStatusFilter('all')}
+                        className={`tabular-nums rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                          statusFilter === 'all'
+                            ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        All ({extractedPages.length})
+                      </button>
+                      {stats.textLayer > 0 && (
                         <button
                           type="button"
-                          onClick={() => setOcrOnly((prev) => !prev)}
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold transition-colors ${
-                            ocrOnly
-                              ? 'border-indigo-600 bg-indigo-100 text-indigo-900 dark:border-indigo-500 dark:bg-indigo-900/60 dark:text-indigo-100'
-                              : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
+                          onClick={() =>
+                            setStatusFilter((prev) =>
+                              prev === 'text_layer' ? 'all' : 'text_layer',
+                            )
+                          }
+                          className={`tabular-nums rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'text_layer'
+                              ? 'border-emerald-600 bg-emerald-100 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-100'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300'
                           }`}
                         >
-                          <ScanText className="h-3 w-3" />
-                          <span className="tabular-nums">{stats.ocrPages} [OCR]</span>
+                          Text Layer ({stats.textLayer})
                         </button>
                       )}
-                      {stats.skippedScanPages + stats.ocrErrorPages > 0 && (
+                      {stats.ocr > 0 && (
                         <button
                           type="button"
-                          onClick={() => setSkippedOnly((prev) => !prev)}
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold transition-colors ${
-                            skippedOnly
-                              ? 'border-amber-500 bg-amber-100 text-amber-900 dark:border-amber-600 dark:bg-amber-900/60 dark:text-amber-100'
-                              : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
+                          onClick={() =>
+                            setStatusFilter((prev) => (prev === 'ocr' ? 'all' : 'ocr'))
+                          }
+                          className={`tabular-nums rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'ocr'
+                              ? 'border-indigo-600 bg-indigo-100 text-indigo-900 dark:bg-indigo-900/60 dark:text-indigo-100'
+                              : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-300'
+                          }`}
+                        >
+                          OCR ({stats.ocr})
+                        </button>
+                      )}
+                      {stats.ocrBlank > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatusFilter((prev) => (prev === 'ocr_blank' ? 'all' : 'ocr_blank'))
+                          }
+                          className={`tabular-nums rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'ocr_blank'
+                              ? 'border-slate-600 bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-slate-100'
+                              : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          Blank After OCR ({stats.ocrBlank})
+                        </button>
+                      )}
+                      {stats.ocrFailed > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatusFilter((prev) =>
+                              prev === 'ocr_failed' ? 'all' : 'ocr_failed',
+                            )
+                          }
+                          className={`tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'ocr_failed'
+                              ? 'border-rose-600 bg-rose-100 text-rose-900 dark:bg-rose-900/60 dark:text-rose-100'
+                              : 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-300'
                           }`}
                         >
                           <AlertTriangle className="h-3 w-3" />
-                          <span className="tabular-nums">
-                            {stats.skippedScanPages + stats.ocrErrorPages} skipped / OCR note
-                          </span>
+                          OCR Failed ({stats.ocrFailed})
                         </button>
                       )}
-                      <span className="tabular-nums">
+                      {stats.skippedScan > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStatusFilter((prev) =>
+                              prev === 'skipped_scan' ? 'all' : 'skipped_scan',
+                            )
+                          }
+                          className={`tabular-nums rounded-md border px-2 py-0.5 font-semibold transition-colors ${
+                            statusFilter === 'skipped_scan'
+                              ? 'border-amber-600 bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100'
+                              : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300'
+                          }`}
+                        >
+                          OCR Skipped ({stats.skippedScan})
+                        </button>
+                      )}
+                      <span className="tabular-nums text-slate-600 dark:text-slate-400">
                         <strong className="text-slate-900 dark:text-slate-100">
                           {stats.totalWords.toLocaleString()}
                         </strong>{' '}
@@ -1709,6 +2089,31 @@ export function PdfTextExtractorPanel({
                       </>
                     ) : (
                       <>
+                        {stats.ocrFailed > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const failedNums = extractedPages
+                                .filter((p) => p.pageStatus === 'ocr_failed')
+                                .map((p) => p.pageNumber);
+                              void runExtraction(failedNums, 'force_ocr', 'Retrying failed OCR pages');
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            <span>Retry OCR ({stats.ocrFailed})</span>
+                          </button>
+                        )}
+                        {totalPages > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleTestOcrPage1}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
+                          >
+                            <FlaskConical className="h-3.5 w-3.5" />
+                            <span>Test OCR Page 1</span>
+                          </button>
+                        )}
                         {totalPages > 0 && (
                           <button
                             type="button"
@@ -1716,7 +2121,7 @@ export function PdfTextExtractorPanel({
                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                           >
                             <ScanText className="h-3.5 w-3.5" />
-                            <span>Re-run / Change Range</span>
+                            <span>Options / Range</span>
                           </button>
                         )}
                         <button
@@ -1760,6 +2165,28 @@ export function PdfTextExtractorPanel({
                   </div>
                 </div>
 
+                {/* Live OCR Diagnostic Line */}
+                {engineDiagnostic && (
+                  <div
+                    className={`mt-2.5 flex items-start gap-2 rounded-lg border px-3 py-1.5 text-[11px] leading-snug ${
+                      engineDiagnosticKind === 'error'
+                        ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-200'
+                        : engineDiagnosticKind === 'ok'
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300'
+                    }`}
+                  >
+                    {engineDiagnosticKind === 'error' ? (
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : engineDiagnosticKind === 'ok' ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <ScanText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="break-words">{engineDiagnostic}</span>
+                  </div>
+                )}
+
                 {/* Live Progress Bar */}
                 {status === 'extracting' && (
                   <div className="mt-3">
@@ -1798,7 +2225,7 @@ export function PdfTextExtractorPanel({
                 )}
               </div>
 
-              {/* Search, Filter, Jump & View Mode Toolbar */}
+              {/* Search, Jump & View Mode Toolbar */}
               {hasOutput && (
                 <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-4 py-2 sm:px-6 dark:border-slate-800 dark:bg-slate-900/60">
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
@@ -1880,19 +2307,19 @@ export function PdfTextExtractorPanel({
                 </div>
               )}
 
-              {/* Scrollable Extracted Pages */}
+              {/* Extracted Pages List */}
               <div
                 ref={scrollContainerRef}
                 className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6"
               >
-                {!hasOutput && isBusy && (
+                {!hasOutput && status === 'extracting' && (
                   <div className="flex h-full flex-col items-center justify-center py-12 text-center">
                     <Loader2 className="h-8 w-8 animate-spin text-indigo-600 dark:text-indigo-400" />
                     <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {stageLabel || 'Processing first page...'}
                     </p>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Extracted pages will appear continuously as processing progresses.
+                      First-time OCR downloads the language model once and then processes subsequent pages much faster.
                     </p>
                   </div>
                 )}
@@ -1907,8 +2334,7 @@ export function PdfTextExtractorPanel({
                       type="button"
                       onClick={() => {
                         setMatchingOnly(false);
-                        setOcrOnly(false);
-                        setSkippedOnly(false);
+                        setStatusFilter('all');
                         setSearchQuery('');
                       }}
                       className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -1922,50 +2348,68 @@ export function PdfTextExtractorPanel({
                   <div className="space-y-4">
                     {visiblePages.map((page) => {
                       const pageMatchCount = searchMetrics.matchCounts.get(page.pageNumber) ?? 0;
-                      const isWarn = Boolean(page.ocrError) || page.isSkippedScan;
+                      const badgeLabel = getPageStatusLabel(page.pageStatus);
+                      const cardBorder =
+                        page.pageStatus === 'ocr_failed'
+                          ? 'border-rose-300 dark:border-rose-800/80'
+                          : page.pageStatus === 'skipped_scan'
+                            ? 'border-amber-300 dark:border-amber-800/80'
+                            : page.pageStatus === 'ocr'
+                              ? 'border-indigo-200 dark:border-indigo-800/80'
+                              : 'border-slate-200 dark:border-slate-800';
+                      const headerBg =
+                        page.pageStatus === 'ocr_failed'
+                          ? 'border-rose-200 bg-rose-50/70 dark:border-rose-900/60 dark:bg-rose-950/35'
+                          : page.pageStatus === 'skipped_scan'
+                            ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/35'
+                            : page.pageStatus === 'ocr'
+                              ? 'border-indigo-100 bg-indigo-50/60 dark:border-indigo-900/60 dark:bg-indigo-950/35'
+                              : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60';
+                      const badgeStyle =
+                        page.pageStatus === 'ocr_failed'
+                          ? 'border-rose-300 bg-rose-100 text-rose-900 dark:border-rose-700 dark:bg-rose-900/70 dark:text-rose-100'
+                          : page.pageStatus === 'skipped_scan'
+                            ? 'border-amber-300 bg-amber-100 text-amber-900 dark:border-amber-700 dark:bg-amber-900/70 dark:text-amber-100'
+                            : page.pageStatus === 'ocr'
+                              ? 'border-indigo-300 bg-indigo-100 text-indigo-900 dark:border-indigo-700 dark:bg-indigo-900/70 dark:text-indigo-100'
+                              : page.pageStatus === 'ocr_blank'
+                                ? 'border-slate-300 bg-slate-200 text-slate-800 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
+                                : 'border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-100';
+
                       return (
                         <article
                           key={page.pageNumber}
                           id={`pdf-extracted-page-${page.pageNumber}`}
-                          className={`nexops-cv-card overflow-hidden rounded-xl border bg-white dark:bg-slate-900 ${
-                            isWarn
-                              ? 'border-amber-300 dark:border-amber-800/80'
-                              : page.isOcr
-                                ? 'border-indigo-200 dark:border-indigo-800/80'
-                                : 'border-slate-200 dark:border-slate-800'
-                          }`}
+                          className={`nexops-cv-card overflow-hidden rounded-xl border bg-white dark:bg-slate-900 ${cardBorder}`}
                         >
                           <div
-                            className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 ${
-                              isWarn
-                                ? 'border-amber-200 bg-amber-50/70 dark:border-amber-900/60 dark:bg-amber-950/35'
-                                : page.isOcr
-                                  ? 'border-indigo-100 bg-indigo-50/60 dark:border-indigo-900/60 dark:bg-indigo-950/35'
-                                  : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-800/60'
-                            }`}
+                            className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 ${headerBg}`}
                           >
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-xs font-bold tracking-wide text-[#0F172A] dark:text-slate-100">
-                                {formatPageHeader(page)}
+                                Page {page.pageNumber}
                               </span>
-                              {page.isOcr && (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-indigo-300 bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-900 dark:border-indigo-700 dark:bg-indigo-900/70 dark:text-indigo-200">
-                                  <ScanText className="h-3 w-3" />
-                                  [OCR]
-                                  {typeof page.ocrConfidence === 'number'
-                                    ? ` · ${page.ocrConfidence}% conf`
-                                    : ''}
-                                </span>
-                              )}
-                              {isWarn && (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-200">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${badgeStyle}`}
+                              >
+                                {page.pageStatus === 'ocr' && <ScanText className="h-3 w-3" />}
+                                {page.pageStatus === 'ocr_failed' && (
                                   <AlertTriangle className="h-3 w-3" />
-                                  {page.ocrError ? 'OCR Error' : 'Scanned (OCR Skipped)'}
-                                </span>
-                              )}
-                              {!isWarn && (
+                                )}
+                                {badgeLabel}
+                                {page.pageStatus === 'ocr' &&
+                                typeof page.ocrConfidence === 'number'
+                                  ? ` · ${page.ocrConfidence}%`
+                                  : ''}
+                              </span>
+                              {page.wordCount > 0 && (
                                 <span className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
                                   {page.wordCount.toLocaleString()} words
+                                </span>
+                              )}
+                              {page.canvasSize && (
+                                <span className="hidden text-[10px] text-slate-500 sm:inline dark:text-slate-400">
+                                  {page.canvasSize}
                                 </span>
                               )}
                               {trimmedQuery && pageMatchCount > 0 && (
@@ -1996,13 +2440,28 @@ export function PdfTextExtractorPanel({
 
                           <div className="px-4 py-3.5">
                             {page.text.trim().length === 0 ? (
-                              <p className="text-xs italic text-slate-600 dark:text-slate-400">
+                              <p
+                                className={`text-xs leading-relaxed ${
+                                  page.pageStatus === 'ocr_failed'
+                                    ? 'font-medium text-rose-700 dark:text-rose-300'
+                                    : page.pageStatus === 'skipped_scan'
+                                      ? 'font-medium text-amber-800 dark:text-amber-300'
+                                      : 'italic text-slate-600 dark:text-slate-400'
+                                }`}
+                              >
                                 {formatPageBody(page)}
                               </p>
                             ) : (
-                              <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-800 sm:text-[13px] dark:text-slate-200">
-                                {renderHighlightedText(page.text, searchQuery)}
-                              </pre>
+                              <>
+                                <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-800 sm:text-[13px] dark:text-slate-200">
+                                  {renderHighlightedText(page.text, searchQuery)}
+                                </pre>
+                                {page.pageStatus === 'ocr_failed' && page.diagnostic && (
+                                  <p className="mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
+                                    {page.diagnostic}
+                                  </p>
+                                )}
+                              </>
                             )}
                           </div>
                         </article>
@@ -2082,9 +2541,11 @@ export function PdfTextExtractorPanel({
                 <p className="mt-2 text-[11px] text-slate-700">
                   {isFilteredPrint ? 'Filtered Pages Printed' : 'Total Pages Printed'}:{' '}
                   <strong>{printPages.length}</strong>
-                  {totalPages > printPages.length ? ` of ${totalPages}` : ''} · Text layer:{' '}
-                  <strong>{printPages.filter((p) => !p.isOcr && !p.isSkippedScan).length}</strong> ·{' '}
-                  [OCR]: <strong>{printPages.filter((p) => p.isOcr).length}</strong>
+                  {totalPages > printPages.length ? ` of ${totalPages}` : ''} · Text Layer:{' '}
+                  <strong>{printPages.filter((p) => p.pageStatus === 'text_layer').length}</strong>{' '}
+                  · OCR: <strong>{printPages.filter((p) => p.pageStatus === 'ocr').length}</strong>{' '}
+                  · OCR Failed:{' '}
+                  <strong>{printPages.filter((p) => p.pageStatus === 'ocr_failed').length}</strong>
                   {isFilteredPrint && trimmedQuery ? ` · Search filter: "${trimmedQuery}"` : ''}
                 </p>
               </header>
