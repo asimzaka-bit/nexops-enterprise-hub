@@ -223,6 +223,11 @@ const SECTION_TITLES: Record<
     compactTitle: 'Document Vault',
     subtitle: 'Centralized repository for HR policies, SOPs, finance files & client contracts',
   },
+  pdf_extractor: {
+    title: 'PDF Upload & OCR Text Extractor',
+    compactTitle: 'PDF Extractor',
+    subtitle: 'Extract copyable text from selectable-text and scanned PDFs with batched OCR',
+  },
   leaves: {
     title: 'Staff Attendance & Leave Management',
     compactTitle: 'Attendance & Leaves',

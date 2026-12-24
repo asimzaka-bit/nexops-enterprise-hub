@@ -41,6 +41,7 @@ import { CreateTripRequestPayload, TripRequestsView } from './components/TripReq
 import { UserProfileModal } from './components/UserProfileModal';
 import { UserSettingsView } from './components/UserSettingsView';
 import { DocumentVaultView, VaultNewVersionPayload } from './components/DocumentVaultView';
+import { PdfTextExtractorPanel } from './components/PdfTextExtractorPanel';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { WorkspaceSkeleton } from './components/WorkspaceSkeleton';
 import { WorkspaceToolsView } from './components/WorkspaceToolsView';
@@ -11825,6 +11826,10 @@ export default function App() {
                     jumpToDate={jumpCalendarDate}
                     onClearJumpCalendar={() => setJumpCalendarDate(null)}
                   />
+                )}
+
+                {activeSection === 'pdf_extractor' && (
+                  <PdfTextExtractorPanel variant="page" />
                 )}
 
                 {activeSection === 'holiday_calendar' && (

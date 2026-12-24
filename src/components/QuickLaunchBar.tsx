@@ -22,6 +22,7 @@ import {
   Network,
   Package,
   Plus,
+  ScanText,
   Settings,
   Timer,
   Users,
@@ -52,6 +53,7 @@ const MODULE_OPTIONS: {
   { section: 'assets', label: 'Assets & Inventory' },
   { section: 'sops', label: 'SOP & Policy Vault' },
   { section: 'vault', label: 'Document Vault' },
+  { section: 'pdf_extractor', label: 'Upload PDF / Extract Text' },
   { section: 'leaves', label: 'Attendance & Leaves' },
   { section: 'meetings', label: 'Meetings & MoM' },
   { section: 'calendar', label: 'Calendar' },
@@ -83,6 +85,8 @@ function getModuleIcon(section?: NavSection, teamChatEnabled = true) {
       return BookOpenCheck;
     case 'vault':
       return FolderLock;
+    case 'pdf_extractor':
+      return ScanText;
     case 'leaves':
       return CalendarCheck2;
     case 'meetings':

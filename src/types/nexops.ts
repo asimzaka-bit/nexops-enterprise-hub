@@ -710,6 +710,7 @@ export type NavSection =
   | 'assets'
   | 'sops'
   | 'vault'
+  | 'pdf_extractor'
   | 'leaves'
   | 'meetings'
   | 'calendar'

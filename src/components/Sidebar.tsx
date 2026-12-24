@@ -20,6 +20,7 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  ScanText,
   ShieldAlert,
   Timer,
   Users,
@@ -268,6 +269,11 @@ export function Sidebar({
       label: 'Document Vault',
       icon: FolderLock,
       badge: vaultCount,
+    },
+    {
+      id: 'pdf_extractor',
+      label: 'Upload PDF / Extract Text',
+      icon: ScanText,
     },
     {
       id: 'leaves',
