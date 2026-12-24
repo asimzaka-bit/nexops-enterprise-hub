@@ -26,15 +26,16 @@ import {
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  exportFixedCvToCsv,
-  exportFixedCvToJson,
   exportTableToCsv,
   exportTableToExcel,
-  FIXED_CV_FIELDS,
-  type FixedCvFormData,
   type ParsedPdfTable,
 } from '../utils/pdfStructureParser';
 import { formatStorageSize } from '../utils/storage';
+import {
+  exportFormSchemaToCsv,
+  exportFormSchemaToJson,
+  type RegisteredFormDefinition,
+} from './pdfFormsRegistry';
 
 const TABLE_ROWS_PER_PAGE = 50;
 
@@ -482,24 +483,30 @@ export function PdfTableOutputView({
 }
 
 // ============================================================================
-// PRE-BUILT FIXED CV FORM VIEW (WITH UPLOAD CV (PDF) ON TOP)
+// IMMUTABLE STANDARD FORM SHELL (DRIVEN BY FORM_REGISTRY)
 // ============================================================================
 
-export interface CvExtractionThumbnail {
+export interface FormExtractionThumbnail {
   pageNumber: number;
   url: string;
   statusLabel: string;
   renderMethod?: string;
 }
 
-export interface PdfFixedCvFormViewProps {
-  cvData: FixedCvFormData;
-  matchedKeys: Set<keyof FixedCvFormData>;
-  onChangeField: (key: keyof FixedCvFormData, value: string) => void;
+export type CvExtractionThumbnail = FormExtractionThumbnail;
+
+export interface StandardPdfFormViewProps {
+  form: RegisteredFormDefinition;
+  values: Record<string, string>;
+  matchedKeys: Set<string>;
+  onChangeField: (key: string, value: string) => void;
   onClearForm: () => void;
-  onSaveToEmployee?: (data: FixedCvFormData) => { employeeId: string; name: string } | null;
-  onNavigateToOurEmployee?: () => void;
-  // Upload & OCR integration at top of form
+  onSaveToWorkspace?: (
+    form: RegisteredFormDefinition,
+    values: Record<string, string>,
+  ) => { recordId: string; label: string } | null;
+  onNavigateAfterSave?: () => void;
+  // Standardized Top Upload & OCR bar
   fileName: string;
   fileSize: number;
   totalPages: number;
@@ -508,7 +515,7 @@ export interface PdfFixedCvFormViewProps {
   ocrLanguage: string;
   onChangeOcrLanguage: (lang: string) => void;
   ocrLanguageOptions: ReadonlyArray<{ code: string; label: string }>;
-  onSelectCvFile: (file: File) => void;
+  onSelectPdfFile: (file: File) => void;
   onReMapFromPdf: () => void;
   onTestOcrPage1: () => void;
   hasExtractedText: boolean;
@@ -531,16 +538,17 @@ export interface PdfFixedCvFormViewProps {
     ocrFailed: number;
     ocrBlank: number;
   };
-  thumbnails: CvExtractionThumbnail[];
+  thumbnails: FormExtractionThumbnail[];
 }
 
-export function PdfFixedCvFormView({
-  cvData,
+export function StandardPdfFormView({
+  form,
+  values,
   matchedKeys,
   onChangeField,
   onClearForm,
-  onSaveToEmployee,
-  onNavigateToOurEmployee,
+  onSaveToWorkspace,
+  onNavigateAfterSave,
   fileName,
   fileSize,
   totalPages,
@@ -549,7 +557,7 @@ export function PdfFixedCvFormView({
   ocrLanguage,
   onChangeOcrLanguage,
   ocrLanguageOptions,
-  onSelectCvFile,
+  onSelectPdfFile,
   onReMapFromPdf,
   onTestOcrPage1,
   hasExtractedText,
@@ -567,26 +575,36 @@ export function PdfFixedCvFormView({
   onCancelExtraction,
   statsSummary,
   thumbnails,
-}: PdfFixedCvFormViewProps) {
+}: StandardPdfFormViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
-    employeeId?: string;
+    recordId?: string;
   } | null>(null);
   const { printing, triggerPrint } = useDedicatedPdfPrint('pdf-extracted-text');
 
+  // Clear stale feedback banner when switching between forms in FORM_REGISTRY
+  useEffect(() => {
+    setSaveFeedback(null);
+  }, [form.id]);
+
   const filledCount = useMemo(
-    () => FIXED_CV_FIELDS.filter((f) => cvData[f.key].trim().length > 0).length,
-    [cvData],
+    () => form.fields.filter((f) => (values[f.key] ?? '').trim().length > 0).length,
+    [form.fields, values],
   );
+
+  const primaryField = form.fields.find((f) => f.required) ?? form.fields[0];
+  const primaryTitle = (values[primaryField?.key ?? ''] ?? '').trim();
+  const secondarySubtitle =
+    form.id === 'cv_form' ? (values.designation ?? '').trim() : '';
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       setSaveFeedback(null);
-      onSelectCvFile(file);
+      onSelectPdfFile(file);
     }
     e.target.value = '';
   };
@@ -597,7 +615,7 @@ export function PdfFixedCvFormView({
     const file = e.dataTransfer.files?.[0];
     if (file) {
       setSaveFeedback(null);
-      onSelectCvFile(file);
+      onSelectPdfFile(file);
     }
   };
 
@@ -607,34 +625,34 @@ export function PdfFixedCvFormView({
   };
 
   const handleSaveClick = () => {
-    const name = cvData.fullName.trim();
-    if (!name) {
+    const requiredField = form.fields.find((f) => f.required);
+    if (requiredField && !(values[requiredField.key] ?? '').trim()) {
       setSaveFeedback({
         kind: 'error',
-        message: 'Please enter or upload a Full Name before saving to Our Employee.',
+        message: `Please enter or extract "${requiredField.label}" before saving.`,
       });
       return;
     }
 
-    if (!onSaveToEmployee) {
+    if (!onSaveToWorkspace) {
       setSaveFeedback({
         kind: 'error',
-        message: 'Direct employee directory saving is unavailable in this modal view.',
+        message: 'Direct workspace saving is unavailable in this view.',
       });
       return;
     }
 
-    const saved = onSaveToEmployee(cvData);
+    const saved = onSaveToWorkspace(form, values);
     if (saved) {
       setSaveFeedback({
         kind: 'success',
-        message: `Saved "${saved.name}" to Our Employee (${saved.employeeId}).`,
-        employeeId: saved.employeeId,
+        message: `Saved "${saved.label}" (${saved.recordId}).`,
+        recordId: saved.recordId,
       });
     } else {
       setSaveFeedback({
         kind: 'error',
-        message: 'Could not save this record. Please check Full Name and Email format.',
+        message: 'Could not save this record. Please review required fields.',
       });
     }
   };
@@ -643,7 +661,7 @@ export function PdfFixedCvFormView({
     <>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
         <div className="mx-auto max-w-4xl space-y-4">
-          {/* TOP UPLOAD CV (PDF) BAR */}
+          {/* STANDARD TOP UPLOAD PDF / CV BAR */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -672,17 +690,20 @@ export function PdfFixedCvFormView({
                 </div>
                 <div className="min-w-0">
                   <h3 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
-                    Upload CV (PDF)
+                    {form.uploadTitle}
                   </h3>
                   <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
                     {fileName ? (
                       <>
-                        Loaded: <strong className="text-slate-900 dark:text-slate-100">{fileName}</strong>
-                        {totalPages > 0 ? ` (${totalPages} ${totalPages === 1 ? 'page' : 'pages'})` : ''}
+                        Loaded:{' '}
+                        <strong className="text-slate-900 dark:text-slate-100">{fileName}</strong>
+                        {totalPages > 0
+                          ? ` (${totalPages} ${totalPages === 1 ? 'page' : 'pages'})`
+                          : ''}
                         {fileSize > 0 ? ` · ${formatStorageSize(fileSize)}` : ''}
                       </>
                     ) : (
-                      'Drop a normal or scanned CV PDF here to extract text/OCR and populate the fixed fields below.'
+                      form.uploadHint
                     )}
                   </p>
                 </div>
@@ -694,7 +715,7 @@ export function PdfFixedCvFormView({
                   onChange={(e) =>
                     onChangeExtractionMode(e.target.value as 'auto' | 'force_ocr' | 'text_only')
                   }
-                  aria-label="CV PDF extraction mode"
+                  aria-label="PDF extraction mode"
                   disabled={isProcessing}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
                 >
@@ -726,7 +747,7 @@ export function PdfFixedCvFormView({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
                   <Upload className="h-3.5 w-3.5" />
-                  <span>{fileName ? 'Upload New CV' : 'Upload CV (PDF)'}</span>
+                  <span>{fileName ? form.uploadReplaceLabel : form.uploadButtonLabel}</span>
                 </button>
               </div>
             </div>
@@ -742,7 +763,7 @@ export function PdfFixedCvFormView({
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
                     )}
                     <span>
-                      {stageLabel || 'Reading CV PDF...'}
+                      {stageLabel || 'Reading PDF...'}
                       {ocrSubProgress !== null && !isPaused ? ` (${ocrSubProgress}%)` : ''}
                     </span>
                   </span>
@@ -789,7 +810,7 @@ export function PdfFixedCvFormView({
               </div>
             )}
 
-            {/* Post-Upload Status & Diagnostics + Thumbnails */}
+            {/* Post-Upload Status & Diagnostics + Thumbnail Verification */}
             {!isProcessing && (hasExtractedText || thumbnails.length > 0 || engineDiagnostic) && (
               <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -822,7 +843,7 @@ export function PdfFixedCvFormView({
                       </span>
                     )}
                     <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-300">
-                      · {filledCount} / {FIXED_CV_FIELDS.length} fields filled
+                      · {filledCount} / {form.fields.length} fields filled
                     </span>
                   </div>
 
@@ -843,7 +864,7 @@ export function PdfFixedCvFormView({
                           className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Re-map CV
+                          Re-map Form
                         </button>
                       )}
                     </div>
@@ -874,10 +895,10 @@ export function PdfFixedCvFormView({
                 {thumbnails.length > 0 && (
                   <div className="flex flex-wrap items-start gap-2.5 pt-1">
                     {thumbnails.slice(0, 4).map((thumb) => (
-                      <div key={`cv-thumb-${thumb.pageNumber}`} className="w-16 shrink-0">
+                      <div key={`form-thumb-${thumb.pageNumber}`} className="w-16 shrink-0">
                         <img
                           src={thumb.url}
-                          alt={`Rendered preview of CV page ${thumb.pageNumber}`}
+                          alt={`Rendered preview of page ${thumb.pageNumber}`}
                           className="h-auto w-16 rounded border border-slate-300 bg-white object-contain shadow-xs dark:border-slate-700"
                         />
                         <p className="mt-0.5 truncate text-center text-[9.5px] text-slate-500 dark:text-slate-400">
@@ -908,64 +929,64 @@ export function PdfFixedCvFormView({
                 )}
                 {saveFeedback.message}
               </span>
-              {saveFeedback.kind === 'success' && onNavigateToOurEmployee && (
+              {saveFeedback.kind === 'success' && onNavigateAfterSave && (
                 <button
                   type="button"
-                  onClick={onNavigateToOurEmployee}
+                  onClick={onNavigateAfterSave}
                   className="rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-100"
                 >
-                  Open Our Employee
+                  Open Workspace
                 </button>
               )}
             </div>
           )}
 
-          {/* FIXED PRE-BUILT 9-FIELD CV FORM CARD */}
+          {/* UNIFORM SCHEMA-DRIVEN FORM CARD */}
           <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
               <div>
                 <h3 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
-                  Candidate CV Details
+                  {form.cardTitle}
                 </h3>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                  Standard pre-built CV form — matching PDF values populate automatically; review or edit any field below.
+                  {form.cardSubtitle}
                 </p>
               </div>
               <span className="tabular-nums rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
-                {filledCount} / {FIXED_CV_FIELDS.length} fields filled
+                {filledCount} / {form.fields.length} fields filled
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
-              {FIXED_CV_FIELDS.map((field) => {
-                const value = cvData[field.key];
+              {form.fields.map((field) => {
+                const value = values[field.key] ?? '';
                 const isMatched = matchedKeys.has(field.key) && value.trim().length > 0;
                 return (
                   <div
-                    key={field.key}
+                    key={`${form.id}-${field.key}`}
                     className={field.fullWidth ? 'sm:col-span-2' : ''}
                   >
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <label
-                        htmlFor={`cv-fixed-${field.key}`}
+                        htmlFor={`std-form-${form.id}-${field.key}`}
                         className="text-xs font-bold text-[#0F172A] dark:text-slate-100"
                       >
                         {field.label}
-                        {field.key === 'fullName' && (
+                        {field.required && (
                           <span className="ml-0.5 text-rose-600 dark:text-rose-400">*</span>
                         )}
                       </label>
                       {isMatched && (
                         <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                           <Check className="h-2.5 w-2.5" />
-                          Mapped from CV
+                          Mapped from PDF
                         </span>
                       )}
                     </div>
 
                     {field.type === 'textarea' ? (
                       <textarea
-                        id={`cv-fixed-${field.key}`}
+                        id={`std-form-${form.id}-${field.key}`}
                         rows={field.rows ?? 3}
                         value={value}
                         onChange={(e) => {
@@ -977,7 +998,7 @@ export function PdfFixedCvFormView({
                       />
                     ) : (
                       <input
-                        id={`cv-fixed-${field.key}`}
+                        id={`std-form-${form.id}-${field.key}`}
                         type={field.type}
                         value={value}
                         onChange={(e) => {
@@ -993,7 +1014,7 @@ export function PdfFixedCvFormView({
               })}
             </div>
 
-            {/* Bottom Action Bar */}
+            {/* UNIFORM ACTION BAR */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-800/60">
               <button
                 type="button"
@@ -1007,7 +1028,7 @@ export function PdfFixedCvFormView({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => exportFixedCvToJson(fileName, cvData)}
+                  onClick={() => exportFormSchemaToJson(form, fileName, values)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <FileJson className="h-3.5 w-3.5" />
@@ -1015,7 +1036,7 @@ export function PdfFixedCvFormView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => exportFixedCvToCsv(fileName, cvData)}
+                  onClick={() => exportFormSchemaToCsv(form, fileName, values)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -1030,21 +1051,23 @@ export function PdfFixedCvFormView({
                   <Printer className="h-3.5 w-3.5" />
                   Print Form
                 </button>
-                <button
-                  type="button"
-                  onClick={handleSaveClick}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-                >
-                  <UserPlus className="h-3.5 w-3.5" />
-                  Save to Our Employee
-                </button>
+                {form.saveToWorkspaceLabel && (
+                  <button
+                    type="button"
+                    onClick={handleSaveClick}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    {form.saveToWorkspaceLabel}
+                  </button>
+                )}
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Crisp White Print Sheet Portal */}
+      {/* Dedicated Crisp White Print Sheet Portal */}
       {printing &&
         createPortal(
           <div className="pdf-extracted-print-root hidden">
@@ -1053,13 +1076,13 @@ export function PdfFixedCvFormView({
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      NexOps Enterprise Hub · Candidate CV Record
+                      {form.printSubtitle}
                     </p>
                     <h1 className="mt-0.5 text-lg font-bold text-[#0F172A]">
-                      {cvData.fullName.trim() || 'CV Form Record'}
+                      {primaryTitle || `${form.label} Record`}
                     </h1>
-                    {cvData.designation.trim() && (
-                      <p className="text-xs font-semibold text-slate-700">{cvData.designation}</p>
+                    {secondarySubtitle && (
+                      <p className="text-xs font-semibold text-slate-700">{secondarySubtitle}</p>
                     )}
                   </div>
                   <div className="text-right text-[10px] text-slate-600">
@@ -1070,10 +1093,10 @@ export function PdfFixedCvFormView({
                 </div>
               </header>
 
-              <div className="grid grid-cols-2 gap-3 pdf-print-form-section">
-                {FIXED_CV_FIELDS.map((field) => (
+              <div className="pdf-print-form-section grid grid-cols-2 gap-3">
+                {form.fields.map((field) => (
                   <div
-                    key={`print-cv-${field.key}`}
+                    key={`print-std-${form.id}-${field.key}`}
                     className={`rounded border border-slate-300 p-2.5 ${
                       field.fullWidth ? 'col-span-2' : ''
                     }`}
@@ -1082,7 +1105,7 @@ export function PdfFixedCvFormView({
                       {field.label}
                     </p>
                     <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#111827]">
-                      {cvData[field.key].trim() || '—'}
+                      {(values[field.key] ?? '').trim() || '—'}
                     </p>
                   </div>
                 ))}
@@ -1094,4 +1117,5 @@ export function PdfFixedCvFormView({
     </>
   );
 }
+
 

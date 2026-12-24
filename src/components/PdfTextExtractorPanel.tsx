@@ -38,9 +38,6 @@ import {
 import { createPortal } from 'react-dom';
 import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
 import {
-  EMPTY_CV_FORM,
-  FIXED_CV_FIELDS,
-  mapExtractedPagesToFixedCv,
   parseExtractedPagesToTable,
   type FixedCvFormData,
   type ParsedPdfTable,
@@ -49,11 +46,16 @@ import {
 } from '../utils/pdfStructureParser';
 import { copyTextToClipboard, formatStorageSize } from '../utils/storage';
 import {
+  createEmptyFormValues,
+  FORM_REGISTRY,
+  getFormDefinitionById,
+  mapExtractedPagesToFormSchema,
   readPdfWorkspaceSessionPrefs,
+  valuesToFixedCvFormData,
   writePdfWorkspaceSessionPrefs,
 } from './pdfFormsRegistry';
 import { PdfFormsSidebar } from './PdfFormsSidebar';
-import { PdfFixedCvFormView, PdfTableOutputView } from './PdfStructuredOutputViews';
+import { PdfTableOutputView, StandardPdfFormView } from './PdfStructuredOutputViews';
 
 // Configure local bundled pdf.js worker (no external CDN dependency)
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -1110,6 +1112,9 @@ export function PdfTextExtractorPanel({
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
     initialPrefs.sidebarCollapsed,
   );
+  const [formsFolderOpen, setFormsFolderOpen] = useState<boolean>(
+    initialPrefs.formsFolderOpen,
+  );
   const [mobileFormsDrawerOpen, setMobileFormsDrawerOpen] = useState(false);
 
   const prevUserKeyRef = useRef<string | undefined>(userKey);
@@ -1119,6 +1124,7 @@ export function PdfTextExtractorPanel({
     const nextPrefs = readPdfWorkspaceSessionPrefs(userKey);
     setOutputMode(initialSource?.url ? 'extract_text' : nextPrefs.activeMode);
     setSidebarCollapsed(nextPrefs.sidebarCollapsed);
+    setFormsFolderOpen(nextPrefs.formsFolderOpen);
     setMobileFormsDrawerOpen(false);
   }, [userKey, initialSource?.url]);
 
@@ -1126,8 +1132,9 @@ export function PdfTextExtractorPanel({
     writePdfWorkspaceSessionPrefs(userKey, {
       activeMode: outputMode,
       sidebarCollapsed,
+      formsFolderOpen,
     });
-  }, [userKey, outputMode, sidebarCollapsed]);
+  }, [userKey, outputMode, sidebarCollapsed, formsFolderOpen]);
 
   const [extractionMode, setExtractionMode] = useState<PdfExtractionMode>('auto');
   const [ocrLanguage, setOcrLanguage] = useState('eng');
@@ -1146,10 +1153,10 @@ export function PdfTextExtractorPanel({
   const [tableRows, setTableRows] = useState<string[][]>([]);
   const [tableDirty, setTableDirty] = useState(false);
 
-  // Fixed pre-built 9-field CV Form state
-  const [cvData, setCvData] = useState<FixedCvFormData>({ ...EMPTY_CV_FORM });
-  const [cvMatchedKeys, setCvMatchedKeys] = useState<Set<keyof FixedCvFormData>>(new Set());
-  const [cvDirty, setCvDirty] = useState(false);
+  // Per-form isolated state driven by FORM_REGISTRY (switching forms never clears edits or PDF text)
+  const [formValuesById, setFormValuesById] = useState<Record<string, Record<string, string>>>({});
+  const [formMatchedKeysById, setFormMatchedKeysById] = useState<Record<string, Set<string>>>({});
+  const [formDirtyById, setFormDirtyById] = useState<Record<string, boolean>>({});
 
   // Extraction progress & diagnostics
   const [selectedCount, setSelectedCount] = useState(0);
@@ -1250,9 +1257,9 @@ export function PdfTextExtractorPanel({
     setTableHeaders(['Page', 'Column 1', 'Column 2']);
     setTableRows([]);
     setTableDirty(false);
-    setCvData({ ...EMPTY_CV_FORM });
-    setCvMatchedKeys(new Set());
-    setCvDirty(false);
+    setFormValuesById({});
+    setFormMatchedKeysById({});
+    setFormDirtyById({});
     setSelectedCount(0);
     setProcessedCount(0);
     setCurrentPageNum(0);
@@ -1298,10 +1305,10 @@ export function PdfTextExtractorPanel({
       setTotalPages(0);
       setAcroFormFields([]);
       setTableDirty(false);
-      setCvDirty(false);
       setTableRows([]);
-      setCvData({ ...EMPTY_CV_FORM });
-      setCvMatchedKeys(new Set());
+      setFormValuesById({});
+      setFormMatchedKeysById({});
+      setFormDirtyById({});
       setExtractedPages([]);
       setErrorMessage('');
       setPasswordError('');
@@ -1383,9 +1390,9 @@ export function PdfTextExtractorPanel({
       setExtractedPages([]);
       setAcroFormFields([]);
       setTableDirty(false);
-      setCvDirty(false);
       setTableRows([]);
-      setCvMatchedKeys(new Set());
+      setFormMatchedKeysById({});
+      setFormDirtyById({});
       setSearchQuery('');
       setMatchingOnly(false);
       setStatusFilter('all');
@@ -1980,45 +1987,87 @@ export function PdfTextExtractorPanel({
     setTableDirty(false);
   }, [extractedPages]);
 
-  const rebuildCvFromPdf = useCallback(() => {
-    const mapped = mapExtractedPagesToFixedCv(
+  const isFormMode = outputMode !== 'extract_text' && outputMode !== 'create_table';
+  const activeFormDef = useMemo(
+    () => getFormDefinitionById(isFormMode ? outputMode : 'cv_form'),
+    [isFormMode, outputMode],
+  );
+  const activeFormValues = useMemo(
+    () => formValuesById[activeFormDef.id] ?? createEmptyFormValues(activeFormDef),
+    [formValuesById, activeFormDef],
+  );
+  const activeFormMatchedKeys = useMemo(
+    () => formMatchedKeysById[activeFormDef.id] ?? new Set<string>(),
+    [formMatchedKeysById, activeFormDef.id],
+  );
+
+  const formFilledCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const def of FORM_REGISTRY) {
+      const vals = formValuesById[def.id];
+      counts[def.id] = vals
+        ? def.fields.filter((f) => (vals[f.key] ?? '').trim().length > 0).length
+        : 0;
+    }
+    return counts;
+  }, [formValuesById]);
+
+  const rebuildActiveFormFromPdf = useCallback(() => {
+    const mapped = mapExtractedPagesToFormSchema(
+      activeFormDef,
       extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
       acroFormFields,
     );
-    setCvData(mapped.data);
-    setCvMatchedKeys(new Set(mapped.matchedKeys));
-    setCvDirty(false);
-  }, [extractedPages, acroFormFields]);
+    setFormValuesById((prev) => ({ ...prev, [activeFormDef.id]: mapped.values }));
+    setFormMatchedKeysById((prev) => ({ ...prev, [activeFormDef.id]: mapped.matchedKeys }));
+    setFormDirtyById((prev) => ({ ...prev, [activeFormDef.id]: false }));
+  }, [activeFormDef, extractedPages, acroFormFields]);
 
-  const handleClearCvForm = useCallback(() => {
-    setCvData({ ...EMPTY_CV_FORM });
-    setCvMatchedKeys(new Set());
-    setCvDirty(false);
-  }, []);
+  const handleClearActiveForm = useCallback(() => {
+    setFormValuesById((prev) => ({
+      ...prev,
+      [activeFormDef.id]: createEmptyFormValues(activeFormDef),
+    }));
+    setFormMatchedKeysById((prev) => ({ ...prev, [activeFormDef.id]: new Set<string>() }));
+    setFormDirtyById((prev) => ({ ...prev, [activeFormDef.id]: false }));
+  }, [activeFormDef]);
 
-  // Automatically populate Table and fixed 9-field CV Form from extracted text/OCR + AcroForm fields
-  // unless the user has started manually editing them.
+  // Automatically populate Table and any active FORM_REGISTRY form from extracted text/OCR + AcroForm fields
+  // unless the user has started manually editing that form.
   useEffect(() => {
     if (extractedPages.length === 0 && acroFormFields.length === 0) return;
+    const pageInputs = extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text }));
     if (!tableDirty) {
-      const parsedTable = parseExtractedPagesToTable(
-        extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
-      );
+      const parsedTable = parseExtractedPagesToTable(pageInputs);
       setTableMeta(parsedTable);
       setTableHeaders(parsedTable.headers);
       setTableRows(parsedTable.rows);
     }
-    if (!cvDirty) {
-      const mapped = mapExtractedPagesToFixedCv(
-        extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
-        acroFormFields,
-      );
-      setCvData(mapped.data);
-      setCvMatchedKeys(new Set(mapped.matchedKeys));
-    }
-  }, [extractedPages, acroFormFields, tableDirty, cvDirty]);
+    setFormValuesById((prevValues) => {
+      let changed = false;
+      const nextValues = { ...prevValues };
+      for (const def of FORM_REGISTRY) {
+        if (def.status !== 'active' || formDirtyById[def.id]) continue;
+        const mapped = mapExtractedPagesToFormSchema(def, pageInputs, acroFormFields);
+        nextValues[def.id] = mapped.values;
+        changed = true;
+      }
+      return changed ? nextValues : prevValues;
+    });
+    setFormMatchedKeysById((prevMatched) => {
+      let changed = false;
+      const nextMatched = { ...prevMatched };
+      for (const def of FORM_REGISTRY) {
+        if (def.status !== 'active' || formDirtyById[def.id]) continue;
+        const mapped = mapExtractedPagesToFormSchema(def, pageInputs, acroFormFields);
+        nextMatched[def.id] = mapped.matchedKeys;
+        changed = true;
+      }
+      return changed ? nextMatched : prevMatched;
+    });
+  }, [extractedPages, acroFormFields, tableDirty, formDirtyById]);
 
-  const cvThumbnails = useMemo(
+  const formThumbnails = useMemo(
     () =>
       extractedPages
         .filter((p) => Boolean(p.thumbnailUrl))
@@ -2166,20 +2215,20 @@ export function PdfTextExtractorPanel({
             </div>
             <div className="min-w-0">
               <h2 className="truncate font-display text-sm font-bold text-white sm:text-base">
-                {outputMode === 'cv_form'
-                  ? 'CV Form · Document Processing'
+                {isFormMode
+                  ? `${activeFormDef.label} · Document Vault Forms Hub`
                   : outputMode === 'create_table'
-                    ? 'Table Builder · Document Processing'
-                    : 'Extract Text · Document Processing'}
+                    ? 'Table Builder · Document Vault Forms Hub'
+                    : 'Extract Text · Document Vault Forms Hub'}
               </h2>
               <p className="truncate text-[11px] text-slate-300">
-                Use the Forms Menu on the left to switch forms &amp; tools without losing extracted PDF text
+                Search or switch forms in the left &ldquo;Forms&rdquo; folder without losing extracted PDF text
               </p>
             </div>
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {outputMode !== 'cv_form' &&
+            {!isFormMode &&
               (hasOutput ||
                 status === 'ready' ||
                 status === 'error' ||
@@ -2217,11 +2266,12 @@ export function PdfTextExtractorPanel({
             onSelectMode={(mode) => setOutputMode(mode)}
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            formsFolderOpen={formsFolderOpen}
+            onToggleFormsFolder={() => setFormsFolderOpen((prev) => !prev)}
             mobileDrawerOpen={mobileFormsDrawerOpen}
             onOpenMobileDrawer={() => setMobileFormsDrawerOpen(true)}
             onCloseMobileDrawer={() => setMobileFormsDrawerOpen(false)}
-            cvMatchedCount={cvMatchedKeys.size}
-            cvTotalFields={FIXED_CV_FIELDS.length}
+            formFilledCounts={formFilledCounts}
             extractedPageCount={extractedPages.length}
             tableRowCount={tableRows.length}
             fileName={fileName}
@@ -2229,18 +2279,35 @@ export function PdfTextExtractorPanel({
           />
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Always-Ready Fixed Pre-Built CV Form View (when active and not unlocking password) */}
-          {outputMode === 'cv_form' && status !== 'password_required' && (
-            <PdfFixedCvFormView
-              cvData={cvData}
-              matchedKeys={cvMatchedKeys}
+          {/* Unified Standard Form Shell for ANY active entry in FORM_REGISTRY */}
+          {isFormMode && status !== 'password_required' && (
+            <StandardPdfFormView
+              form={activeFormDef}
+              values={activeFormValues}
+              matchedKeys={activeFormMatchedKeys}
               onChangeField={(key, value) => {
-                setCvDirty(true);
-                setCvData((prev) => ({ ...prev, [key]: value }));
+                setFormDirtyById((prev) => ({ ...prev, [activeFormDef.id]: true }));
+                setFormValuesById((prev) => ({
+                  ...prev,
+                  [activeFormDef.id]: {
+                    ...(prev[activeFormDef.id] ?? createEmptyFormValues(activeFormDef)),
+                    [key]: value,
+                  },
+                }));
               }}
-              onClearForm={handleClearCvForm}
-              onSaveToEmployee={onSaveCvToEmployee}
-              onNavigateToOurEmployee={onNavigateToOurEmployee}
+              onClearForm={handleClearActiveForm}
+              onSaveToWorkspace={
+                onSaveCvToEmployee
+                  ? (form, vals) => {
+                      if (form.id === 'cv_form') {
+                        const saved = onSaveCvToEmployee(valuesToFixedCvFormData(vals));
+                        return saved ? { recordId: saved.employeeId, label: saved.name } : null;
+                      }
+                      return null;
+                    }
+                  : undefined
+              }
+              onNavigateAfterSave={onNavigateToOurEmployee}
               fileName={fileName}
               fileSize={fileSize}
               totalPages={totalPages}
@@ -2249,8 +2316,8 @@ export function PdfTextExtractorPanel({
               ocrLanguage={ocrLanguage}
               onChangeOcrLanguage={setOcrLanguage}
               ocrLanguageOptions={OCR_LANGUAGE_OPTIONS}
-              onSelectCvFile={(file) => void handleFile(file, true)}
-              onReMapFromPdf={rebuildCvFromPdf}
+              onSelectPdfFile={(file) => void handleFile(file, true)}
+              onReMapFromPdf={rebuildActiveFormFromPdf}
               onTestOcrPage1={handleTestOcrPage1}
               hasExtractedText={hasOutput}
               isProcessing={status === 'inspecting' || status === 'extracting'}
@@ -2258,7 +2325,7 @@ export function PdfTextExtractorPanel({
               progressPct={progressPct}
               processedCount={processedCount}
               selectedCount={selectedCount}
-              stageLabel={status === 'inspecting' ? 'Inspecting CV PDF...' : stageLabel}
+              stageLabel={status === 'inspecting' ? 'Inspecting PDF...' : stageLabel}
               ocrSubProgress={ocrSubProgress}
               engineDiagnostic={engineDiagnostic}
               engineDiagnosticKind={engineDiagnosticKind}
@@ -2272,12 +2339,12 @@ export function PdfTextExtractorPanel({
                 ocrFailed: stats.ocrFailed,
                 ocrBlank: stats.ocrBlank,
               }}
-              thumbnails={cvThumbnails}
+              thumbnails={formThumbnails}
             />
           )}
 
-          {/* Idle Upload Dropzone (Extract Text / Create Table tabs) */}
-          {outputMode !== 'cv_form' && status === 'idle' && (
+          {/* Idle Upload Dropzone (Extract Text / Table Builder tools) */}
+          {!isFormMode && status === 'idle' && (
             <div className="flex flex-1 items-center justify-center p-4 sm:p-8">
               <div
                 onDragOver={(e) => {
@@ -2368,8 +2435,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Inspecting PDF (Extract Text / Create Table tabs) */}
-          {outputMode !== 'cv_form' && status === 'inspecting' && (
+          {/* Inspecting PDF (Extract Text / Table Builder tools) */}
+          {!isFormMode && status === 'inspecting' && (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-600 dark:text-indigo-400" />
               <p className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -2379,8 +2446,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Pre-Extraction Setup Screen (Extract Text / Create Table tabs) */}
-          {outputMode !== 'cv_form' && status === 'ready' && (
+          {/* Pre-Extraction Setup Screen (Extract Text / Table Builder tools) */}
+          {!isFormMode && status === 'ready' && (
             <div className="flex flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6">
               <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
@@ -2693,8 +2760,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Error State (Extract Text / Create Table tabs) */}
-          {outputMode !== 'cv_form' && status === 'error' && (
+          {/* Error State (Extract Text / Table Builder tools) */}
+          {!isFormMode && status === 'error' && (
             <div className="flex flex-1 items-center justify-center p-4 sm:p-8">
               <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center dark:border-rose-900/70 dark:bg-slate-900">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
@@ -2723,8 +2790,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Extracting / Done / Cancelled View (Extract Text / Create Table tabs) */}
-          {outputMode !== 'cv_form' && (status === 'extracting' || hasOutput) && (
+          {/* Extracting / Done / Cancelled View (Extract Text / Table Builder tools) */}
+          {!isFormMode && (status === 'extracting' || hasOutput) && (
             <>
               <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-2">
