@@ -987,3 +987,320 @@ export function exportFormToCsv(fileName: string, fields: ParsedFormField[]): vo
   });
   triggerBlobDownload(blob, `${sanitizeBaseName(fileName)}-autofill-form.csv`);
 }
+
+// ============================================================================
+// PRE-BUILT FIXED CV FORM MAPPER (9 STANDARD FIELDS)
+// ============================================================================
+
+export type PdfWorkspaceMode = 'cv_form' | 'extract_text' | 'create_table';
+
+export interface FixedCvFormData {
+  fullName: string;
+  email: string;
+  phone: string;
+  cityLocation: string;
+  designation: string;
+  yearsOfExperience: string;
+  education: string;
+  skills: string;
+  summaryNotes: string;
+}
+
+export const EMPTY_CV_FORM: FixedCvFormData = {
+  fullName: '',
+  email: '',
+  phone: '',
+  cityLocation: '',
+  designation: '',
+  yearsOfExperience: '',
+  education: '',
+  skills: '',
+  summaryNotes: '',
+};
+
+export interface FixedCvFieldMeta {
+  key: keyof FixedCvFormData;
+  label: string;
+  placeholder: string;
+  type: 'text' | 'email' | 'tel' | 'textarea';
+  fullWidth?: boolean;
+  rows?: number;
+}
+
+export const FIXED_CV_FIELDS: readonly FixedCvFieldMeta[] = [
+  {
+    key: 'fullName',
+    label: 'Full Name',
+    placeholder: 'e.g., Ayesha Khan',
+    type: 'text',
+  },
+  {
+    key: 'email',
+    label: 'Email',
+    placeholder: 'e.g., ayesha.khan@company.com',
+    type: 'email',
+  },
+  {
+    key: 'phone',
+    label: 'Phone',
+    placeholder: 'e.g., +92 300 1234567',
+    type: 'tel',
+  },
+  {
+    key: 'cityLocation',
+    label: 'City / Location',
+    placeholder: 'e.g., Lahore, Pakistan',
+    type: 'text',
+  },
+  {
+    key: 'designation',
+    label: 'Designation / Target Role',
+    placeholder: 'e.g., Senior Operations Manager',
+    type: 'text',
+  },
+  {
+    key: 'yearsOfExperience',
+    label: 'Years of Experience',
+    placeholder: 'e.g., 6 years',
+    type: 'text',
+  },
+  {
+    key: 'education',
+    label: 'Education',
+    placeholder: 'Degree, institution, and graduation year(s)',
+    type: 'textarea',
+    fullWidth: true,
+    rows: 3,
+  },
+  {
+    key: 'skills',
+    label: 'Skills',
+    placeholder: 'e.g., Project Management, Excel, ERP, Leadership, Communication',
+    type: 'textarea',
+    fullWidth: true,
+    rows: 3,
+  },
+  {
+    key: 'summaryNotes',
+    label: 'Summary / Notes',
+    placeholder: 'Professional summary, key highlights, or reviewer notes',
+    type: 'textarea',
+    fullWidth: true,
+    rows: 4,
+  },
+];
+
+const KNOWN_CITIES_REGEX =
+  /\b(Islamabad|Lahore|Karachi|Rawalpindi|Faisalabad|Multan|Peshawar|Quetta|Sialkot|Gujranwala|Hyderabad|Abbottabad|Bahawalpur|Sargodha|Sukkur|Mardan|Swat|Dubai|Abu Dhabi|Riyadh|Jeddah|Doha|Sharjah|London|Manchester|Birmingham|New York|Toronto|Vancouver|San Francisco|Chicago|Houston|Austin|Seattle|Singapore|Kuala Lumpur|Sydney|Melbourne|Berlin|Paris|Amsterdam|Pakistan|UAE|Saudi Arabia|United Kingdom|UK|USA|Canada)\b/i;
+
+function computeYearsFromDateRanges(fullText: string): string | null {
+  const yearRangeRegex = /\b(19[89]\d|20[0-2]\d)\s*(?:[-–—]|to)\s*(19[89]\d|20[0-2]\d|present|current|now|date)\b/gi;
+  const currentYear = new Date().getFullYear();
+  let minStart = Infinity;
+  let maxEnd = -Infinity;
+  let match: RegExpExecArray | null;
+
+  while ((match = yearRangeRegex.exec(fullText)) !== null) {
+    const start = parseInt(match[1], 10);
+    const endRaw = match[2].toLowerCase();
+    const end = /^(present|current|now|date)$/.test(endRaw) ? currentYear : parseInt(endRaw, 10);
+    if (end >= start && end - start <= 45) {
+      if (start < minStart) minStart = start;
+      if (end > maxEnd) maxEnd = end;
+    }
+  }
+
+  if (minStart !== Infinity && maxEnd >= minStart) {
+    const span = maxEnd - minStart;
+    if (span >= 1 && span <= 45) {
+      return `${span} year${span === 1 ? '' : 's'} (${minStart}–${maxEnd === currentYear ? 'Present' : maxEnd})`;
+    }
+  }
+  return null;
+}
+
+function guessDesignationFromTopLines(firstPageText: string, fullName: string): string {
+  const lines = firstPageText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !isDecorativeLine(l))
+    .slice(0, 8);
+
+  const roleKeywords =
+    /\b(engineer|developer|manager|analyst|director|officer|executive|specialist|consultant|coordinator|administrator|admin|architect|designer|accountant|auditor|supervisor|assistant|lead|head|vp|ceo|cfo|cto|hr|finance|operations|marketing|sales|developer|programmer|technician|intern|associate|professor|lecturer|doctor|nurse|pharmacist|lawyer|advocate|planner|controller|inspector|surveyor)\b/i;
+
+  for (const line of lines) {
+    if (fullName && line.toLowerCase() === fullName.toLowerCase()) continue;
+    if (line.length < 4 || line.length > 60) continue;
+    if (/[@|]/.test(line) || /\d{4,}/.test(line)) continue;
+    if (/^(curriculum|vitae|resume|profile|summary|objective|contact|education|experience|skills)\b/i.test(line)) continue;
+    if (roleKeywords.test(line)) {
+      return line.replace(/^[•\-*▪▸●:\s]+/, '').trim();
+    }
+  }
+  return '';
+}
+
+/**
+ * Maps extracted PDF/OCR text and any native AcroForm fields directly into the
+ * 9 fixed CV Form fields. Unmatched fields stay empty string ('') so the user
+ * can review/edit without guessing or inventing values.
+ */
+export function mapExtractedPagesToFixedCv(
+  pages: PdfPageTextInput[],
+  acroFormFields: PdfAcroFormField[] = [],
+): { data: FixedCvFormData; matchedKeys: Array<keyof FixedCvFormData> } {
+  const result: FixedCvFormData = { ...EMPTY_CV_FORM };
+  const nonEmptyPages = pages.filter((p) => p.text.trim().length > 0);
+  const fullText = nonEmptyPages.map((p) => p.text).join('\n\n');
+  const firstPageText = nonEmptyPages[0]?.text ?? '';
+
+  // Parse general fields via existing engine first to reuse AcroForm + key-value + section detectors
+  const detected = parseExtractedPagesToForm(nonEmptyPages, acroFormFields);
+
+  const findByKey = (regex: RegExp): string => {
+    const found = detected.find((f) => regex.test(f.key) || regex.test(f.label.toLowerCase()));
+    return found?.value.trim() ?? '';
+  };
+
+  // 1. Full Name
+  result.fullName =
+    findByKey(/^(full_?name|candidate_?name|applicant_?name|employee_?name|name)$/) ||
+    guessNameFromTopLines(firstPageText) ||
+    '';
+
+  // 2. Email
+  const emailField = detected.find((f) => f.inputType === 'email' || /\bemail\b/i.test(f.label));
+  if (emailField) {
+    result.email = emailField.value.trim();
+  } else {
+    const m = fullText.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+    if (m) result.email = m[0].trim();
+  }
+
+  // 3. Phone
+  const phoneField = detected.find(
+    (f) => f.inputType === 'tel' || /\b(phone|mobile|cell|contact\s*no|tel)\b/i.test(f.label),
+  );
+  if (phoneField) {
+    result.phone = phoneField.value.trim();
+  } else {
+    const phoneMatch = fullText.match(
+      /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b/,
+    );
+    if (phoneMatch && !/^\d{5}-\d{7}-\d$/.test(phoneMatch[0].trim())) {
+      result.phone = phoneMatch[0].trim();
+    }
+  }
+
+  // 4. City / Location
+  result.cityLocation = findByKey(
+    /\b(city|location|address|residence|domicile|district|province|country)\b/,
+  );
+  if (!result.cityLocation) {
+    const topLines = firstPageText.split(/\r?\n/).slice(0, 12).join('\n');
+    const cityMatch = topLines.match(KNOWN_CITIES_REGEX) ?? fullText.match(KNOWN_CITIES_REGEX);
+    if (cityMatch) {
+      result.cityLocation = cityMatch[0].trim();
+    }
+  }
+
+  // 5. Designation / Target Role
+  result.designation =
+    findByKey(
+      /\b(designation|target_?role|job_?title|position|role|current_?role|post_?applied|title|occupation)\b/,
+    ) || guessDesignationFromTopLines(firstPageText, result.fullName);
+
+  // 6. Years of Experience
+  const explicitYoe = findByKey(
+    /\b(years?_?of_?experience|total_?experience|work_?exp_?years|experience_?years|yoe)\b/,
+  );
+  if (explicitYoe) {
+    result.yearsOfExperience = explicitYoe;
+  } else {
+    const expRegexMatch = fullText.match(
+      /\b(\d{1,2}\+?\s*(?:years?|yrs?))\s*(?:of\s+)?(?:[a-z]+\s+){0,2}experience\b|\bexperience\s*[:\-–]\s*(\d{1,2}\+?\s*(?:years?|yrs?))\b/i,
+    );
+    if (expRegexMatch) {
+      result.yearsOfExperience = (expRegexMatch[1] || expRegexMatch[2] || '').trim();
+    } else {
+      const expField = detected.find((f) => f.key === 'experience');
+      const inferredSpan = computeYearsFromDateRanges(expField?.value || '');
+      if (inferredSpan) result.yearsOfExperience = inferredSpan;
+    }
+  }
+
+  // 7. Education
+  const eduParts: string[] = [];
+  const eduField = detected.find((f) => f.key === 'education' || f.key === 'qualifications');
+  if (eduField) eduParts.push(eduField.value.trim());
+  const certField = detected.find((f) => f.key === 'certifications');
+  if (certField && !eduParts.some((p) => p.includes(certField.value.trim()))) {
+    eduParts.push(`Certifications:\n${certField.value.trim()}`);
+  }
+  result.education = eduParts.join('\n\n').slice(0, 1800);
+
+  // 8. Skills
+  const skillParts: string[] = [];
+  const skillsField = detected.find((f) => f.key === 'skills');
+  if (skillsField) skillParts.push(skillsField.value.trim());
+  const langField = detected.find((f) => f.key === 'languages');
+  if (langField && !skillParts.some((p) => p.includes(langField.value.trim()))) {
+    skillParts.push(`Languages: ${langField.value.trim().replace(/\n+/g, ', ')}`);
+  }
+  result.skills = skillParts.join('\n').slice(0, 1200);
+
+  // 9. Summary / Notes
+  const summaryParts: string[] = [];
+  const summaryField = detected.find((f) => f.key === 'summary');
+  if (summaryField) summaryParts.push(summaryField.value.trim());
+  const expSummaryField = detected.find((f) => f.key === 'experience');
+  if (expSummaryField && !summaryParts.length) {
+    summaryParts.push(expSummaryField.value.trim().slice(0, 900));
+  }
+  result.summaryNotes = summaryParts.join('\n\n').slice(0, 1800);
+
+  const matchedKeys = (Object.keys(result) as Array<keyof FixedCvFormData>).filter(
+    (k) => result[k].trim().length > 0,
+  );
+
+  return { data: result, matchedKeys };
+}
+
+export function exportFixedCvToJson(fileName: string, data: FixedCvFormData): void {
+  const payload = {
+    sourceDocument: fileName || 'manual-cv-entry',
+    exportedAt: new Date().toISOString(),
+    generator: 'NexOps Enterprise Hub — Fixed CV Form',
+    portal: 'https://nexops-enterprise-hub.vercel.app',
+    cv: {
+      'Full Name': data.fullName,
+      Email: data.email,
+      Phone: data.phone,
+      'City / Location': data.cityLocation,
+      'Designation / Target Role': data.designation,
+      'Years of Experience': data.yearsOfExperience,
+      Education: data.education,
+      Skills: data.skills,
+      'Summary / Notes': data.summaryNotes,
+    },
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  triggerBlobDownload(blob, `${sanitizeBaseName(fileName || data.fullName || 'cv-form')}-cv.json`);
+}
+
+export function exportFixedCvToCsv(fileName: string, data: FixedCvFormData): void {
+  const headers = FIXED_CV_FIELDS.map((f) => f.label);
+  const values = FIXED_CV_FIELDS.map((f) => data[f.key] ?? '');
+  const lines = [
+    headers.map(escapeCsvCell).join(','),
+    values.map(escapeCsvCell).join(','),
+  ];
+  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
+    type: 'text/csv;charset=utf-8',
+  });
+  triggerBlobDownload(blob, `${sanitizeBaseName(fileName || data.fullName || 'cv-form')}-cv.csv`);
+}
+

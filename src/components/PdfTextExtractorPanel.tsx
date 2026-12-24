@@ -38,15 +38,22 @@ import {
 import { createPortal } from 'react-dom';
 import { createWorker, type Worker as TesseractWorker } from 'tesseract.js';
 import {
-  parseExtractedPagesToForm,
+  EMPTY_CV_FORM,
+  FIXED_CV_FIELDS,
+  mapExtractedPagesToFixedCv,
   parseExtractedPagesToTable,
-  type ParsedFormField,
+  type FixedCvFormData,
   type ParsedPdfTable,
   type PdfAcroFormField,
-  type PdfOutputMode,
+  type PdfWorkspaceMode,
 } from '../utils/pdfStructureParser';
 import { copyTextToClipboard, formatStorageSize } from '../utils/storage';
-import { PdfAutoFillFormView, PdfTableOutputView } from './PdfStructuredOutputViews';
+import {
+  readPdfWorkspaceSessionPrefs,
+  writePdfWorkspaceSessionPrefs,
+} from './pdfFormsRegistry';
+import { PdfFormsSidebar } from './PdfFormsSidebar';
+import { PdfFixedCvFormView, PdfTableOutputView } from './PdfStructuredOutputViews';
 
 // Configure local bundled pdf.js worker (no external CDN dependency)
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -81,6 +88,9 @@ interface PdfTextExtractorPanelProps {
   variant?: 'page' | 'modal';
   initialSource?: PdfExtractorInitialSource | null;
   onClose?: () => void;
+  userKey?: string;
+  onSaveCvToEmployee?: (data: FixedCvFormData) => { employeeId: string; name: string } | null;
+  onNavigateToOurEmployee?: () => void;
 }
 
 interface ExtractedPageRecord {
@@ -1083,14 +1093,42 @@ export function PdfTextExtractorPanel({
   variant = 'page',
   initialSource,
   onClose,
+  userKey,
+  onSaveCvToEmployee,
+  onNavigateToOurEmployee,
 }: PdfTextExtractorPanelProps) {
   const [status, setStatus] = useState<ExtractorStatus>('idle');
   const [fileName, setFileName] = useState('');
   const [fileSize, setFileSize] = useState<number>(0);
   const [totalPages, setTotalPages] = useState(0);
 
-  // Pre-extraction configuration
-  const [outputMode, setOutputMode] = useState<PdfOutputMode>('extract_text');
+  // Per-user/session isolated Forms Menu preferences — default lands directly on the fixed CV Form
+  const initialPrefs = useMemo(() => readPdfWorkspaceSessionPrefs(userKey), [userKey]);
+  const [outputMode, setOutputMode] = useState<PdfWorkspaceMode>(
+    initialSource?.url ? 'extract_text' : initialPrefs.activeMode,
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    initialPrefs.sidebarCollapsed,
+  );
+  const [mobileFormsDrawerOpen, setMobileFormsDrawerOpen] = useState(false);
+
+  const prevUserKeyRef = useRef<string | undefined>(userKey);
+  useEffect(() => {
+    if (prevUserKeyRef.current === userKey) return;
+    prevUserKeyRef.current = userKey;
+    const nextPrefs = readPdfWorkspaceSessionPrefs(userKey);
+    setOutputMode(initialSource?.url ? 'extract_text' : nextPrefs.activeMode);
+    setSidebarCollapsed(nextPrefs.sidebarCollapsed);
+    setMobileFormsDrawerOpen(false);
+  }, [userKey, initialSource?.url]);
+
+  useEffect(() => {
+    writePdfWorkspaceSessionPrefs(userKey, {
+      activeMode: outputMode,
+      sidebarCollapsed,
+    });
+  }, [userKey, outputMode, sidebarCollapsed]);
+
   const [extractionMode, setExtractionMode] = useState<PdfExtractionMode>('auto');
   const [ocrLanguage, setOcrLanguage] = useState('eng');
   const [rangePreset, setRangePreset] = useState<PdfPageRangePreset>('all');
@@ -1107,8 +1145,11 @@ export function PdfTextExtractorPanel({
   const [tableHeaders, setTableHeaders] = useState<string[]>(['Page', 'Column 1', 'Column 2']);
   const [tableRows, setTableRows] = useState<string[][]>([]);
   const [tableDirty, setTableDirty] = useState(false);
-  const [formFields, setFormFields] = useState<ParsedFormField[]>([]);
-  const [formDirty, setFormDirty] = useState(false);
+
+  // Fixed pre-built 9-field CV Form state
+  const [cvData, setCvData] = useState<FixedCvFormData>({ ...EMPTY_CV_FORM });
+  const [cvMatchedKeys, setCvMatchedKeys] = useState<Set<keyof FixedCvFormData>>(new Set());
+  const [cvDirty, setCvDirty] = useState(false);
 
   // Extraction progress & diagnostics
   const [selectedCount, setSelectedCount] = useState(0);
@@ -1209,8 +1250,9 @@ export function PdfTextExtractorPanel({
     setTableHeaders(['Page', 'Column 1', 'Column 2']);
     setTableRows([]);
     setTableDirty(false);
-    setFormFields([]);
-    setFormDirty(false);
+    setCvData({ ...EMPTY_CV_FORM });
+    setCvMatchedKeys(new Set());
+    setCvDirty(false);
     setSelectedCount(0);
     setProcessedCount(0);
     setCurrentPageNum(0);
@@ -1237,7 +1279,12 @@ export function PdfTextExtractorPanel({
   }, [destroyActiveResources]);
 
   const inspectPdfBuffer = useCallback(
-    async (buffer: ArrayBuffer, name: string, size: number, password?: string) => {
+    async (
+      buffer: ArrayBuffer,
+      name: string,
+      size: number,
+      password?: string,
+    ): Promise<number | null> => {
       cancelRef.current = true;
       pausedRef.current = false;
       setIsPaused(false);
@@ -1249,12 +1296,12 @@ export function PdfTextExtractorPanel({
       setFileName(name);
       setFileSize(size);
       setTotalPages(0);
-      setOutputMode('extract_text');
       setAcroFormFields([]);
       setTableDirty(false);
-      setFormDirty(false);
+      setCvDirty(false);
       setTableRows([]);
-      setFormFields([]);
+      setCvData({ ...EMPTY_CV_FORM });
+      setCvMatchedKeys(new Set());
       setExtractedPages([]);
       setErrorMessage('');
       setPasswordError('');
@@ -1267,7 +1314,7 @@ export function PdfTextExtractorPanel({
         loadingTask = pdfjsLib.getDocument(buildPdfDocumentInit(dataCopy, password));
         activeLoadingTaskRef.current = loadingTask;
         const pdfDoc = await loadingTask.promise;
-        if (cancelRef.current) return;
+        if (cancelRef.current) return null;
 
         unlockedPasswordRef.current = password || undefined;
         const numPages = pdfDoc.numPages;
@@ -1275,15 +1322,16 @@ export function PdfTextExtractorPanel({
         setRangePreset(numPages > 50 ? '1-25' : 'all');
         setCustomRangeInput(`1-${Math.min(25, numPages)}`);
         setStatus('ready');
+        return numPages;
       } catch (err) {
-        if (cancelRef.current) return;
+        if (cancelRef.current) return null;
         const errorObj = err as { name?: string; code?: number; message?: string };
         if (errorObj?.name === 'PasswordException') {
           setStatus('password_required');
           setPasswordError(
             errorObj.code === 2 ? 'Incorrect PDF password. Please try again.' : '',
           );
-          return;
+          return null;
         }
         setStatus('error');
         setErrorMessage(
@@ -1292,6 +1340,7 @@ export function PdfTextExtractorPanel({
             'Unable to open this PDF file. Please verify it is a valid, uncorrupted PDF document.',
           ),
         );
+        return null;
       } finally {
         if (activeLoadingTaskRef.current === loadingTask) {
           activeLoadingTaskRef.current = null;
@@ -1334,9 +1383,9 @@ export function PdfTextExtractorPanel({
       setExtractedPages([]);
       setAcroFormFields([]);
       setTableDirty(false);
-      setFormDirty(false);
+      setCvDirty(false);
       setTableRows([]);
-      setFormFields([]);
+      setCvMatchedKeys(new Set());
       setSearchQuery('');
       setMatchingOnly(false);
       setStatusFilter('all');
@@ -1716,7 +1765,7 @@ export function PdfTextExtractorPanel({
   }, [runExtraction]);
 
   const handleFile = useCallback(
-    async (file: File) => {
+    async (file: File, autoStartCv = false) => {
       const lowerName = file.name.toLowerCase();
       const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
       if (!isPdf) {
@@ -1729,7 +1778,12 @@ export function PdfTextExtractorPanel({
 
       try {
         const buffer = await file.arrayBuffer();
-        await inspectPdfBuffer(buffer, file.name, file.size);
+        const pageCount = await inspectPdfBuffer(buffer, file.name, file.size);
+        if (autoStartCv && pageCount && pageCount > 0) {
+          const cap = Math.min(pageCount, 20);
+          const pages = Array.from({ length: cap }, (_, i) => i + 1);
+          void runExtraction(pages, extractionMode, 'Scanning CV');
+        }
       } catch (err) {
         setStatus('error');
         setFileName(file.name);
@@ -1737,7 +1791,7 @@ export function PdfTextExtractorPanel({
         setErrorMessage(formatErrorText(err, 'Failed to read the selected PDF file.'));
       }
     },
-    [inspectPdfBuffer],
+    [inspectPdfBuffer, runExtraction, extractionMode],
   );
 
   // Auto-inspect initial vault PDF source if passed in
@@ -1926,16 +1980,23 @@ export function PdfTextExtractorPanel({
     setTableDirty(false);
   }, [extractedPages]);
 
-  const rebuildFormFromPdf = useCallback(() => {
-    const parsed = parseExtractedPagesToForm(
+  const rebuildCvFromPdf = useCallback(() => {
+    const mapped = mapExtractedPagesToFixedCv(
       extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
       acroFormFields,
     );
-    setFormFields(parsed);
-    setFormDirty(false);
+    setCvData(mapped.data);
+    setCvMatchedKeys(new Set(mapped.matchedKeys));
+    setCvDirty(false);
   }, [extractedPages, acroFormFields]);
 
-  // Keep Table and Auto-Fill Form automatically populated from extracted text/OCR + AcroForm fields
+  const handleClearCvForm = useCallback(() => {
+    setCvData({ ...EMPTY_CV_FORM });
+    setCvMatchedKeys(new Set());
+    setCvDirty(false);
+  }, []);
+
+  // Automatically populate Table and fixed 9-field CV Form from extracted text/OCR + AcroForm fields
   // unless the user has started manually editing them.
   useEffect(() => {
     if (extractedPages.length === 0 && acroFormFields.length === 0) return;
@@ -1947,14 +2008,28 @@ export function PdfTextExtractorPanel({
       setTableHeaders(parsedTable.headers);
       setTableRows(parsedTable.rows);
     }
-    if (!formDirty) {
-      const parsedForm = parseExtractedPagesToForm(
+    if (!cvDirty) {
+      const mapped = mapExtractedPagesToFixedCv(
         extractedPages.map((p) => ({ pageNumber: p.pageNumber, text: p.text })),
         acroFormFields,
       );
-      setFormFields(parsedForm);
+      setCvData(mapped.data);
+      setCvMatchedKeys(new Set(mapped.matchedKeys));
     }
-  }, [extractedPages, acroFormFields, tableDirty, formDirty]);
+  }, [extractedPages, acroFormFields, tableDirty, cvDirty]);
+
+  const cvThumbnails = useMemo(
+    () =>
+      extractedPages
+        .filter((p) => Boolean(p.thumbnailUrl))
+        .map((p) => ({
+          pageNumber: p.pageNumber,
+          url: p.thumbnailUrl as string,
+          statusLabel: getPageStatusLabel(p.pageStatus),
+          renderMethod: p.renderMethod,
+        })),
+    [extractedPages],
+  );
 
   const isFilteredPrint =
     statusFilter !== 'all' ||
@@ -2091,29 +2166,33 @@ export function PdfTextExtractorPanel({
             </div>
             <div className="min-w-0">
               <h2 className="truncate font-display text-sm font-bold text-white sm:text-base">
-                Upload PDF — Extract Text, Create Table &amp; Auto-Fill Form
+                {outputMode === 'cv_form'
+                  ? 'CV Form · Document Processing'
+                  : outputMode === 'create_table'
+                    ? 'Table Builder · Document Processing'
+                    : 'Extract Text · Document Processing'}
               </h2>
               <p className="truncate text-[11px] text-slate-300">
-                Choose your output before generating · Switch modes anytime without re-uploading · Local Tesseract WASM OCR
+                Use the Forms Menu on the left to switch forms &amp; tools without losing extracted PDF text
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            {(hasOutput ||
-              status === 'ready' ||
-              status === 'error' ||
-              status === 'password_required') && (
-              <button
-                type="button"
-                onClick={resetState}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Upload Another PDF</span>
-                <span className="sm:hidden">New PDF</span>
-              </button>
-            )}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {outputMode !== 'cv_form' &&
+              (hasOutput ||
+                status === 'ready' ||
+                status === 'error' ||
+                status === 'password_required') && (
+                <button
+                  type="button"
+                  onClick={resetState}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">New PDF</span>
+                </button>
+              )}
             {isModal && onClose && (
               <button
                 type="button"
@@ -2131,10 +2210,74 @@ export function PdfTextExtractorPanel({
           </div>
         </div>
 
-        {/* Main Body */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
-          {/* Idle Upload Dropzone */}
-          {status === 'idle' && (
+        {/* Main Body with Left-Side Forms Menu */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-slate-50 lg:flex-row dark:bg-slate-950">
+          <PdfFormsSidebar
+            activeMode={outputMode}
+            onSelectMode={(mode) => setOutputMode(mode)}
+            collapsed={sidebarCollapsed}
+            onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+            mobileDrawerOpen={mobileFormsDrawerOpen}
+            onOpenMobileDrawer={() => setMobileFormsDrawerOpen(true)}
+            onCloseMobileDrawer={() => setMobileFormsDrawerOpen(false)}
+            cvMatchedCount={cvMatchedKeys.size}
+            cvTotalFields={FIXED_CV_FIELDS.length}
+            extractedPageCount={extractedPages.length}
+            tableRowCount={tableRows.length}
+            fileName={fileName}
+            totalPages={totalPages}
+          />
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Always-Ready Fixed Pre-Built CV Form View (when active and not unlocking password) */}
+          {outputMode === 'cv_form' && status !== 'password_required' && (
+            <PdfFixedCvFormView
+              cvData={cvData}
+              matchedKeys={cvMatchedKeys}
+              onChangeField={(key, value) => {
+                setCvDirty(true);
+                setCvData((prev) => ({ ...prev, [key]: value }));
+              }}
+              onClearForm={handleClearCvForm}
+              onSaveToEmployee={onSaveCvToEmployee}
+              onNavigateToOurEmployee={onNavigateToOurEmployee}
+              fileName={fileName}
+              fileSize={fileSize}
+              totalPages={totalPages}
+              extractionMode={extractionMode}
+              onChangeExtractionMode={setExtractionMode}
+              ocrLanguage={ocrLanguage}
+              onChangeOcrLanguage={setOcrLanguage}
+              ocrLanguageOptions={OCR_LANGUAGE_OPTIONS}
+              onSelectCvFile={(file) => void handleFile(file, true)}
+              onReMapFromPdf={rebuildCvFromPdf}
+              onTestOcrPage1={handleTestOcrPage1}
+              hasExtractedText={hasOutput}
+              isProcessing={status === 'inspecting' || status === 'extracting'}
+              isPaused={isPaused}
+              progressPct={progressPct}
+              processedCount={processedCount}
+              selectedCount={selectedCount}
+              stageLabel={status === 'inspecting' ? 'Inspecting CV PDF...' : stageLabel}
+              ocrSubProgress={ocrSubProgress}
+              engineDiagnostic={engineDiagnostic}
+              engineDiagnosticKind={engineDiagnosticKind}
+              errorMessage={status === 'error' ? errorMessage : ''}
+              onTogglePause={handleTogglePause}
+              onCancelExtraction={handleCancelExtraction}
+              statsSummary={{
+                textLayer: stats.textLayer,
+                ocr: stats.ocr,
+                renderFailed: stats.renderFailed,
+                ocrFailed: stats.ocrFailed,
+                ocrBlank: stats.ocrBlank,
+              }}
+              thumbnails={cvThumbnails}
+            />
+          )}
+
+          {/* Idle Upload Dropzone (Extract Text / Create Table tabs) */}
+          {outputMode !== 'cv_form' && status === 'idle' && (
             <div className="flex flex-1 items-center justify-center p-4 sm:p-8">
               <div
                 onDragOver={(e) => {
@@ -2153,10 +2296,11 @@ export function PdfTextExtractorPanel({
                   <Upload className="h-7 w-7" />
                 </div>
                 <h3 className="mt-4 font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                  Upload a Normal or Scanned PDF
+                  Upload a Normal or Scanned PDF for{' '}
+                  {outputMode === 'create_table' ? 'Table Parsing' : 'Text Extraction'}
                 </h3>
                 <p className="mt-1.5 max-w-lg text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                  Embedded text layers are extracted immediately via PDF.js. When a page is scanned or below the text threshold, it is rendered at 2.25× scale with grayscale/contrast normalization and processed through a local Tesseract WebAssembly OCR worker with real diagnostics.
+                  Embedded text layers are extracted immediately via PDF.js. Scanned pages are rendered at 2.25× with grayscale/contrast normalization and processed through a local Tesseract WebAssembly OCR worker with thumbnails and real diagnostics.
                 </p>
 
                 <input
@@ -2167,45 +2311,65 @@ export function PdfTextExtractorPanel({
                   className="hidden"
                 />
 
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="mt-6 inline-flex items-center gap-2 rounded-xl bg-[#0F172A] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-                >
-                  <Upload className="h-4 w-4" />
-                  Select PDF File
-                </button>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#0F172A] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Select PDF File
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOutputMode('cv_form')}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <ClipboardList className="h-4 w-4" />
+                    Back to Fixed CV Form
+                  </button>
+                </div>
 
                 <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
                   Or drag and drop a <span className="font-semibold">.pdf</span> file anywhere in this box
                 </p>
 
-                <div className="mt-6 grid w-full grid-cols-1 gap-2.5 border-t border-slate-100 pt-5 text-left text-[11px] text-slate-600 sm:grid-cols-3 dark:border-slate-800 dark:text-slate-400">
-                  <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
+                <div className="mt-6 grid w-full grid-cols-1 gap-2.5 border-t border-slate-100 pt-5 text-left text-[11px] text-slate-600 sm:grid-cols-2 dark:border-slate-800 dark:text-slate-400">
+                  <button
+                    type="button"
+                    onClick={() => setOutputMode('extract_text')}
+                    className={`rounded-xl border p-3 text-left transition-colors ${
+                      outputMode === 'extract_text'
+                        ? 'border-[#0F172A] bg-[#0F172A]/5 dark:border-indigo-500 dark:bg-indigo-950/40'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60'
+                    }`}
+                  >
                     <p className="font-bold text-slate-900 dark:text-slate-100">Extract Text</p>
                     <p className="mt-0.5">
                       Full text &amp; scanned OCR viewer with thumbnails, Copy All, .txt export, and white printouts.
                     </p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Create Table</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOutputMode('create_table')}
+                    className={`rounded-xl border p-3 text-left transition-colors ${
+                      outputMode === 'create_table'
+                        ? 'border-[#0F172A] bg-[#0F172A]/5 dark:border-indigo-500 dark:bg-indigo-950/40'
+                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/60'
+                    }`}
+                  >
+                    <p className="font-bold text-slate-900 dark:text-slate-100">Table Builder</p>
                     <p className="mt-0.5">
                       Auto-parses PDF data into editable rows &amp; columns with search, CSV/Excel (.xlsx) export, and Print.
                     </p>
-                  </div>
-                  <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
-                    <p className="font-bold text-slate-900 dark:text-slate-100">Auto-Fill Form</p>
-                    <p className="mt-0.5">
-                      Detects Name, Email, Phone, CNIC, Education, Skills, Dates &amp; Amounts and fills them automatically.
-                    </p>
-                  </div>
+                  </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* Inspecting PDF */}
-          {status === 'inspecting' && (
+          {/* Inspecting PDF (Extract Text / Create Table tabs) */}
+          {outputMode !== 'cv_form' && status === 'inspecting' && (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
               <Loader2 className="h-8 w-8 animate-spin text-indigo-600 dark:text-indigo-400" />
               <p className="mt-3 text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -2215,8 +2379,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Pre-Extraction Setup Screen */}
-          {status === 'ready' && (
+          {/* Pre-Extraction Setup Screen (Extract Text / Create Table tabs) */}
+          {outputMode !== 'cv_form' && status === 'ready' && (
             <div className="flex flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6">
               <div className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-7 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
@@ -2239,15 +2403,15 @@ export function PdfTextExtractorPanel({
                   </div>
                 </div>
 
-                {/* Step 1: Pre-Generation Output Mode Picker */}
+                {/* Step 1: Pre-Upload Choice Buttons (Extract Text / Create Table) */}
                 <div className="mt-5">
                   <label className="block text-xs font-bold uppercase tracking-wide text-[#0F172A] dark:text-slate-100">
-                    1. What output would you like to generate?
+                    1. Choose PDF Output Mode
                   </label>
                   <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    Select an output before processing. You can freely switch between all three outputs later without re-uploading.
+                    Pick raw text or table view — or switch back to the fixed CV Form anytime without re-uploading.
                   </p>
-                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {(
                       [
                         {
@@ -2258,15 +2422,9 @@ export function PdfTextExtractorPanel({
                         },
                         {
                           value: 'create_table' as const,
-                          title: 'Create Table',
+                          title: 'Table Builder',
                           desc: 'Automatically parses text into editable columns & rows with search, CSV/Excel (.xlsx), and Print.',
                           Icon: Table2,
-                        },
-                        {
-                          value: 'auto_fill_form' as const,
-                          title: 'Auto-Fill Form',
-                          desc: 'Detects Name, Email, Phone, CNIC, Education, Experience, Skills, Dates & Amounts and fills them automatically.',
-                          Icon: ClipboardList,
                         },
                       ]
                     ).map((opt) => {
@@ -2466,17 +2624,11 @@ export function PdfTextExtractorPanel({
                     >
                       {outputMode === 'create_table' ? (
                         <Table2 className="h-4 w-4" />
-                      ) : outputMode === 'auto_fill_form' ? (
-                        <ClipboardList className="h-4 w-4" />
                       ) : (
                         <ScanText className="h-4 w-4" />
                       )}
-                      {outputMode === 'create_table'
-                        ? 'Generate Table'
-                        : outputMode === 'auto_fill_form'
-                          ? 'Generate & Auto-Fill Form'
-                          : 'Extract Text'}{' '}
-                      ({selection.pages.length}{' '}
+                      {outputMode === 'create_table' ? 'Generate Table' : 'Extract Text'} (
+                      {selection.pages.length}{' '}
                       {selection.pages.length === 1 ? 'Page' : 'Pages'})
                     </button>
                   </div>
@@ -2541,8 +2693,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Error State */}
-          {status === 'error' && (
+          {/* Error State (Extract Text / Create Table tabs) */}
+          {outputMode !== 'cv_form' && status === 'error' && (
             <div className="flex flex-1 items-center justify-center p-4 sm:p-8">
               <div className="w-full max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center dark:border-rose-900/70 dark:bg-slate-900">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
@@ -2571,8 +2723,8 @@ export function PdfTextExtractorPanel({
             </div>
           )}
 
-          {/* Extracting / Done / Cancelled View */}
-          {(status === 'extracting' || hasOutput) && (
+          {/* Extracting / Done / Cancelled View (Extract Text / Create Table tabs) */}
+          {outputMode !== 'cv_form' && (status === 'extracting' || hasOutput) && (
             <>
               <div className="shrink-0 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 dark:border-slate-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2838,46 +2990,6 @@ export function PdfTextExtractorPanel({
                   </div>
                 </div>
 
-                {/* 3-Mode Output Switcher (switch without re-uploading) */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                  <span className="mr-1 text-[10.5px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Output:
-                  </span>
-                  {(
-                    [
-                      { id: 'extract_text' as const, label: 'Extract Text', Icon: FileText },
-                      {
-                        id: 'create_table' as const,
-                        label: `Create Table${tableRows.length > 0 ? ` (${tableRows.length})` : ''}`,
-                        Icon: Table2,
-                      },
-                      {
-                        id: 'auto_fill_form' as const,
-                        label: `Auto-Fill Form${formFields.length > 0 ? ` (${formFields.length})` : ''}`,
-                        Icon: ClipboardList,
-                      },
-                    ]
-                  ).map((tab) => {
-                    const active = outputMode === tab.id;
-                    const Icon = tab.Icon;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        onClick={() => setOutputMode(tab.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                          active
-                            ? 'border-[#0F172A] bg-[#0F172A] text-white dark:border-indigo-500 dark:bg-indigo-600'
-                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-                        }`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        <span>{tab.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
                 {/* Live OCR Diagnostic Line */}
                 {engineDiagnostic && (
                   <div
@@ -2952,18 +3064,6 @@ export function PdfTextExtractorPanel({
                     setTableDirty(true);
                   }}
                   onResetFromPdf={rebuildTableFromPdf}
-                  isExtracting={status === 'extracting'}
-                />
-              ) : outputMode === 'auto_fill_form' ? (
-                <PdfAutoFillFormView
-                  fileName={fileName}
-                  totalPages={extractedPages.length || totalPages}
-                  fields={formFields}
-                  onChangeFields={(nextFields) => {
-                    setFormFields(nextFields);
-                    setFormDirty(true);
-                  }}
-                  onResetFromPdf={rebuildFormFromPdf}
                   isExtracting={status === 'extracting'}
                 />
               ) : (
@@ -3288,6 +3388,7 @@ export function PdfTextExtractorPanel({
               )}
             </>
           )}
+          </div>
         </div>
       </div>
 

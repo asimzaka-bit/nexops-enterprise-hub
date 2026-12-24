@@ -1,32 +1,40 @@
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Columns3,
-  Copy,
   Download,
   FileJson,
   FileSpreadsheet,
+  FileText,
+  FlaskConical,
+  Loader2,
+  Pause,
+  Play,
   Plus,
   Printer,
   RotateCcw,
   Search,
+  StopCircle,
   Trash2,
+  Upload,
+  UserPlus,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  exportFormToCsv,
-  exportFormToJson,
+  exportFixedCvToCsv,
+  exportFixedCvToJson,
   exportTableToCsv,
   exportTableToExcel,
-  FORM_CATEGORY_ORDER,
-  type FormFieldCategory,
-  type ParsedFormField,
+  FIXED_CV_FIELDS,
+  type FixedCvFormData,
   type ParsedPdfTable,
 } from '../utils/pdfStructureParser';
-import { copyTextToClipboard } from '../utils/storage';
+import { formatStorageSize } from '../utils/storage';
 
 const TABLE_ROWS_PER_PAGE = 50;
 
@@ -68,40 +76,7 @@ function useDedicatedPdfPrint(targetId: string) {
   return { printing, triggerPrint };
 }
 
-function getSourceBadge(source: ParsedFormField['source']): { label: string; className: string } {
-  switch (source) {
-    case 'acroform':
-      return {
-        label: 'PDF Form',
-        className:
-          'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300',
-      };
-    case 'key_value':
-      return {
-        label: 'Key-Value',
-        className:
-          'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300',
-      };
-    case 'pattern':
-      return {
-        label: 'Detected',
-        className:
-          'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300',
-      };
-    case 'section':
-      return {
-        label: 'Section',
-        className:
-          'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300',
-      };
-    case 'manual':
-      return {
-        label: 'Added',
-        className:
-          'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
-      };
-  }
-}
+
 
 // ============================================================================
 // CREATE TABLE VIEW
@@ -507,397 +482,565 @@ export function PdfTableOutputView({
 }
 
 // ============================================================================
-// AUTO-FILL FORM VIEW
+// PRE-BUILT FIXED CV FORM VIEW (WITH UPLOAD CV (PDF) ON TOP)
 // ============================================================================
 
-interface PdfAutoFillFormViewProps {
-  fileName: string;
-  totalPages: number;
-  fields: ParsedFormField[];
-  onChangeFields: (nextFields: ParsedFormField[]) => void;
-  onResetFromPdf: () => void;
-  isExtracting: boolean;
+export interface CvExtractionThumbnail {
+  pageNumber: number;
+  url: string;
+  statusLabel: string;
+  renderMethod?: string;
 }
 
-export function PdfAutoFillFormView({
+export interface PdfFixedCvFormViewProps {
+  cvData: FixedCvFormData;
+  matchedKeys: Set<keyof FixedCvFormData>;
+  onChangeField: (key: keyof FixedCvFormData, value: string) => void;
+  onClearForm: () => void;
+  onSaveToEmployee?: (data: FixedCvFormData) => { employeeId: string; name: string } | null;
+  onNavigateToOurEmployee?: () => void;
+  // Upload & OCR integration at top of form
+  fileName: string;
+  fileSize: number;
+  totalPages: number;
+  extractionMode: 'auto' | 'force_ocr' | 'text_only';
+  onChangeExtractionMode: (mode: 'auto' | 'force_ocr' | 'text_only') => void;
+  ocrLanguage: string;
+  onChangeOcrLanguage: (lang: string) => void;
+  ocrLanguageOptions: ReadonlyArray<{ code: string; label: string }>;
+  onSelectCvFile: (file: File) => void;
+  onReMapFromPdf: () => void;
+  onTestOcrPage1: () => void;
+  hasExtractedText: boolean;
+  isProcessing: boolean;
+  isPaused: boolean;
+  progressPct: number;
+  processedCount: number;
+  selectedCount: number;
+  stageLabel: string;
+  ocrSubProgress: number | null;
+  engineDiagnostic: string;
+  engineDiagnosticKind: 'info' | 'ok' | 'error';
+  errorMessage: string;
+  onTogglePause: () => void;
+  onCancelExtraction: () => void;
+  statsSummary: {
+    textLayer: number;
+    ocr: number;
+    renderFailed: number;
+    ocrFailed: number;
+    ocrBlank: number;
+  };
+  thumbnails: CvExtractionThumbnail[];
+}
+
+export function PdfFixedCvFormView({
+  cvData,
+  matchedKeys,
+  onChangeField,
+  onClearForm,
+  onSaveToEmployee,
+  onNavigateToOurEmployee,
   fileName,
+  fileSize,
   totalPages,
-  fields,
-  onChangeFields,
-  onResetFromPdf,
-  isExtracting,
-}: PdfAutoFillFormViewProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<'all' | FormFieldCategory>('all');
-  const [copiedJson, setCopiedJson] = useState(false);
-  const [copiedFieldId, setCopiedFieldId] = useState<string | null>(null);
-  const [newFieldLabel, setNewFieldLabel] = useState('');
-  const [newFieldCategory, setNewFieldCategory] = useState<FormFieldCategory>('Additional Fields');
-  const [showAddField, setShowAddField] = useState(false);
+  extractionMode,
+  onChangeExtractionMode,
+  ocrLanguage,
+  onChangeOcrLanguage,
+  ocrLanguageOptions,
+  onSelectCvFile,
+  onReMapFromPdf,
+  onTestOcrPage1,
+  hasExtractedText,
+  isProcessing,
+  isPaused,
+  progressPct,
+  processedCount,
+  selectedCount,
+  stageLabel,
+  ocrSubProgress,
+  engineDiagnostic,
+  engineDiagnosticKind,
+  errorMessage,
+  onTogglePause,
+  onCancelExtraction,
+  statsSummary,
+  thumbnails,
+}: PdfFixedCvFormViewProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+    employeeId?: string;
+  } | null>(null);
   const { printing, triggerPrint } = useDedicatedPdfPrint('pdf-extracted-text');
 
-  const trimmed = searchQuery.trim().toLowerCase();
-
-  const availableCategories = useMemo(() => {
-    const present = new Set<FormFieldCategory>();
-    for (const f of fields) present.add(f.category);
-    return FORM_CATEGORY_ORDER.filter((c) => present.has(c));
-  }, [fields]);
-
-  const filteredFields = useMemo(() => {
-    return fields.filter((f) => {
-      if (selectedCategory !== 'all' && f.category !== selectedCategory) return false;
-      if (!trimmed) return true;
-      return (
-        f.label.toLowerCase().includes(trimmed) ||
-        f.value.toLowerCase().includes(trimmed) ||
-        f.category.toLowerCase().includes(trimmed)
-      );
-    });
-  }, [fields, selectedCategory, trimmed]);
-
-  const groupedFields = useMemo(() => {
-    const groups: Array<{ category: FormFieldCategory; items: ParsedFormField[] }> = [];
-    for (const category of FORM_CATEGORY_ORDER) {
-      const items = filteredFields.filter((f) => f.category === category);
-      if (items.length > 0) groups.push({ category, items });
-    }
-    return groups;
-  }, [filteredFields]);
-
   const filledCount = useMemo(
-    () => fields.filter((f) => f.value.trim().length > 0).length,
-    [fields],
-  );
-  const acroCount = useMemo(
-    () => fields.filter((f) => f.source === 'acroform').length,
-    [fields],
+    () => FIXED_CV_FIELDS.filter((f) => cvData[f.key].trim().length > 0).length,
+    [cvData],
   );
 
-  const handleFieldValueChange = (id: string, value: string) => {
-    onChangeFields(fields.map((f) => (f.id === id ? { ...f, value } : f)));
+  const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      setSaveFeedback(null);
+      onSelectCvFile(file);
+    }
+    e.target.value = '';
   };
 
-  const handleFieldLabelChange = (id: string, label: string) => {
-    onChangeFields(fields.map((f) => (f.id === id ? { ...f, label } : f)));
-  };
-
-  const handleDeleteField = (id: string) => {
-    onChangeFields(fields.filter((f) => f.id !== id));
-  };
-
-  const handleCopyField = async (field: ParsedFormField) => {
-    const ok = await copyTextToClipboard(field.value);
-    if (ok) {
-      setCopiedFieldId(field.id);
-      window.setTimeout(() => setCopiedFieldId(null), 1500);
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      setSaveFeedback(null);
+      onSelectCvFile(file);
     }
   };
 
-  const handleCopyJson = async () => {
-    const map: Record<string, string> = {};
-    for (const f of fields) map[f.label] = f.value;
-    const ok = await copyTextToClipboard(JSON.stringify(map, null, 2));
-    if (ok) {
-      setCopiedJson(true);
-      window.setTimeout(() => setCopiedJson(false), 1800);
-    }
+  const handleClearClick = () => {
+    setSaveFeedback(null);
+    onClearForm();
   };
 
-  const handleAddCustomField = () => {
-    const cleanLabel = newFieldLabel.trim() || 'Custom Field';
-    const key = cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'custom_field';
-    const newField: ParsedFormField = {
-      id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      key,
-      label: cleanLabel,
-      value: '',
-      category: newFieldCategory,
-      inputType: 'text',
-      source: 'manual',
-      confidence: 'custom',
-    };
-    onChangeFields([...fields, newField]);
-    setNewFieldLabel('');
-    setShowAddField(false);
-    setSelectedCategory('all');
+  const handleSaveClick = () => {
+    const name = cvData.fullName.trim();
+    if (!name) {
+      setSaveFeedback({
+        kind: 'error',
+        message: 'Please enter or upload a Full Name before saving to Our Employee.',
+      });
+      return;
+    }
+
+    if (!onSaveToEmployee) {
+      setSaveFeedback({
+        kind: 'error',
+        message: 'Direct employee directory saving is unavailable in this modal view.',
+      });
+      return;
+    }
+
+    const saved = onSaveToEmployee(cvData);
+    if (saved) {
+      setSaveFeedback({
+        kind: 'success',
+        message: `Saved "${saved.name}" to Our Employee (${saved.employeeId}).`,
+        employeeId: saved.employeeId,
+      });
+    } else {
+      setSaveFeedback({
+        kind: 'error',
+        message: 'Could not save this record. Please check Full Name and Email format.',
+      });
+    }
   };
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Toolbar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-4 py-2.5 sm:px-6 dark:border-slate-800 dark:bg-slate-900/70">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-60">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search form fields..."
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-7 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-              {searchQuery && (
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="mx-auto max-w-4xl space-y-4">
+          {/* TOP UPLOAD CV (PDF) BAR */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`rounded-2xl border-2 border-dashed p-4 transition-colors sm:p-5 ${
+              isDragging
+                ? 'border-indigo-500 bg-indigo-50/70 dark:border-indigo-400 dark:bg-indigo-950/30'
+                : 'border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={handleInputChange}
+              className="hidden"
+            />
+
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F172A]/10 text-[#0F172A] dark:bg-indigo-500/20 dark:text-indigo-300">
+                  <Upload className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
+                    Upload CV (PDF)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-400">
+                    {fileName ? (
+                      <>
+                        Loaded: <strong className="text-slate-900 dark:text-slate-100">{fileName}</strong>
+                        {totalPages > 0 ? ` (${totalPages} ${totalPages === 1 ? 'page' : 'pages'})` : ''}
+                        {fileSize > 0 ? ` · ${formatStorageSize(fileSize)}` : ''}
+                      </>
+                    ) : (
+                      'Drop a normal or scanned CV PDF here to extract text/OCR and populate the fixed fields below.'
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <select
+                  value={extractionMode}
+                  onChange={(e) =>
+                    onChangeExtractionMode(e.target.value as 'auto' | 'force_ocr' | 'text_only')
+                  }
+                  aria-label="CV PDF extraction mode"
+                  disabled={isProcessing}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-[11px] font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                >
+                  <option value="auto">Auto (Text + OCR)</option>
+                  <option value="force_ocr">Force OCR</option>
+                  <option value="text_only">Text Only</option>
+                </select>
+
+                {extractionMode !== 'text_only' && (
+                  <select
+                    value={ocrLanguage}
+                    onChange={(e) => onChangeOcrLanguage(e.target.value)}
+                    aria-label="OCR language"
+                    disabled={isProcessing}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-[11px] font-semibold text-slate-800 focus:border-indigo-500 focus:outline-none disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                  >
+                    {ocrLanguageOptions.map((opt) => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Clear form search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  disabled={isProcessing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{fileName ? 'Upload New CV' : 'Upload CV (PDF)'}</span>
                 </button>
-              )}
+              </div>
             </div>
 
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value as 'all' | FormFieldCategory)}
-              aria-label="Filter form category"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <option value="all">All Categories ({fields.length})</option>
-              {availableCategories.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat} ({fields.filter((f) => f.category === cat).length})
-                </option>
-              ))}
-            </select>
-
-            <span className="tabular-nums text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              {filledCount} / {fields.length} auto-filled
-            </span>
-            {acroCount > 0 && (
-              <span className="tabular-nums text-[11px] text-slate-600 dark:text-slate-400">
-                ({acroCount} native PDF form field{acroCount === 1 ? '' : 's'})
-              </span>
+            {/* Progress Bar while Extracting / Running OCR */}
+            {isProcessing && (
+              <div className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1.5">
+                    {isPaused ? (
+                      <Pause className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                    ) : (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+                    )}
+                    <span>
+                      {stageLabel || 'Reading CV PDF...'}
+                      {ocrSubProgress !== null && !isPaused ? ` (${ocrSubProgress}%)` : ''}
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums">
+                      {processedCount} / {selectedCount} ({progressPct}%)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onTogglePause}
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10.5px] font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                      {isPaused ? 'Resume' : 'Pause'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCancelExtraction}
+                      className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                    >
+                      <StopCircle className="h-3 w-3" />
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                  <div
+                    className={`h-full w-full origin-left rounded-full transition-transform duration-150 ease-out ${
+                      isPaused
+                        ? 'bg-amber-500 dark:bg-amber-400'
+                        : 'bg-indigo-600 dark:bg-indigo-500'
+                    }`}
+                    style={{ transform: `scaleX(${Math.max(0.02, progressPct / 100)})` }}
+                  />
+                </div>
+              </div>
             )}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowAddField((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Add Field
-            </button>
-            <button
-              type="button"
-              onClick={onResetFromPdf}
-              disabled={isExtracting}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Re-Auto-Fill</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleCopyJson()}
-              disabled={fields.length === 0}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              {copiedJson ? (
-                <>
-                  <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Copied!
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy JSON
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => exportFormToJson(fileName, fields)}
-              disabled={fields.length === 0}
-              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
-            >
-              <FileJson className="h-3.5 w-3.5" />
-              JSON
-            </button>
-            <button
-              type="button"
-              onClick={() => exportFormToCsv(fileName, fields)}
-              disabled={fields.length === 0}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Download className="h-3.5 w-3.5" />
-              CSV
-            </button>
-            <button
-              type="button"
-              onClick={triggerPrint}
-              disabled={fields.length === 0 || printing}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              Print Form
-            </button>
-          </div>
-        </div>
+            {/* Extraction Error */}
+            {errorMessage && !isProcessing && (
+              <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-800 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
 
-        {/* Optional Add Custom Field Row */}
-        {showAddField && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200 bg-indigo-50/60 px-4 py-2.5 sm:px-6 dark:border-slate-800 dark:bg-indigo-950/30">
-            <input
-              type="text"
-              value={newFieldLabel}
-              onChange={(e) => setNewFieldLabel(e.target.value)}
-              placeholder="New field label (e.g., Passport Number, Department)"
-              className="min-w-[200px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-            <select
-              value={newFieldCategory}
-              onChange={(e) => setNewFieldCategory(e.target.value as FormFieldCategory)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              {FORM_CATEGORY_ORDER.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={handleAddCustomField}
-              className="rounded-lg bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-            >
-              Insert Field
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAddField(false)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              Cancel
-            </button>
-          </div>
-        )}
-
-        {/* Categorized Auto-Filled Form Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
-          {fields.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-              <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                {isExtracting
-                  ? 'Detecting and auto-filling form fields as pages extract...'
-                  : 'No form fields detected yet'}
-              </p>
-              <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Click <strong>Add Field</strong> to create fields manually, or switch to <strong>Extract Text</strong> to inspect OCR output for scanned pages.
-              </p>
-            </div>
-          ) : groupedFields.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-              <Search className="h-6 w-6 text-slate-400" />
-              <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                No fields match your filter
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setSelectedCategory('all');
-                }}
-                className="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              >
-                Show All Fields
-              </button>
-            </div>
-          ) : (
-            <div className="mx-auto max-w-5xl space-y-5">
-              {groupedFields.map(({ category, items }) => (
-                <section
-                  key={category}
-                  className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 sm:px-5 dark:border-slate-800 dark:bg-slate-800/60">
-                    <h3 className="text-xs font-bold uppercase tracking-wide text-[#0F172A] dark:text-slate-100">
-                      {category}
-                    </h3>
-                    <span className="tabular-nums text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      {items.length} field{items.length === 1 ? '' : 's'}
+            {/* Post-Upload Status & Diagnostics + Thumbnails */}
+            {!isProcessing && (hasExtractedText || thumbnails.length > 0 || engineDiagnostic) && (
+              <div className="mt-3 space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {statsSummary.textLayer > 0 && (
+                      <span className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                        Text Layer ({statsSummary.textLayer})
+                      </span>
+                    )}
+                    {statsSummary.ocr > 0 && (
+                      <span className="rounded-md border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300">
+                        OCR ({statsSummary.ocr})
+                      </span>
+                    )}
+                    {statsSummary.renderFailed > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-orange-300 bg-orange-50 px-2 py-0.5 font-semibold text-orange-800 dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-300">
+                        <AlertTriangle className="h-3 w-3" />
+                        Render Failed / Blank Canvas ({statsSummary.renderFailed})
+                      </span>
+                    )}
+                    {statsSummary.ocrFailed > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-rose-50 px-2 py-0.5 font-semibold text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300">
+                        <AlertTriangle className="h-3 w-3" />
+                        OCR Failed ({statsSummary.ocrFailed})
+                      </span>
+                    )}
+                    {statsSummary.ocrBlank > 0 && (
+                      <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        Blank After OCR ({statsSummary.ocrBlank})
+                      </span>
+                    )}
+                    <span className="tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                      · {filledCount} / {FIXED_CV_FIELDS.length} fields filled
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
-                    {items.map((field) => {
-                      const badge = getSourceBadge(field.source);
-                      const isWide = field.inputType === 'textarea' || field.value.length > 75;
-                      return (
-                        <div
-                          key={field.id}
-                          className={`rounded-xl border border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-950/50 ${
-                            isWide ? 'sm:col-span-2' : ''
-                          }`}
+                  {fileName && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={onTestOcrPage1}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10.5px] font-semibold text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-200"
+                      >
+                        <FlaskConical className="h-3 w-3" />
+                        Test OCR p.1
+                      </button>
+                      {hasExtractedText && (
+                        <button
+                          type="button"
+                          onClick={onReMapFromPdf}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
-                          <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <input
-                              type="text"
-                              value={field.label}
-                              onChange={(e) => handleFieldLabelChange(field.id, e.target.value)}
-                              aria-label="Field label"
-                              className="min-w-0 flex-1 rounded border border-transparent bg-transparent px-1 py-0.5 text-[11px] font-bold text-[#0F172A] focus:border-indigo-400 focus:bg-white focus:outline-none dark:text-slate-100 dark:focus:bg-slate-900"
-                            />
-                            <div className="flex shrink-0 items-center gap-1">
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-[9.5px] font-bold ${badge.className}`}
-                              >
-                                {badge.label}
-                                {field.pageNumber ? ` · p.${field.pageNumber}` : ''}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyField(field)}
-                                title="Copy value"
-                                className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                              >
-                                {copiedFieldId === field.id ? (
-                                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteField(field.id)}
-                                title="Remove field"
-                                className="rounded p-1 text-slate-400 hover:bg-rose-100 hover:text-rose-700 dark:hover:bg-rose-950/60 dark:hover:text-rose-300"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-                          </div>
+                          <RotateCcw className="h-3 w-3" />
+                          Re-map CV
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
 
-                          {isWide ? (
-                            <textarea
-                              rows={Math.min(7, Math.max(2, field.value.split('\n').length + 1))}
-                              value={field.value}
-                              onChange={(e) => handleFieldValueChange(field.id, e.target.value)}
-                              aria-label={field.label}
-                              className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                            />
-                          ) : (
-                            <input
-                              type={field.inputType === 'email' || field.inputType === 'tel' ? field.inputType : 'text'}
-                              value={field.value}
-                              onChange={(e) => handleFieldValueChange(field.id, e.target.value)}
-                              aria-label={field.label}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
+                {engineDiagnostic && (
+                  <div
+                    className={`flex items-start gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
+                      engineDiagnosticKind === 'error'
+                        ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-200'
+                        : engineDiagnosticKind === 'ok'
+                          ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300'
+                    }`}
+                  >
+                    {engineDiagnosticKind === 'error' ? (
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : engineDiagnosticKind === 'ok' ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span className="break-words">{engineDiagnostic}</span>
                   </div>
-                </section>
-              ))}
+                )}
+
+                {thumbnails.length > 0 && (
+                  <div className="flex flex-wrap items-start gap-2.5 pt-1">
+                    {thumbnails.slice(0, 4).map((thumb) => (
+                      <div key={`cv-thumb-${thumb.pageNumber}`} className="w-16 shrink-0">
+                        <img
+                          src={thumb.url}
+                          alt={`Rendered preview of CV page ${thumb.pageNumber}`}
+                          className="h-auto w-16 rounded border border-slate-300 bg-white object-contain shadow-xs dark:border-slate-700"
+                        />
+                        <p className="mt-0.5 truncate text-center text-[9.5px] text-slate-500 dark:text-slate-400">
+                          p.{thumb.pageNumber} · {thumb.renderMethod || thumb.statusLabel}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Save Confirmation / Validation Banner */}
+          {saveFeedback && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                saveFeedback.kind === 'success'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                  : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                {saveFeedback.kind === 'success' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                )}
+                {saveFeedback.message}
+              </span>
+              {saveFeedback.kind === 'success' && onNavigateToOurEmployee && (
+                <button
+                  type="button"
+                  onClick={onNavigateToOurEmployee}
+                  className="rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-100"
+                >
+                  Open Our Employee
+                </button>
+              )}
             </div>
           )}
+
+          {/* FIXED PRE-BUILT 9-FIELD CV FORM CARD */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3 dark:border-slate-800 dark:bg-slate-800/60">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
+                  Candidate CV Details
+                </h3>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Standard pre-built CV form — matching PDF values populate automatically; review or edit any field below.
+                </p>
+              </div>
+              <span className="tabular-nums rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                {filledCount} / {FIXED_CV_FIELDS.length} fields filled
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+              {FIXED_CV_FIELDS.map((field) => {
+                const value = cvData[field.key];
+                const isMatched = matchedKeys.has(field.key) && value.trim().length > 0;
+                return (
+                  <div
+                    key={field.key}
+                    className={field.fullWidth ? 'sm:col-span-2' : ''}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label
+                        htmlFor={`cv-fixed-${field.key}`}
+                        className="text-xs font-bold text-[#0F172A] dark:text-slate-100"
+                      >
+                        {field.label}
+                        {field.key === 'fullName' && (
+                          <span className="ml-0.5 text-rose-600 dark:text-rose-400">*</span>
+                        )}
+                      </label>
+                      {isMatched && (
+                        <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                          <Check className="h-2.5 w-2.5" />
+                          Mapped from CV
+                        </span>
+                      )}
+                    </div>
+
+                    {field.type === 'textarea' ? (
+                      <textarea
+                        id={`cv-fixed-${field.key}`}
+                        rows={field.rows ?? 3}
+                        value={value}
+                        onChange={(e) => {
+                          setSaveFeedback(null);
+                          onChangeField(field.key, e.target.value);
+                        }}
+                        placeholder={field.placeholder}
+                        className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#0F172A] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 dark:focus:ring-indigo-500"
+                      />
+                    ) : (
+                      <input
+                        id={`cv-fixed-${field.key}`}
+                        type={field.type}
+                        value={value}
+                        onChange={(e) => {
+                          setSaveFeedback(null);
+                          onChangeField(field.key, e.target.value);
+                        }}
+                        placeholder={field.placeholder}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none focus:ring-1 focus:ring-[#0F172A] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 dark:focus:ring-indigo-500"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Bottom Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200 bg-slate-50 px-5 py-3.5 dark:border-slate-800 dark:bg-slate-800/60">
+              <button
+                type="button"
+                onClick={handleClearClick}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clear Form
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => exportFixedCvToJson(fileName, cvData)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <FileJson className="h-3.5 w-3.5" />
+                  Export JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportFixedCvToCsv(fileName, cvData)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerPrint}
+                  disabled={printing}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  Print Form
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveClick}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Save to Our Employee
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -910,48 +1053,38 @@ export function PdfAutoFillFormView({
                 <div className="flex items-start justify-between gap-4">
                   <div>
                     <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      NexOps Enterprise Hub · Auto-Filled Form
+                      NexOps Enterprise Hub · Candidate CV Record
                     </p>
                     <h1 className="mt-0.5 text-lg font-bold text-[#0F172A]">
-                      {fileName || 'Auto-Filled PDF Form'}
+                      {cvData.fullName.trim() || 'CV Form Record'}
                     </h1>
+                    {cvData.designation.trim() && (
+                      <p className="text-xs font-semibold text-slate-700">{cvData.designation}</p>
+                    )}
                   </div>
                   <div className="text-right text-[10px] text-slate-600">
                     <p>https://nexops-enterprise-hub.vercel.app</p>
                     <p>{new Date().toLocaleString()}</p>
+                    {fileName && <p>Source: {fileName}</p>}
                   </div>
                 </div>
-                <p className="mt-1.5 text-[11px] text-slate-700">
-                  Source Pages: <strong>{totalPages}</strong> · Auto-Filled Fields:{' '}
-                  <strong>{filledCount}</strong> of <strong>{fields.length}</strong>
-                </p>
               </header>
 
-              <div className="space-y-4">
-                {groupedFields.map(({ category, items }) => (
-                  <section key={`print-cat-${category}`} className="pdf-print-form-section">
-                    <h2 className="mb-2 border-b border-slate-300 pb-1 text-xs font-bold uppercase tracking-wide text-[#0F172A]">
-                      {category}
-                    </h2>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      {items.map((field) => {
-                        const isWide = field.inputType === 'textarea' || field.value.length > 75;
-                        return (
-                          <div
-                            key={`print-f-${field.id}`}
-                            className={`rounded border border-slate-300 p-2 ${isWide ? 'col-span-2' : ''}`}
-                          >
-                            <p className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
-                              {field.label}
-                            </p>
-                            <p className="mt-0.5 whitespace-pre-wrap break-words text-[11px] text-[#111827]">
-                              {field.value || '—'}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
+              <div className="grid grid-cols-2 gap-3 pdf-print-form-section">
+                {FIXED_CV_FIELDS.map((field) => (
+                  <div
+                    key={`print-cv-${field.key}`}
+                    className={`rounded border border-slate-300 p-2.5 ${
+                      field.fullWidth ? 'col-span-2' : ''
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-600">
+                      {field.label}
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-[#111827]">
+                      {cvData[field.key].trim() || '—'}
+                    </p>
+                  </div>
                 ))}
               </div>
             </div>
@@ -961,3 +1094,4 @@ export function PdfAutoFillFormView({
     </>
   );
 }
+

@@ -11829,7 +11829,63 @@ export default function App() {
                 )}
 
                 {activeSection === 'pdf_extractor' && (
-                  <PdfTextExtractorPanel variant="page" />
+                  <PdfTextExtractorPanel
+                    variant="page"
+                    userKey={currentUser.email || currentUser.id}
+                    onSaveCvToEmployee={(cv) => {
+                      const cleanName = cv.fullName.trim();
+                      if (!cleanName) return null;
+                      const slug = cleanName
+                        .toLowerCase()
+                        .replace(/[^a-z0-9]+/g, '.')
+                        .replace(/^\.+|\.+$/g, '') || 'candidate';
+                      const cleanEmail = cv.email.trim() || `${slug}@nexops-enterprise.local`;
+                      const seqNum = state.teamMembers.length + 1;
+                      const employeeId = `NX-CV-${String(seqNum).padStart(4, '0')}`;
+                      const member: TeamMember = {
+                        id: `cv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                        employeeId,
+                        name: cleanName,
+                        email: cleanEmail,
+                        role: 'Viewer',
+                        approvalStatus: 'approved',
+                        isSuperAdmin: false,
+                        approvedBy: currentUser.name,
+                        approvedAt: new Date().toISOString(),
+                        department: branding.departments[0] || 'Operations',
+                        title: cv.designation.trim() || 'Candidate',
+                        signOffTitle: cv.designation.trim() || 'Employee',
+                        active: true,
+                        lastActive: 'Just added from CV',
+                        lastActiveAt: new Date().toISOString(),
+                      };
+                      const summaryBits = [
+                        cv.phone.trim() ? `Phone: ${cv.phone.trim()}` : '',
+                        cv.cityLocation.trim() ? `Location: ${cv.cityLocation.trim()}` : '',
+                        cv.yearsOfExperience.trim() ? `Exp: ${cv.yearsOfExperience.trim()}` : '',
+                        cv.education.trim() ? `Education: ${cv.education.trim().replace(/\s+/g, ' ').slice(0, 120)}` : '',
+                        cv.skills.trim() ? `Skills: ${cv.skills.trim().replace(/\s+/g, ' ').slice(0, 120)}` : '',
+                      ].filter(Boolean);
+                      const auditEntry = createAuditEvent(
+                        'CV-EMPLOYEE-ADD',
+                        'Team Updated',
+                        `${currentUser.name} saved CV record for ${member.name} (${employeeId}, ${member.email})${summaryBits.length > 0 ? ` — ${summaryBits.join(' | ')}` : ''}.`,
+                        currentUser.role,
+                      );
+                      setState((prev) => ({
+                        ...prev,
+                        teamMembers: upsertTeamMemberStable(prev.teamMembers, member),
+                        globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+                      }));
+                      pushToast(
+                        `Saved to Our Employee (${employeeId})`,
+                        `${member.name} (${member.title}) has been added to Our Employee.`,
+                        'success',
+                      );
+                      return { employeeId, name: member.name };
+                    }}
+                    onNavigateToOurEmployee={() => handleSelectSection('dashboard')}
+                  />
                 )}
 
                 {activeSection === 'holiday_calendar' && (
