@@ -11825,7 +11825,6 @@ export default function App() {
                     onClearJumpDoc={() => setJumpVaultDocId(null)}
                     onRestoreRecycleItem={handleRestoreRecycleItem}
                     onPurgeRecycleItem={handlePurgeRecycleItem}
-                    onOpenPdfWorkspace={() => handleSelectSection('pdf_extractor')}
                     onSaveCvToEmployee={handleSaveCvToEmployee}
                     onNavigateToOurEmployee={() => handleSelectSection('dashboard')}
                   />

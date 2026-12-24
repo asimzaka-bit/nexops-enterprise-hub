@@ -112,7 +112,6 @@ interface DocumentVaultViewProps {
   onClearJumpDoc?: () => void;
   onRestoreRecycleItem?: (binId: string) => void;
   onPurgeRecycleItem?: (binId: string) => void;
-  onOpenPdfWorkspace?: () => void;
   onSaveCvToEmployee?: (data: FixedCvFormData) => { employeeId: string; name: string } | null;
   onNavigateToOurEmployee?: () => void;
 }
@@ -217,7 +216,6 @@ export function DocumentVaultView({
   onClearJumpDoc,
   onRestoreRecycleItem,
   onPurgeRecycleItem,
-  onOpenPdfWorkspace,
   onSaveCvToEmployee,
   onNavigateToOurEmployee,
 }: DocumentVaultViewProps) {
@@ -783,21 +781,6 @@ export function DocumentVaultView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenPdfWorkspace) {
-                onOpenPdfWorkspace();
-                return;
-              }
-              setPdfExtractorSource(null);
-              setPdfExtractorOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-          >
-            <FileText className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-            <span>Upload PDF / Forms Hub</span>
-          </button>
           {isSuperAdmin && vaultRecycleItems.length > 0 && (
             <button
               type="button"
