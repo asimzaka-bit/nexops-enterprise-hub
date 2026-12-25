@@ -76,6 +76,7 @@ async function startServer() {
   });
 
   // Server-side persisted Maintenance Mode state (file -> in-memory fallback -> env -> default)
+  // Semantics: enabled=true ("Active") allows all approved users; enabled=false ("Inactive") blocks non-administrators with ONLY "Please try again later."
   const MAINTENANCE_MESSAGE = 'Please try again later.';
   const maintenanceStateFile = path.resolve(__dirname, '.nexops-maintenance.json');
 
@@ -88,6 +89,13 @@ async function startServer() {
   }
 
   let inMemoryMaintenanceState: MaintenanceState | null = null;
+
+  const setMaintenanceNoStoreHeaders = (res: express.Response): void => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+  };
 
   const getConfiguredMaintenanceAdmins = (): Set<string> => {
     const admins = new Set<string>();
@@ -109,9 +117,6 @@ async function startServer() {
   };
 
   const readMaintenanceState = (): MaintenanceState => {
-    if (inMemoryMaintenanceState) {
-      return inMemoryMaintenanceState;
-    }
     try {
       if (fs.existsSync(maintenanceStateFile)) {
         const parsed = JSON.parse(
@@ -130,9 +135,21 @@ async function startServer() {
         }
       }
     } catch (err) {
-      console.error('[Maintenance Mode] Failed to read state file; falling back to env/default:', err);
+      console.error('[Maintenance Mode] Failed to read state file; falling back to memory/env/default:', err);
+    }
+    if (inMemoryMaintenanceState) {
+      return inMemoryMaintenanceState;
     }
     const envFlag = (process.env.MAINTENANCE_MODE ?? '').trim().toLowerCase();
+    if (envFlag === 'false' || envFlag === '0') {
+      return {
+        enabled: false,
+        updatedAt: null,
+        updatedBy: 'env',
+        source: 'env',
+        persisted: 'env',
+      };
+    }
     if (envFlag === 'true' || envFlag === '1') {
       return {
         enabled: true,
@@ -143,7 +160,7 @@ async function startServer() {
       };
     }
     return {
-      enabled: false,
+      enabled: true,
       updatedAt: null,
       updatedBy: null,
       source: 'default',
@@ -195,10 +212,13 @@ async function startServer() {
   };
 
   app.get('/api/maintenance/status', (_req, res) => {
+    setMaintenanceNoStoreHeaders(res);
     const state = readMaintenanceState();
+    const blocked = !state.enabled;
     res.json({
       enabled: state.enabled,
-      message: state.enabled ? MAINTENANCE_MESSAGE : null,
+      blocked,
+      message: blocked ? MAINTENANCE_MESSAGE : null,
       updatedAt: state.updatedAt,
       updatedBy: state.updatedBy,
       source: state.source,
@@ -207,6 +227,7 @@ async function startServer() {
   });
 
   app.get('/api/maintenance/access', (req, res) => {
+    setMaintenanceNoStoreHeaders(res);
     const email = typeof req.query?.email === 'string' ? req.query.email : '';
     const role = typeof req.query?.role === 'string' ? req.query.role : '';
     res.json({
@@ -215,12 +236,16 @@ async function startServer() {
   });
 
   app.post('/api/maintenance/check-login', (req, res) => {
+    setMaintenanceNoStoreHeaders(res);
     const state = readMaintenanceState();
+    const blocked = !state.enabled;
     const email = typeof req.body?.email === 'string' ? req.body.email : '';
     const role = typeof req.body?.role === 'string' ? req.body.role : '';
-    if (state.enabled && !isMaintenanceAdmin(email, role)) {
+    if (blocked && !isMaintenanceAdmin(email, role)) {
       res.status(403).json({
         allowed: false,
+        enabled: false,
+        blocked: true,
         maintenanceMode: true,
         error: MAINTENANCE_MESSAGE,
       });
@@ -228,11 +253,14 @@ async function startServer() {
     }
     res.json({
       allowed: true,
-      maintenanceMode: state.enabled,
+      enabled: state.enabled,
+      blocked,
+      maintenanceMode: blocked,
     });
   });
 
   app.post('/api/maintenance/toggle', (req, res) => {
+    setMaintenanceNoStoreHeaders(res);
     const enabled = req.body?.enabled;
     const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail.trim() : '';
     const actorRole = typeof req.body?.actorRole === 'string' ? req.body.actorRole.trim() : '';
@@ -250,14 +278,17 @@ async function startServer() {
       return;
     }
     const next = writeMaintenanceState(enabled, actorEmail || 'Administrator');
+    const blocked = !next.enabled;
     console.info('[Maintenance Mode] Updated successfully:', {
       enabled: next.enabled,
+      blocked,
       updatedBy: next.updatedBy,
       persisted: next.persisted,
     });
     res.json({
       enabled: next.enabled,
-      message: next.enabled ? MAINTENANCE_MESSAGE : null,
+      blocked,
+      message: blocked ? MAINTENANCE_MESSAGE : null,
       updatedAt: next.updatedAt,
       updatedBy: next.updatedBy,
       source: next.source,

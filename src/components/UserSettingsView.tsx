@@ -885,11 +885,11 @@ export function UserSettingsView({
                                 item.id === 'maintenance'
                                   ? isSelected
                                     ? maintenanceModeEnabled
-                                      ? 'border-amber-300 bg-amber-50 text-amber-800'
-                                      : 'border-slate-300 bg-slate-100 text-slate-700'
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                      : 'border-amber-300 bg-amber-50 text-amber-800'
                                     : maintenanceModeEnabled
-                                      ? 'border-amber-300/70 bg-amber-500/30 text-white'
-                                      : 'border-blue-400/50 bg-blue-800/80 text-blue-100'
+                                      ? 'border-emerald-300/60 bg-emerald-500/25 text-white'
+                                      : 'border-amber-300/70 bg-amber-500/30 text-white'
                                   : isSelected
                                     ? teamChatEnabled
                                       ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
@@ -1665,8 +1665,8 @@ export function UserSettingsView({
                       maintenanceUpdating
                         ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300'
                         : maintenanceModeEnabled
-                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
-                          : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
                     }`}
                   >
                     {maintenanceUpdating
@@ -1678,8 +1678,8 @@ export function UserSettingsView({
                 </div>
                 <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
                   {maintenanceModeEnabled
-                    ? 'Active: Non-administrator sign-in attempts and active sessions are blocked directly on the login screen and display only "Please try again later." Administrator and Super Admin access remains available.'
-                    : 'Inactive: All approved users may sign in normally. Click Activate to restrict non-administrator sign-ins during scheduled updates.'}
+                    ? 'Active: Standard and non-administrator users may sign in immediately without restriction. Click Deactivate to block non-administrator access during scheduled updates.'
+                    : 'Inactive: Non-administrator sign-in attempts and active sessions are blocked directly on the login screen and display only "Please try again later." Administrator and Super Admin access remains available.'}
                 </p>
               </div>
 
@@ -1690,10 +1690,10 @@ export function UserSettingsView({
                   disabled={maintenanceUpdating || maintenanceModeEnabled}
                   aria-pressed={maintenanceModeEnabled}
                   onClick={() => onToggleMaintenanceMode(true)}
-                  className={`inline-flex items-center justify-center rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center justify-center rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:cursor-not-allowed ${
                     maintenanceModeEnabled
-                      ? 'border border-amber-300 bg-amber-100 text-amber-900 opacity-75 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
-                      : 'border border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800 dark:border-amber-500 dark:bg-amber-600 dark:text-white dark:hover:bg-amber-500'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 opacity-75 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500'
                   }`}
                 >
                   {maintenanceUpdating && !maintenanceModeEnabled ? 'Activating...' : 'Activate'}
@@ -1704,10 +1704,10 @@ export function UserSettingsView({
                   disabled={maintenanceUpdating || !maintenanceModeEnabled}
                   aria-pressed={!maintenanceModeEnabled}
                   onClick={() => onToggleMaintenanceMode(false)}
-                  className={`inline-flex items-center justify-center rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:cursor-not-allowed ${
+                  className={`inline-flex items-center justify-center rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 disabled:cursor-not-allowed ${
                     !maintenanceModeEnabled
-                      ? 'border-slate-200 bg-slate-100 text-slate-500 opacity-75 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400'
-                      : 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500'
+                      ? 'border-amber-300 bg-amber-100 text-amber-900 opacity-75 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
+                      : 'border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800 dark:border-amber-500 dark:bg-amber-600 dark:text-white dark:hover:bg-amber-500'
                   }`}
                 >
                   {maintenanceUpdating && maintenanceModeEnabled ? 'Deactivating...' : 'Deactivate'}

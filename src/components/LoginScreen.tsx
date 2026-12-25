@@ -177,6 +177,12 @@ export function LoginScreen({
     }
   }, [initialRecoveryMode, initialRecoveryEmail]);
 
+  useEffect(() => {
+    if (!maintenanceBlockedMessage) {
+      setError((prev) => (prev === MAINTENANCE_MODE_ERROR_MESSAGE ? null : prev));
+    }
+  }, [maintenanceBlockedMessage]);
+
   const strength = useMemo(() => evaluatePasswordStrength(newPassword), [newPassword]);
   const pwCheck = useMemo(() => validateStrongPassword(newPassword), [newPassword]);
   const passwordsMatch =
@@ -203,6 +209,9 @@ export function LoginScreen({
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Unable to authenticate.';
       if (rawMsg === MAINTENANCE_MODE_ERROR_MESSAGE) {
+        const cleared = { attempts: 0, lockedUntil: 0 };
+        writeLoginGuard(cleared);
+        setGuard(cleared);
         setError(MAINTENANCE_MODE_ERROR_MESSAGE);
         return;
       }

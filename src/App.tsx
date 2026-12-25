@@ -217,7 +217,8 @@ export default function App() {
   useEffect(() => {
     teamChatEnabledRef.current = isTeamChatEnabled;
   }, [isTeamChatEnabled]);
-  const isMaintenanceModeEnabled = Boolean(branding.maintenanceMode);
+  // Semantics: true ("Active") = all approved users can sign in; false ("Inactive") = non-admins blocked on login screen
+  const isMaintenanceModeEnabled = branding.maintenanceMode !== false;
   const maintenanceModeRef = useRef<boolean>(isMaintenanceModeEnabled);
   useEffect(() => {
     maintenanceModeRef.current = isMaintenanceModeEnabled;
@@ -888,7 +889,7 @@ export default function App() {
       const effectiveRole: Role = isSuper ? 'Admin' : savedClampedRole || resolvedRole;
       const isMaintenanceAdminAccount =
         isSuper || effectiveRole === 'Admin' || isMaintenanceAdminEmail(member.email);
-      if (maintenanceModeRef.current && !isMaintenanceAdminAccount) {
+      if (!maintenanceModeRef.current && !isMaintenanceAdminAccount) {
         dataService.auth.clearSessionSync();
         void client.auth.signOut().catch(() => {});
         setWelcomeStepPending(false);
@@ -3083,7 +3084,7 @@ export default function App() {
       const serverState = await dataService.branding.fetchServerMaintenanceMode();
       if (!active || !serverState || serverState.source === 'default') return;
       setBranding((prev) => {
-        if (Boolean(prev.maintenanceMode) === serverState.enabled) return prev;
+        if ((prev.maintenanceMode !== false) === serverState.enabled) return prev;
         return dataService.branding.saveSync({
           ...prev,
           maintenanceMode: serverState.enabled,
@@ -3124,7 +3125,7 @@ export default function App() {
     serverMaintenanceAdminAllowed;
 
   useEffect(() => {
-    if (!isMaintenanceModeEnabled) {
+    if (isMaintenanceModeEnabled) {
       setMaintenanceBlockedMessage(null);
       return;
     }
@@ -3154,7 +3155,8 @@ export default function App() {
         dataService.branding.fetchServerMaintenanceMode(),
         dataService.branding.fetchCloudMaintenanceMode(),
       ]);
-      const maintActive =
+      // Active (true) allows non-admin sign-in; Inactive (false) blocks non-admin sign-in
+      const accessActive =
         (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
         cloudMaint ??
         maintenanceModeRef.current;
@@ -3173,12 +3175,12 @@ export default function App() {
         user.role,
       );
       const serverExplicitlyDenied = !serverLoginCheck.allowed;
-      const serverAllowedDuringMaint =
-        serverLoginCheck.maintenanceMode && serverLoginCheck.allowed;
+      const serverAllowedWhileInactive =
+        serverLoginCheck.blocked && serverLoginCheck.allowed;
       if (
-        (maintActive || serverExplicitlyDenied) &&
+        (!accessActive || serverExplicitlyDenied) &&
         !isAdminAccount &&
-        !serverAllowedDuringMaint
+        !serverAllowedWhileInactive
       ) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
@@ -3256,7 +3258,7 @@ export default function App() {
         dataService.branding.fetchServerMaintenanceMode(),
         dataService.branding.fetchCloudMaintenanceMode(),
       ]);
-      const maintActive =
+      const accessActive =
         (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
         cloudMaint ??
         maintenanceModeRef.current;
@@ -3280,12 +3282,12 @@ export default function App() {
         user.role,
       );
       const serverExplicitlyDenied = !serverLoginCheck.allowed;
-      const serverAllowedDuringMaint =
-        serverLoginCheck.maintenanceMode && serverLoginCheck.allowed;
+      const serverAllowedWhileInactive =
+        serverLoginCheck.blocked && serverLoginCheck.allowed;
       if (
-        (maintActive || serverExplicitlyDenied) &&
+        (!accessActive || serverExplicitlyDenied) &&
         !isAdminAccount &&
-        !serverAllowedDuringMaint
+        !serverAllowedWhileInactive
       ) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
@@ -11159,7 +11161,7 @@ export default function App() {
       maintenanceMode:
         typeof nextBranding.maintenanceMode === 'boolean'
           ? nextBranding.maintenanceMode
-          : branding.maintenanceMode ?? false,
+          : branding.maintenanceMode ?? true,
     });
     setBranding(saved);
     const sla = saved.slaPolicy ?? DEFAULT_SLA_POLICY;
@@ -11196,7 +11198,7 @@ export default function App() {
     const preserved = dataService.branding.saveSync({
       ...defaults,
       teamChatEnabled: branding.teamChatEnabled ?? true,
-      maintenanceMode: branding.maintenanceMode ?? false,
+      maintenanceMode: branding.maintenanceMode ?? true,
     });
     setBranding(preserved);
     const auditEntry = createAuditEvent(
@@ -11332,6 +11334,15 @@ export default function App() {
           error: serverRes.error,
           forbidden: serverRes.forbidden,
         });
+        const actualServer = await dataService.branding.fetchServerMaintenanceMode();
+        if (actualServer && actualServer.source !== 'default') {
+          setBranding((prev) =>
+            dataService.branding.saveSync({
+              ...prev,
+              maintenanceMode: actualServer.enabled,
+            }),
+          );
+        }
         pushToast(
           'Maintenance Mode Update Failed',
           serverRes.error || 'Unable to update Maintenance Mode. Please review administrator permissions.',
@@ -11349,12 +11360,14 @@ export default function App() {
         });
       }
 
+      const persistedEnabled =
+        typeof serverRes.enabled === 'boolean' ? serverRes.enabled : enabled;
       const saved = dataService.branding.saveSync({
         ...branding,
-        maintenanceMode: enabled,
+        maintenanceMode: persistedEnabled,
       });
       setBranding(saved);
-      if (!enabled) {
+      if (persistedEnabled) {
         setMaintenanceBlockedMessage(null);
       }
       if (commsChannelRef.current) {
@@ -11362,7 +11375,7 @@ export default function App() {
           type: 'broadcast',
           event: 'maintenance:availability',
           payload: {
-            enabled,
+            enabled: persistedEnabled,
             updatedByEmail: currentUser.email,
             updatedAt: new Date().toISOString(),
           },
@@ -11371,7 +11384,7 @@ export default function App() {
       if (typeof BroadcastChannel !== 'undefined') {
         try {
           const bc = new BroadcastChannel('nexops_maintenance_control');
-          bc.postMessage({ enabled });
+          bc.postMessage({ enabled: persistedEnabled });
           bc.close();
         } catch {
           // Ignore BroadcastChannel errors
@@ -11380,7 +11393,7 @@ export default function App() {
       const auditEntry = createAuditEvent(
         'SYS-MAINTENANCE',
         'Team Updated',
-        `${enabled ? 'Activated' : 'Deactivated'} workspace Maintenance Mode by ${currentUser.name} (persistence: ${serverRes.persisted ?? 'server'}).`,
+        `${persistedEnabled ? 'Activated' : 'Deactivated'} workspace access (Maintenance Mode) by ${currentUser.name} (persistence: ${serverRes.persisted ?? 'server'}).`,
       );
       setState((prev) => ({
         ...prev,
@@ -11388,7 +11401,7 @@ export default function App() {
       }));
       void Promise.all([
         dataService.auditLogs.append(auditEntry),
-        dataService.branding.saveMaintenanceModeCloud(enabled, currentUser.name),
+        dataService.branding.saveMaintenanceModeCloud(persistedEnabled, currentUser.name),
         dataService.branding.saveCloud(saved, currentUser.name).catch((err) => {
           console.warn('[Maintenance Mode] Branding cloud mirror failed:', err);
         }),
@@ -11402,11 +11415,11 @@ export default function App() {
         });
 
       pushToast(
-        enabled ? 'Maintenance Mode Activated' : 'Maintenance Mode Deactivated',
-        enabled
-          ? 'Non-administrator sign-ins and active sessions are blocked on the login screen. Administrator access remains active.'
-          : 'Maintenance Mode has been deactivated. Approved users may now sign in normally.',
-        enabled ? 'warning' : 'success',
+        persistedEnabled ? 'Maintenance Mode Activated' : 'Maintenance Mode Deactivated',
+        persistedEnabled
+          ? 'Standard users may now sign in immediately without restriction.'
+          : 'Non-administrator sign-ins are now blocked on the login screen. Administrator access remains active.',
+        persistedEnabled ? 'success' : 'warning',
       );
     } finally {
       setMaintenanceUpdating(false);

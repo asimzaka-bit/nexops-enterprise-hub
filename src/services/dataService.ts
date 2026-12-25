@@ -380,7 +380,7 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingConfig = {
   approvalBudgetThresholdUsd: 5000,
   slaPolicy: { ...DEFAULT_SLA_POLICY },
   teamChatEnabled: true,
-  maintenanceMode: false,
+  maintenanceMode: true,
 };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
@@ -1088,7 +1088,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
         slaPolicy: { ...DEFAULT_SLA_POLICY },
         shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
         teamChatEnabled: true,
-        maintenanceMode: false,
+        maintenanceMode: true,
       };
     }
     const parsed = JSON.parse(raw) as Partial<CompanyBrandingConfig>;
@@ -1115,7 +1115,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
       teamChatEnabled:
         typeof parsed.teamChatEnabled === 'boolean' ? parsed.teamChatEnabled : true,
       maintenanceMode:
-        typeof parsed.maintenanceMode === 'boolean' ? parsed.maintenanceMode : false,
+        typeof parsed.maintenanceMode === 'boolean' ? parsed.maintenanceMode : true,
     };
   } catch {
     return {
@@ -1123,7 +1123,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
       slaPolicy: { ...DEFAULT_SLA_POLICY },
       shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
       teamChatEnabled: true,
-      maintenanceMode: false,
+      maintenanceMode: true,
     };
   }
 }
@@ -1146,7 +1146,7 @@ function writeBrandingConfig(config: CompanyBrandingConfig): CompanyBrandingConf
     teamChatEnabled:
       typeof config.teamChatEnabled === 'boolean' ? config.teamChatEnabled : true,
     maintenanceMode:
-      typeof config.maintenanceMode === 'boolean' ? config.maintenanceMode : false,
+      typeof config.maintenanceMode === 'boolean' ? config.maintenanceMode : true,
   };
   try {
     localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(normalized));
@@ -2638,7 +2638,7 @@ function normalizeBrandingCandidate(raw: unknown, fallback: CompanyBrandingConfi
     maintenanceMode:
       typeof parsed.maintenanceMode === 'boolean'
         ? parsed.maintenanceMode
-        : (fallback.maintenanceMode ?? false),
+        : (fallback.maintenanceMode ?? true),
   };
 }
 
@@ -3458,13 +3458,18 @@ export const dataService = {
 
     async fetchServerMaintenanceMode(): Promise<{
       enabled: boolean;
+      blocked: boolean;
       source: string;
       persisted?: string;
     } | null> {
       try {
-        const res = await fetch('/api/maintenance/status', {
+        const res = await fetch(`/api/maintenance/status?_ts=${Date.now()}`, {
           method: 'GET',
           cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
         });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
@@ -3472,12 +3477,14 @@ export const dataService = {
         }
         const data = (await res.json()) as {
           enabled?: unknown;
+          blocked?: unknown;
           source?: unknown;
           persisted?: unknown;
         };
         if (typeof data.enabled !== 'boolean') return null;
         return {
           enabled: data.enabled,
+          blocked: typeof data.blocked === 'boolean' ? data.blocked : !data.enabled,
           source: typeof data.source === 'string' ? data.source : 'server',
           persisted: typeof data.persisted === 'string' ? data.persisted : undefined,
         };
@@ -3492,9 +3499,14 @@ export const dataService = {
         const params = new URLSearchParams();
         if (email) params.set('email', email);
         if (role) params.set('role', role);
+        params.set('_ts', String(Date.now()));
         const res = await fetch(`/api/maintenance/access?${params.toString()}`, {
           method: 'GET',
           cache: 'no-store',
+          headers: {
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
         });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) return null;
@@ -3608,27 +3620,41 @@ export const dataService = {
     async checkServerMaintenanceLogin(
       email: string,
       role?: Role,
-    ): Promise<{ allowed: boolean; maintenanceMode: boolean }> {
+    ): Promise<{ allowed: boolean; blocked: boolean; maintenanceMode: boolean }> {
       try {
         const res = await fetch('/api/maintenance/check-login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          headers: {
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
           body: JSON.stringify({ email, role }),
         });
         if (res.status === 403) {
-          return { allowed: false, maintenanceMode: true };
+          return { allowed: false, blocked: true, maintenanceMode: true };
         }
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
-          return { allowed: true, maintenanceMode: false };
+          return { allowed: true, blocked: false, maintenanceMode: false };
         }
-        const data = (await res.json()) as { allowed?: unknown; maintenanceMode?: unknown };
+        const data = (await res.json()) as {
+          allowed?: unknown;
+          blocked?: unknown;
+          maintenanceMode?: unknown;
+        };
+        const blocked =
+          typeof data.blocked === 'boolean'
+            ? data.blocked
+            : data.maintenanceMode === true;
         return {
           allowed: data.allowed !== false,
-          maintenanceMode: data.maintenanceMode === true,
+          blocked,
+          maintenanceMode: blocked,
         };
       } catch {
-        return { allowed: true, maintenanceMode: false };
+        return { allowed: true, blocked: false, maintenanceMode: false };
       }
     },
   },
@@ -3785,7 +3811,7 @@ export const dataService = {
       maintenanceMode:
         typeof remoteMaintenanceFlag === 'boolean'
           ? remoteMaintenanceFlag
-          : baseBranding.maintenanceMode ?? false,
+          : baseBranding.maintenanceMode ?? true,
     });
 
     const masterKeyRow = sysMap.get(SYSTEM_STATE_KEYS.MASTER_KEY);
