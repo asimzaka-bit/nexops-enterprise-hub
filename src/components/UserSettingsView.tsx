@@ -540,7 +540,7 @@ export function UserSettingsView({
               tab: 'profile' as const,
               targetId: 'settings-section-maintenance',
               icon: Wrench,
-              statusPill: maintenanceModeEnabled ? 'On' : 'Off',
+              statusPill: maintenanceModeEnabled ? 'Active' : 'Inactive',
             },
           ]
         : []),
@@ -1616,7 +1616,7 @@ export function UserSettingsView({
           </section>
         )}
 
-        {/* Admin / Super Admin Only: Maintenance Mode 1-Click Control */}
+        {/* Admin / Super Admin Only: Maintenance Mode Activate / Deactivate Controls */}
         {effectiveSection === 'maintenance' && hasMaintenanceAccess && onToggleMaintenanceMode && (
           <section
             id="settings-section-maintenance"
@@ -1653,47 +1653,64 @@ export function UserSettingsView({
               </button>
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="mt-4 flex flex-col gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                  Restrict Non-Administrator Access During Updates
-                </p>
-                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  When enabled, non-administrator sign-in attempts and active sessions are blocked and display only &ldquo;Please try again later.&rdquo; Administrator and Super Admin accounts retain full access so updates may be completed and Maintenance Mode disabled.
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    Current Status
+                  </p>
+                  <span
+                    id="admin-maintenance-mode-status"
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                      maintenanceUpdating
+                        ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : maintenanceModeEnabled
+                          ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
+                          : 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    }`}
+                  >
+                    {maintenanceUpdating
+                      ? 'Updating...'
+                      : maintenanceModeEnabled
+                        ? 'Active'
+                        : 'Inactive'}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
+                  {maintenanceModeEnabled
+                    ? 'Active: Non-administrator sign-in attempts and active sessions are blocked directly on the login screen and display only "Please try again later." Administrator and Super Admin access remains available.'
+                    : 'Inactive: All approved users may sign in normally. Click Activate to restrict non-administrator sign-ins during scheduled updates.'}
                 </p>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2.5">
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                    maintenanceUpdating
-                      ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300'
-                      : maintenanceModeEnabled
-                        ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
-                        : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                  }`}
-                >
-                  {maintenanceUpdating ? 'Updating...' : maintenanceModeEnabled ? 'On' : 'Off'}
-                </span>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  id="admin-maintenance-mode-toggle"
-                  role="switch"
-                  disabled={maintenanceUpdating}
-                  aria-checked={maintenanceModeEnabled}
-                  aria-label="Maintenance Mode"
-                  onClick={() => onToggleMaintenanceMode(!maintenanceModeEnabled)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-wait disabled:opacity-60 ${
+                  id="admin-maintenance-mode-activate"
+                  disabled={maintenanceUpdating || maintenanceModeEnabled}
+                  aria-pressed={maintenanceModeEnabled}
+                  onClick={() => onToggleMaintenanceMode(true)}
+                  className={`inline-flex items-center justify-center rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500 disabled:cursor-not-allowed ${
                     maintenanceModeEnabled
-                      ? 'border-amber-600 bg-amber-600'
-                      : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'
+                      ? 'border border-amber-300 bg-amber-100 text-amber-900 opacity-75 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
+                      : 'border border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800 dark:border-amber-500 dark:bg-amber-600 dark:text-white dark:hover:bg-amber-500'
                   }`}
                 >
-                  <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
-                      maintenanceModeEnabled ? 'translate-x-5.5' : 'translate-x-1'
-                    }`}
-                  />
+                  {maintenanceUpdating && !maintenanceModeEnabled ? 'Activating...' : 'Activate'}
+                </button>
+                <button
+                  type="button"
+                  id="admin-maintenance-mode-deactivate"
+                  disabled={maintenanceUpdating || !maintenanceModeEnabled}
+                  aria-pressed={!maintenanceModeEnabled}
+                  onClick={() => onToggleMaintenanceMode(false)}
+                  className={`inline-flex items-center justify-center rounded-lg border px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 disabled:cursor-not-allowed ${
+                    !maintenanceModeEnabled
+                      ? 'border-slate-200 bg-slate-100 text-slate-500 opacity-75 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-400'
+                      : 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:hover:bg-emerald-500'
+                  }`}
+                >
+                  {maintenanceUpdating && maintenanceModeEnabled ? 'Deactivating...' : 'Deactivate'}
                 </button>
               </div>
             </div>

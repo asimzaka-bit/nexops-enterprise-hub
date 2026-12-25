@@ -885,6 +885,17 @@ export default function App() {
           matchingSaved?.lastLoginAt ??
           new Date().toISOString(),
       };
+      const effectiveRole: Role = isSuper ? 'Admin' : savedClampedRole || resolvedRole;
+      const isMaintenanceAdminAccount =
+        isSuper || effectiveRole === 'Admin' || isMaintenanceAdminEmail(member.email);
+      if (maintenanceModeRef.current && !isMaintenanceAdminAccount) {
+        dataService.auth.clearSessionSync();
+        void client.auth.signOut().catch(() => {});
+        setWelcomeStepPending(false);
+        setAuthSession(null);
+        setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        return;
+      }
       dataService.auth.saveSessionSync(nextSession);
       setAuthSession(nextSession);
     };
@@ -3125,6 +3136,7 @@ export default function App() {
     if (!sessionIsAdmin) {
       dataService.auth.clearSessionSync();
       void dataService.auth.signOut().catch(() => {});
+      setWelcomeStepPending(false);
       setAuthSession(null);
       setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
     }
@@ -3138,13 +3150,20 @@ export default function App() {
   ) => {
     isSigningInRef.current = true;
     try {
-      const serverMaint = await dataService.branding.fetchServerMaintenanceMode();
-      const maintActive = serverMaint ? serverMaint.enabled : maintenanceModeRef.current;
+      const [serverMaint, cloudMaint] = await Promise.all([
+        dataService.branding.fetchServerMaintenanceMode(),
+        dataService.branding.fetchCloudMaintenanceMode(),
+      ]);
+      const maintActive =
+        (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
+        cloudMaint ??
+        maintenanceModeRef.current;
 
       const { user, session, wasInsertedPending } = await dataService.auth.signInWithEmail(
         email,
         password,
         rememberSession,
+        { deferSessionSave: true },
       );
 
       const isAdminAccount =
@@ -3153,9 +3172,18 @@ export default function App() {
         user.email,
         user.role,
       );
-      if ((maintActive || !serverLoginCheck.allowed) && !(isAdminAccount || serverLoginCheck.allowed)) {
+      const serverExplicitlyDenied = !serverLoginCheck.allowed;
+      const serverAllowedDuringMaint =
+        serverLoginCheck.maintenanceMode && serverLoginCheck.allowed;
+      if (
+        (maintActive || serverExplicitlyDenied) &&
+        !isAdminAccount &&
+        !serverAllowedDuringMaint
+      ) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
+        setWelcomeStepPending(false);
+        setAuthSession(null);
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
         throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
       }
@@ -3224,8 +3252,14 @@ export default function App() {
         throw new Error('Google account did not return an email address.');
       }
 
-      const serverMaint = await dataService.branding.fetchServerMaintenanceMode();
-      const maintActive = serverMaint ? serverMaint.enabled : maintenanceModeRef.current;
+      const [serverMaint, cloudMaint] = await Promise.all([
+        dataService.branding.fetchServerMaintenanceMode(),
+        dataService.branding.fetchCloudMaintenanceMode(),
+      ]);
+      const maintActive =
+        (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
+        cloudMaint ??
+        maintenanceModeRef.current;
 
       const { user, session, wasInsertedPending } =
         await dataService.auth.signInWithGoogleUser(
@@ -3236,6 +3270,7 @@ export default function App() {
             uid: firebaseUser.uid,
           },
           true,
+          { deferSessionSave: true },
         );
 
       const isAdminAccount =
@@ -3244,9 +3279,18 @@ export default function App() {
         user.email,
         user.role,
       );
-      if ((maintActive || !serverLoginCheck.allowed) && !(isAdminAccount || serverLoginCheck.allowed)) {
+      const serverExplicitlyDenied = !serverLoginCheck.allowed;
+      const serverAllowedDuringMaint =
+        serverLoginCheck.maintenanceMode && serverLoginCheck.allowed;
+      if (
+        (maintActive || serverExplicitlyDenied) &&
+        !isAdminAccount &&
+        !serverAllowedDuringMaint
+      ) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
+        setWelcomeStepPending(false);
+        setAuthSession(null);
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
         throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
       }
@@ -11336,7 +11380,7 @@ export default function App() {
       const auditEntry = createAuditEvent(
         'SYS-MAINTENANCE',
         'Team Updated',
-        `${enabled ? 'Enabled' : 'Disabled'} workspace Maintenance Mode by ${currentUser.name} (persistence: ${serverRes.persisted ?? 'server'}).`,
+        `${enabled ? 'Activated' : 'Deactivated'} workspace Maintenance Mode by ${currentUser.name} (persistence: ${serverRes.persisted ?? 'server'}).`,
       );
       setState((prev) => ({
         ...prev,
@@ -11358,10 +11402,10 @@ export default function App() {
         });
 
       pushToast(
-        enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
+        enabled ? 'Maintenance Mode Activated' : 'Maintenance Mode Deactivated',
         enabled
-          ? 'Non-administrator sign-ins and active sessions are temporarily restricted. Administrator access remains active.'
-          : 'Maintenance Mode has been disabled. Approved users may now sign in normally.',
+          ? 'Non-administrator sign-ins and active sessions are blocked on the login screen. Administrator access remains active.'
+          : 'Maintenance Mode has been deactivated. Approved users may now sign in normally.',
         enabled ? 'warning' : 'success',
       );
     } finally {

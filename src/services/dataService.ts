@@ -3427,6 +3427,35 @@ export const dataService = {
       });
     },
 
+    async fetchCloudMaintenanceMode(): Promise<boolean | null> {
+      if (!supabase) return null;
+      try {
+        const { data, error } = await supabase
+          .from('system_state')
+          .select('state_key, payload')
+          .in('state_key', [SYSTEM_STATE_KEYS.MAINTENANCE_MODE, SYSTEM_STATE_KEYS.BRANDING]);
+        if (error || !Array.isArray(data)) return null;
+        const maintRow = data.find(
+          (row) => (row as { state_key?: string }).state_key === SYSTEM_STATE_KEYS.MAINTENANCE_MODE,
+        ) as { payload?: unknown } | undefined;
+        if (maintRow) {
+          const flag = extractMaintenanceModeFlag(maintRow.payload);
+          if (typeof flag === 'boolean') return flag;
+        }
+        const brandRow = data.find(
+          (row) => (row as { state_key?: string }).state_key === SYSTEM_STATE_KEYS.BRANDING,
+        ) as { payload?: unknown } | undefined;
+        if (brandRow && brandRow.payload && typeof brandRow.payload === 'object') {
+          const raw = (brandRow.payload as { maintenanceMode?: unknown }).maintenanceMode;
+          if (typeof raw === 'boolean') return raw;
+        }
+        return null;
+      } catch (err) {
+        console.warn('[Maintenance Mode] Unable to query cloud state:', err);
+        return null;
+      }
+    },
+
     async fetchServerMaintenanceMode(): Promise<{
       enabled: boolean;
       source: string;
@@ -4941,7 +4970,12 @@ export const dataService = {
       }
     },
 
-    async signInWithEmail(email: string, password: string, rememberSession = true) {
+    async signInWithEmail(
+      email: string,
+      password: string,
+      rememberSession = true,
+      options?: { deferSessionSave?: boolean },
+    ) {
       const cleanEmail = email.trim().toLowerCase();
       if (!cleanEmail || !password.trim()) {
         throw new Error('Corporate email and password are required.');
@@ -5120,7 +5154,9 @@ export const dataService = {
           avatarUrl: member.avatarUrl,
           identityVerified: false,
         };
-        dataService.auth.saveSessionSync(session);
+        if (!options?.deferSessionSave) {
+          dataService.auth.saveSessionSync(session);
+        }
         return { user: member, session, wasInsertedPending: !dbProfileRow && !isSuper };
       }
 
@@ -5206,7 +5242,9 @@ export const dataService = {
         avatarUrl: normalizedMatch.avatarUrl,
         identityVerified: false,
       };
-      dataService.auth.saveSessionSync(session);
+      if (!options?.deferSessionSave) {
+        dataService.auth.saveSessionSync(session);
+      }
       return { user: { ...normalizedMatch, lastActive: now }, session, wasInsertedPending: false };
     },
 
@@ -5218,6 +5256,7 @@ export const dataService = {
         uid?: string | null;
       },
       rememberSession = true,
+      options?: { deferSessionSave?: boolean },
     ) {
       const cleanEmail = payload.email.trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -5366,7 +5405,9 @@ export const dataService = {
         avatarUrl: member.avatarUrl,
         identityVerified: false,
       };
-      dataService.auth.saveSessionSync(session);
+      if (!options?.deferSessionSave) {
+        dataService.auth.saveSessionSync(session);
+      }
       return { user: member, session, wasInsertedPending };
     },
 

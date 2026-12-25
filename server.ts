@@ -181,7 +181,14 @@ async function startServer() {
   };
 
   const isMaintenanceAdmin = (email?: string, role?: string): boolean => {
-    if (role === 'Admin') return true;
+    const normalizedRole = (role ?? '').trim().toLowerCase();
+    if (
+      normalizedRole === 'admin' ||
+      normalizedRole === 'super admin' ||
+      normalizedRole === 'super_admin'
+    ) {
+      return true;
+    }
     const cleanEmail = (email ?? '').trim().toLowerCase();
     if (!cleanEmail) return false;
     return getConfiguredMaintenanceAdmins().has(cleanEmail);
