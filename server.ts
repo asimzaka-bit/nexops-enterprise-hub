@@ -75,7 +75,7 @@ async function startServer() {
     });
   });
 
-  // Server-side persisted Maintenance Mode state (env fallback + persisted JSON)
+  // Server-side persisted Maintenance Mode state (file -> in-memory fallback -> env -> default)
   const MAINTENANCE_MESSAGE = 'Please try again later.';
   const maintenanceStateFile = path.resolve(__dirname, '.nexops-maintenance.json');
 
@@ -83,44 +83,100 @@ async function startServer() {
     enabled: boolean;
     updatedAt: string | null;
     updatedBy: string | null;
-    source: 'env' | 'state' | 'default';
+    source: 'env' | 'state' | 'memory' | 'default';
+    persisted: 'file' | 'memory' | 'env' | 'default';
   }
 
+  let inMemoryMaintenanceState: MaintenanceState | null = null;
+
+  const getConfiguredMaintenanceAdmins = (): Set<string> => {
+    const admins = new Set<string>();
+    const superAdminEmail = (process.env.SUPER_ADMIN_EMAIL ?? 'hassanzaka018@gmail.com')
+      .trim()
+      .toLowerCase();
+    if (superAdminEmail) admins.add(superAdminEmail);
+    const combinedLists = [
+      process.env.NEXOPS_ADMIN_EMAILS ?? '',
+      process.env.VITE_NEXOPS_ADMIN_EMAILS ?? '',
+    ];
+    for (const rawList of combinedLists) {
+      for (const item of rawList.split(',')) {
+        const clean = item.trim().toLowerCase();
+        if (clean) admins.add(clean);
+      }
+    }
+    return admins;
+  };
+
   const readMaintenanceState = (): MaintenanceState => {
+    if (inMemoryMaintenanceState) {
+      return inMemoryMaintenanceState;
+    }
     try {
       if (fs.existsSync(maintenanceStateFile)) {
-        const parsed = JSON.parse(fs.readFileSync(maintenanceStateFile, 'utf8')) as Partial<MaintenanceState>;
+        const parsed = JSON.parse(
+          fs.readFileSync(maintenanceStateFile, 'utf8'),
+        ) as Partial<MaintenanceState>;
         if (typeof parsed.enabled === 'boolean') {
-          return {
+          const loaded: MaintenanceState = {
             enabled: parsed.enabled,
             updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
             updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : null,
             source: 'state',
+            persisted: 'file',
           };
+          inMemoryMaintenanceState = loaded;
+          return loaded;
         }
       }
-    } catch {
-      // Fall back to env/default if state file cannot be parsed
+    } catch (err) {
+      console.error('[Maintenance Mode] Failed to read state file; falling back to env/default:', err);
     }
     const envFlag = (process.env.MAINTENANCE_MODE ?? '').trim().toLowerCase();
     if (envFlag === 'true' || envFlag === '1') {
-      return { enabled: true, updatedAt: null, updatedBy: 'env', source: 'env' };
+      return {
+        enabled: true,
+        updatedAt: null,
+        updatedBy: 'env',
+        source: 'env',
+        persisted: 'env',
+      };
     }
-    return { enabled: false, updatedAt: null, updatedBy: null, source: 'default' };
+    return {
+      enabled: false,
+      updatedAt: null,
+      updatedBy: null,
+      source: 'default',
+      persisted: 'default',
+    };
   };
 
   const writeMaintenanceState = (enabled: boolean, updatedBy: string | null): MaintenanceState => {
+    const timestamp = new Date().toISOString();
+    let persisted: 'file' | 'memory' = 'file';
+    try {
+      const payload = {
+        enabled,
+        updatedAt: timestamp,
+        updatedBy,
+        source: 'state' as const,
+      };
+      fs.writeFileSync(maintenanceStateFile, JSON.stringify(payload, null, 2), 'utf8');
+    } catch (err) {
+      persisted = 'memory';
+      console.warn(
+        '[Maintenance Mode] State file is read-only or unavailable; retained in server memory.',
+        err instanceof Error ? err.message : err,
+      );
+    }
     const next: MaintenanceState = {
       enabled,
-      updatedAt: new Date().toISOString(),
+      updatedAt: timestamp,
       updatedBy,
-      source: 'state',
+      source: persisted === 'file' ? 'state' : 'memory',
+      persisted,
     };
-    try {
-      fs.writeFileSync(maintenanceStateFile, JSON.stringify(next, null, 2), 'utf8');
-    } catch (err) {
-      console.error('[Maintenance Mode] Unable to persist state file:', err);
-    }
+    inMemoryMaintenanceState = next;
     return next;
   };
 
@@ -128,15 +184,7 @@ async function startServer() {
     if (role === 'Admin') return true;
     const cleanEmail = (email ?? '').trim().toLowerCase();
     if (!cleanEmail) return false;
-    const superAdminEmail = (process.env.SUPER_ADMIN_EMAIL ?? 'hassanzaka018@gmail.com')
-      .trim()
-      .toLowerCase();
-    if (cleanEmail === superAdminEmail) return true;
-    const extraAdmins = (process.env.NEXOPS_ADMIN_EMAILS ?? '')
-      .split(',')
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean);
-    return extraAdmins.includes(cleanEmail);
+    return getConfiguredMaintenanceAdmins().has(cleanEmail);
   };
 
   app.get('/api/maintenance/status', (_req, res) => {
@@ -147,6 +195,15 @@ async function startServer() {
       updatedAt: state.updatedAt,
       updatedBy: state.updatedBy,
       source: state.source,
+      persisted: state.persisted,
+    });
+  });
+
+  app.get('/api/maintenance/access', (req, res) => {
+    const email = typeof req.query?.email === 'string' ? req.query.email : '';
+    const role = typeof req.query?.role === 'string' ? req.query.role : '';
+    res.json({
+      allowed: isMaintenanceAdmin(email, role),
     });
   });
 
@@ -173,20 +230,31 @@ async function startServer() {
     const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail.trim() : '';
     const actorRole = typeof req.body?.actorRole === 'string' ? req.body.actorRole.trim() : '';
     if (typeof enabled !== 'boolean') {
-      res.status(400).json({ error: 'Invalid maintenance mode toggle payload.' });
+      console.warn('[Maintenance Mode] Rejected toggle request with invalid payload:', req.body);
+      res.status(400).json({ error: 'Invalid Maintenance Mode configuration payload.' });
       return;
     }
     if (!isMaintenanceAdmin(actorEmail, actorRole)) {
-      res.status(403).json({ error: 'Only Admin / Super Admin can toggle Maintenance Mode.' });
+      console.warn('[Maintenance Mode] Unauthorized toggle attempt denied:', {
+        actorEmail: actorEmail || '(empty)',
+        actorRole: actorRole || '(empty)',
+      });
+      res.status(403).json({ error: 'Administrator authorization is required to update Maintenance Mode.' });
       return;
     }
-    const next = writeMaintenanceState(enabled, actorEmail || 'Admin');
+    const next = writeMaintenanceState(enabled, actorEmail || 'Administrator');
+    console.info('[Maintenance Mode] Updated successfully:', {
+      enabled: next.enabled,
+      updatedBy: next.updatedBy,
+      persisted: next.persisted,
+    });
     res.json({
       enabled: next.enabled,
       message: next.enabled ? MAINTENANCE_MESSAGE : null,
       updatedAt: next.updatedAt,
       updatedBy: next.updatedBy,
       source: next.source,
+      persisted: next.persisted,
     });
   });
 

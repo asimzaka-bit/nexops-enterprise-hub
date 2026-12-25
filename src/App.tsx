@@ -169,6 +169,7 @@ import {
   isStrictMailParticipant,
   isStrictMailRecipient,
   isStrictWorkspaceEmailParticipant,
+  isMaintenanceAdminEmail,
   isSuperAdminEmail,
   isSuperAdminEmployeeId,
   clearLegacyGlobalThemeKeys,
@@ -222,6 +223,8 @@ export default function App() {
     maintenanceModeRef.current = isMaintenanceModeEnabled;
   }, [isMaintenanceModeEnabled]);
   const [maintenanceBlockedMessage, setMaintenanceBlockedMessage] = useState<string | null>(null);
+  const [serverMaintenanceAdminAllowed, setServerMaintenanceAdminAllowed] = useState<boolean>(false);
+  const [maintenanceUpdating, setMaintenanceUpdating] = useState<boolean>(false);
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     dataService.auth.loadSessionSync(),
   );
@@ -3067,7 +3070,7 @@ export default function App() {
     let active = true;
     const syncServerMaintenance = async () => {
       const serverState = await dataService.branding.fetchServerMaintenanceMode();
-      if (!active || !serverState) return;
+      if (!active || !serverState || serverState.source === 'default') return;
       setBranding((prev) => {
         if (Boolean(prev.maintenanceMode) === serverState.enabled) return prev;
         return dataService.branding.saveSync({
@@ -3087,6 +3090,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!authSession?.isAuthenticated || !currentUser.email) {
+      setServerMaintenanceAdminAllowed(false);
+      return;
+    }
+    let active = true;
+    void dataService.branding
+      .fetchServerMaintenanceAccess(currentUser.email, currentUser.role)
+      .then((allowed) => {
+        if (!active || allowed === null) return;
+        setServerMaintenanceAdminAllowed(allowed);
+      });
+    return () => {
+      active = false;
+    };
+  }, [authSession?.isAuthenticated, currentUser.email, currentUser.role]);
+
+  const canManageMaintenance =
+    isSuperAdminOperator ||
+    currentUser.role === 'Admin' ||
+    isMaintenanceAdminEmail(currentUser.email) ||
+    serverMaintenanceAdminAllowed;
+
+  useEffect(() => {
     if (!isMaintenanceModeEnabled) {
       setMaintenanceBlockedMessage(null);
       return;
@@ -3094,16 +3120,15 @@ export default function App() {
     if (isSigningInRef.current) return;
     if (!authSession || !authSession.isAuthenticated) return;
     const sessionIsAdmin =
-      isSuperAdminOperator ||
-      isSuperAdminEmail(authSession.userEmail) ||
-      currentUser.role === 'Admin';
+      canManageMaintenance ||
+      isMaintenanceAdminEmail(authSession.userEmail);
     if (!sessionIsAdmin) {
       dataService.auth.clearSessionSync();
       void dataService.auth.signOut().catch(() => {});
       setAuthSession(null);
       setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
     }
-  }, [isMaintenanceModeEnabled, authSession, isSuperAdminOperator, currentUser.role]);
+  }, [isMaintenanceModeEnabled, authSession, canManageMaintenance]);
 
   // Authentication Handlers (Production-Only, 2-Step Login)
   const handleEmailSignIn = async (
@@ -3123,12 +3148,12 @@ export default function App() {
       );
 
       const isAdminAccount =
-        user.role === 'Admin' || isSuperAdminEmail(user.email);
+        user.role === 'Admin' || isMaintenanceAdminEmail(user.email);
       const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
         user.email,
         user.role,
       );
-      if ((maintActive || !serverLoginCheck.allowed) && !isAdminAccount) {
+      if ((maintActive || !serverLoginCheck.allowed) && !(isAdminAccount || serverLoginCheck.allowed)) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
@@ -3214,12 +3239,12 @@ export default function App() {
         );
 
       const isAdminAccount =
-        user.role === 'Admin' || isSuperAdminEmail(user.email);
+        user.role === 'Admin' || isMaintenanceAdminEmail(user.email);
       const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
         user.email,
         user.role,
       );
-      if ((maintActive || !serverLoginCheck.allowed) && !isAdminAccount) {
+      if ((maintActive || !serverLoginCheck.allowed) && !(isAdminAccount || serverLoginCheck.allowed)) {
         dataService.auth.clearSessionSync();
         void dataService.auth.signOut().catch(() => {});
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
@@ -11243,77 +11268,105 @@ export default function App() {
   };
 
   const handleToggleMaintenanceMode = async (enabled: boolean) => {
-    const canToggleMaintenance = isSuperAdminOperator || currentUser.role === 'Admin';
-    if (!canToggleMaintenance) {
+    if (maintenanceUpdating) return;
+    if (!canManageMaintenance) {
       denyPermission('Toggle Maintenance Mode', 'Admin');
       return;
     }
-    const serverRes = await dataService.branding.setServerMaintenanceMode(
-      enabled,
-      currentUser.email,
-      currentUser.role,
-    );
-    if (!serverRes.ok) {
-      pushToast(
-        'Maintenance Mode Update Failed',
-        serverRes.error || 'Unable to persist Maintenance Mode on the server.',
-        'error',
+    setMaintenanceUpdating(true);
+    try {
+      const serverRes = await dataService.branding.setServerMaintenanceMode(
+        enabled,
+        currentUser.email,
+        currentUser.role,
       );
-      return;
-    }
-    const saved = dataService.branding.saveSync({
-      ...branding,
-      maintenanceMode: enabled,
-    });
-    setBranding(saved);
-    if (!enabled) {
-      setMaintenanceBlockedMessage(null);
-    }
-    if (commsChannelRef.current) {
-      void commsChannelRef.current.send({
-        type: 'broadcast',
-        event: 'maintenance:availability',
-        payload: {
+      if (!serverRes.ok) {
+        console.error('[Maintenance Mode] Toggle rejected:', {
+          actorEmail: currentUser.email,
+          actorRole: currentUser.role,
           enabled,
-          updatedByEmail: currentUser.email,
-          updatedAt: new Date().toISOString(),
-        },
-      });
-    }
-    if (typeof BroadcastChannel !== 'undefined') {
-      try {
-        const bc = new BroadcastChannel('nexops_maintenance_control');
-        bc.postMessage({ enabled });
-        bc.close();
-      } catch {
-        // Ignore BroadcastChannel errors
+          error: serverRes.error,
+          forbidden: serverRes.forbidden,
+        });
+        pushToast(
+          'Maintenance Mode Update Failed',
+          serverRes.error || 'Unable to update Maintenance Mode. Please review administrator permissions.',
+          'error',
+        );
+        return;
       }
+
+      if (serverRes.warning) {
+        console.info('[Maintenance Mode] Fallback persistence active:', serverRes.warning);
+      } else {
+        console.info('[Maintenance Mode] Persisted on server:', {
+          enabled,
+          persisted: serverRes.persisted,
+        });
+      }
+
+      const saved = dataService.branding.saveSync({
+        ...branding,
+        maintenanceMode: enabled,
+      });
+      setBranding(saved);
+      if (!enabled) {
+        setMaintenanceBlockedMessage(null);
+      }
+      if (commsChannelRef.current) {
+        void commsChannelRef.current.send({
+          type: 'broadcast',
+          event: 'maintenance:availability',
+          payload: {
+            enabled,
+            updatedByEmail: currentUser.email,
+            updatedAt: new Date().toISOString(),
+          },
+        });
+      }
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const bc = new BroadcastChannel('nexops_maintenance_control');
+          bc.postMessage({ enabled });
+          bc.close();
+        } catch {
+          // Ignore BroadcastChannel errors
+        }
+      }
+      const auditEntry = createAuditEvent(
+        'SYS-MAINTENANCE',
+        'Team Updated',
+        `${enabled ? 'Enabled' : 'Disabled'} workspace Maintenance Mode by ${currentUser.name} (persistence: ${serverRes.persisted ?? 'server'}).`,
+      );
+      setState((prev) => ({
+        ...prev,
+        globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+      }));
+      void Promise.all([
+        dataService.auditLogs.append(auditEntry),
+        dataService.branding.saveMaintenanceModeCloud(enabled, currentUser.name),
+        dataService.branding.saveCloud(saved, currentUser.name).catch((err) => {
+          console.warn('[Maintenance Mode] Branding cloud mirror failed:', err);
+        }),
+      ])
+        .then(() => {
+          if (dataService.isSupabaseConfigured()) setDbConnected(true);
+        })
+        .catch((err) => {
+          console.warn('[Maintenance Mode] Cloud persistence warning:', err);
+          handleCloudWriteError(err);
+        });
+
+      pushToast(
+        enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
+        enabled
+          ? 'Non-administrator sign-ins and active sessions are temporarily restricted. Administrator access remains active.'
+          : 'Maintenance Mode has been disabled. Approved users may now sign in normally.',
+        enabled ? 'warning' : 'success',
+      );
+    } finally {
+      setMaintenanceUpdating(false);
     }
-    const auditEntry = createAuditEvent(
-      'SYS-MAINTENANCE',
-      'Team Updated',
-      `${enabled ? 'Enabled' : 'Disabled'} workspace Maintenance Mode by ${currentUser.name}.`,
-    );
-    setState((prev) => ({
-      ...prev,
-      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
-    }));
-    void Promise.all([
-      dataService.auditLogs.append(auditEntry),
-      dataService.branding.saveMaintenanceModeCloud(enabled, currentUser.name),
-      dataService.branding.saveCloud(saved, currentUser.name).catch(() => {}),
-    ])
-      .then(() => {
-        if (dataService.isSupabaseConfigured()) setDbConnected(true);
-      })
-      .catch(handleCloudWriteError);
-    pushToast(
-      enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
-      enabled
-        ? 'Non-administrator sign-ins and active sessions are temporarily restricted. Administrator access remains active.'
-        : 'Maintenance Mode has been disabled. Approved users may now sign in normally.',
-      enabled ? 'warning' : 'success',
-    );
   };
 
   const handleUpdatePermissionMatrix = (nextMatrix: PermissionMatrix) => {
@@ -12290,8 +12343,10 @@ export default function App() {
                     teamChatEnabled={isTeamChatEnabled}
                     onToggleTeamChat={isSuperAdminOperator ? handleToggleTeamChat : undefined}
                     maintenanceModeEnabled={isMaintenanceModeEnabled}
+                    maintenanceUpdating={maintenanceUpdating}
+                    canManageMaintenance={canManageMaintenance}
                     onToggleMaintenanceMode={
-                      isSuperAdminOperator || currentUser.role === 'Admin'
+                      canManageMaintenance
                         ? (enabled) => void handleToggleMaintenanceMode(enabled)
                         : undefined
                     }

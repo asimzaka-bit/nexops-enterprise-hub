@@ -77,6 +77,7 @@ import {
   formatStorageSize,
   getFocusRemainingLabel,
   isFocusModeCurrentlyActive,
+  isMaintenanceAdminEmail,
   isMemberOutOfOfficeActive,
   isSuperAdminEmail,
   normalizeCorporateThemeCombo,
@@ -154,6 +155,8 @@ interface UserSettingsViewProps {
   teamChatEnabled?: boolean;
   onToggleTeamChat?: (enabled: boolean) => void;
   maintenanceModeEnabled?: boolean;
+  maintenanceUpdating?: boolean;
+  canManageMaintenance?: boolean;
   onToggleMaintenanceMode?: (enabled: boolean) => void;
   onNotify?: (
     title: string,
@@ -278,6 +281,8 @@ export function UserSettingsView({
   teamChatEnabled = true,
   onToggleTeamChat,
   maintenanceModeEnabled = false,
+  maintenanceUpdating = false,
+  canManageMaintenance,
   onToggleMaintenanceMode,
   onNotify,
   viewport,
@@ -289,19 +294,30 @@ export function UserSettingsView({
   const isSuperAdmin = activeRole === 'Admin' && isSuperAdminEmail(currentUser.email);
   const isAdminOrSuperAdmin =
     activeRole === 'Admin' || isSuperAdminEmail(currentUser.email);
+  const hasMaintenanceAccess =
+    canManageMaintenance ?? (isAdminOrSuperAdmin || isMaintenanceAdminEmail(currentUser.email));
 
   const effectiveSection: SettingsMenuItemId = useMemo(() => {
+    if (selectedSection === 'maintenance' && hasMaintenanceAccess && onToggleMaintenanceMode) {
+      return 'maintenance';
+    }
     if (!isAdminOrSuperAdmin && !STANDARD_USER_SETTINGS_SECTIONS.includes(selectedSection)) {
       return 'appearance';
     }
     if (selectedSection === 'team_chat' && !isSuperAdmin) {
       return 'appearance';
     }
-    if (selectedSection === 'maintenance' && !isAdminOrSuperAdmin) {
+    if (selectedSection === 'maintenance' && !hasMaintenanceAccess) {
       return 'appearance';
     }
     return selectedSection;
-  }, [isAdminOrSuperAdmin, isSuperAdmin, selectedSection]);
+  }, [
+    hasMaintenanceAccess,
+    isAdminOrSuperAdmin,
+    isSuperAdmin,
+    onToggleMaintenanceMode,
+    selectedSection,
+  ]);
 
   useEffect(() => {
     if (effectiveSection !== selectedSection) {
@@ -515,7 +531,7 @@ export function UserSettingsView({
             },
           ]
         : []),
-      ...(isAdminOrSuperAdmin && onToggleMaintenanceMode
+      ...(hasMaintenanceAccess && onToggleMaintenanceMode
         ? [
             {
               id: 'maintenance' as const,
@@ -583,6 +599,7 @@ export function UserSettingsView({
   }, [
     activeCorporateComboMeta.shortLabel,
     currentUser,
+    hasMaintenanceAccess,
     isAdminOrSuperAdmin,
     isDarkMode,
     isSuperAdmin,
@@ -1600,7 +1617,7 @@ export function UserSettingsView({
         )}
 
         {/* Admin / Super Admin Only: Maintenance Mode 1-Click Control */}
-        {effectiveSection === 'maintenance' && isAdminOrSuperAdmin && onToggleMaintenanceMode && (
+        {effectiveSection === 'maintenance' && hasMaintenanceAccess && onToggleMaintenanceMode && (
           <section
             id="settings-section-maintenance"
             aria-label="Maintenance Mode Control"
@@ -1649,21 +1666,24 @@ export function UserSettingsView({
               <div className="flex shrink-0 items-center gap-2.5">
                 <span
                   className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
-                    maintenanceModeEnabled
-                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
-                      : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    maintenanceUpdating
+                      ? 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : maintenanceModeEnabled
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
+                        : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {maintenanceModeEnabled ? 'On' : 'Off'}
+                  {maintenanceUpdating ? 'Updating...' : maintenanceModeEnabled ? 'On' : 'Off'}
                 </span>
                 <button
                   type="button"
                   id="admin-maintenance-mode-toggle"
                   role="switch"
+                  disabled={maintenanceUpdating}
                   aria-checked={maintenanceModeEnabled}
                   aria-label="Maintenance Mode"
                   onClick={() => onToggleMaintenanceMode(!maintenanceModeEnabled)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 disabled:cursor-wait disabled:opacity-60 ${
                     maintenanceModeEnabled
                       ? 'border-amber-600 bg-amber-600'
                       : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'

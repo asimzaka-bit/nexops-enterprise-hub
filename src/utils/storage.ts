@@ -63,6 +63,21 @@ export function isSuperAdminEmail(email?: string | null): boolean {
   return (email ?? '').trim().toLowerCase() === SUPER_ADMIN_EMAIL;
 }
 
+export function isMaintenanceAdminEmail(email?: string | null): boolean {
+  const clean = (email ?? '').trim().toLowerCase();
+  if (!clean) return false;
+  if (isSuperAdminEmail(clean)) return true;
+  const envAdminsRaw =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_NEXOPS_ADMIN_EMAILS as string | undefined) ?? ''
+      : '';
+  return envAdminsRaw
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(clean);
+}
+
 export function isSuperAdminEmployeeId(employeeId?: string | null): boolean {
   return (employeeId ?? '').trim().toUpperCase() === 'EMPLOYEE 1';
 }

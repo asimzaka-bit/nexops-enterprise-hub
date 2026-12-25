@@ -3427,19 +3427,50 @@ export const dataService = {
       });
     },
 
-    async fetchServerMaintenanceMode(): Promise<{ enabled: boolean; source: string } | null> {
+    async fetchServerMaintenanceMode(): Promise<{
+      enabled: boolean;
+      source: string;
+      persisted?: string;
+    } | null> {
       try {
         const res = await fetch('/api/maintenance/status', {
           method: 'GET',
           cache: 'no-store',
         });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { enabled?: unknown; source?: unknown };
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
+          return null;
+        }
+        const data = (await res.json()) as {
+          enabled?: unknown;
+          source?: unknown;
+          persisted?: unknown;
+        };
         if (typeof data.enabled !== 'boolean') return null;
         return {
           enabled: data.enabled,
           source: typeof data.source === 'string' ? data.source : 'server',
+          persisted: typeof data.persisted === 'string' ? data.persisted : undefined,
         };
+      } catch (err) {
+        console.warn('[Maintenance Mode] Unable to query server status:', err);
+        return null;
+      }
+    },
+
+    async fetchServerMaintenanceAccess(email?: string, role?: Role): Promise<boolean | null> {
+      try {
+        const params = new URLSearchParams();
+        if (email) params.set('email', email);
+        if (role) params.set('role', role);
+        const res = await fetch(`/api/maintenance/access?${params.toString()}`, {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) return null;
+        const data = (await res.json()) as { allowed?: unknown };
+        return typeof data.allowed === 'boolean' ? data.allowed : null;
       } catch {
         return null;
       }
@@ -3449,29 +3480,99 @@ export const dataService = {
       enabled: boolean,
       actorEmail: string,
       actorRole: Role,
-    ): Promise<{ ok: boolean; error?: string; enabled?: boolean }> {
+    ): Promise<{
+      ok: boolean;
+      forbidden?: boolean;
+      error?: string;
+      enabled?: boolean;
+      persisted?: 'file' | 'memory' | 'fallback';
+      warning?: string;
+    }> {
       try {
         const res = await fetch('/api/maintenance/toggle', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ enabled, actorEmail, actorRole }),
         });
-        const data = (await res.json().catch(() => ({}))) as {
-          enabled?: unknown;
-          error?: unknown;
-        };
+        const contentType = res.headers.get('content-type') || '';
+        const isJson = contentType.includes('application/json');
+        const data = isJson
+          ? ((await res.json().catch(() => ({}))) as {
+              enabled?: unknown;
+              error?: unknown;
+              persisted?: unknown;
+            })
+          : {};
+
         if (!res.ok) {
+          const fallbackSnippet = !isJson ? (await res.text().catch(() => '')).slice(0, 160) : '';
+          console.error('[Maintenance Mode] Server toggle returned non-OK response:', {
+            status: res.status,
+            contentType,
+            error: data.error ?? (fallbackSnippet || 'Non-JSON error response'),
+          });
+
+          if (res.status === 403) {
+            return {
+              ok: false,
+              forbidden: true,
+              error:
+                typeof data.error === 'string'
+                  ? data.error
+                  : 'Administrator authorization is required to update Maintenance Mode.',
+            };
+          }
+
+          if (res.status === 400) {
+            return {
+              ok: false,
+              error:
+                typeof data.error === 'string'
+                  ? data.error
+                  : 'Invalid Maintenance Mode configuration payload.',
+            };
+          }
+
+          // Static/read-only/serverless host without writable Express API — fall back cleanly
           return {
-            ok: false,
-            error: typeof data.error === 'string' ? data.error : 'Failed to update Maintenance Mode.',
+            ok: true,
+            enabled,
+            persisted: 'fallback',
+            warning: `Server endpoint returned HTTP ${res.status}; saved to workspace and cloud state.`,
           };
         }
+
+        if (!isJson) {
+          console.warn(
+            '[Maintenance Mode] Server returned non-JSON success response (likely SPA fallback); persisting via workspace and cloud state.',
+            { status: res.status, contentType },
+          );
+          return {
+            ok: true,
+            enabled,
+            persisted: 'fallback',
+            warning: 'Server API unavailable; saved to workspace and cloud state.',
+          };
+        }
+
+        const persisted: 'file' | 'memory' | 'fallback' =
+          data.persisted === 'memory' ? 'memory' : 'file';
         return {
           ok: true,
           enabled: typeof data.enabled === 'boolean' ? data.enabled : enabled,
+          persisted,
         };
-      } catch {
-        return { ok: true, enabled };
+      } catch (err) {
+        console.warn(
+          '[Maintenance Mode] Server toggle request failed; persisting via workspace and cloud state.',
+          err instanceof Error ? err.message : err,
+        );
+        return {
+          ok: true,
+          enabled,
+          persisted: 'fallback',
+          warning: 'Server endpoint unreachable; saved to workspace and cloud state.',
+        };
       }
     },
 
@@ -3488,7 +3589,8 @@ export const dataService = {
         if (res.status === 403) {
           return { allowed: false, maintenanceMode: true };
         }
-        if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) {
           return { allowed: true, maintenanceMode: false };
         }
         const data = (await res.json()) as { allowed?: unknown; maintenanceMode?: unknown };
