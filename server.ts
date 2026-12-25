@@ -75,6 +75,121 @@ async function startServer() {
     });
   });
 
+  // Server-side persisted Maintenance Mode state (env fallback + persisted JSON)
+  const MAINTENANCE_MESSAGE = 'Please try again later.';
+  const maintenanceStateFile = path.resolve(__dirname, '.nexops-maintenance.json');
+
+  interface MaintenanceState {
+    enabled: boolean;
+    updatedAt: string | null;
+    updatedBy: string | null;
+    source: 'env' | 'state' | 'default';
+  }
+
+  const readMaintenanceState = (): MaintenanceState => {
+    try {
+      if (fs.existsSync(maintenanceStateFile)) {
+        const parsed = JSON.parse(fs.readFileSync(maintenanceStateFile, 'utf8')) as Partial<MaintenanceState>;
+        if (typeof parsed.enabled === 'boolean') {
+          return {
+            enabled: parsed.enabled,
+            updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : null,
+            updatedBy: typeof parsed.updatedBy === 'string' ? parsed.updatedBy : null,
+            source: 'state',
+          };
+        }
+      }
+    } catch {
+      // Fall back to env/default if state file cannot be parsed
+    }
+    const envFlag = (process.env.MAINTENANCE_MODE ?? '').trim().toLowerCase();
+    if (envFlag === 'true' || envFlag === '1') {
+      return { enabled: true, updatedAt: null, updatedBy: 'env', source: 'env' };
+    }
+    return { enabled: false, updatedAt: null, updatedBy: null, source: 'default' };
+  };
+
+  const writeMaintenanceState = (enabled: boolean, updatedBy: string | null): MaintenanceState => {
+    const next: MaintenanceState = {
+      enabled,
+      updatedAt: new Date().toISOString(),
+      updatedBy,
+      source: 'state',
+    };
+    try {
+      fs.writeFileSync(maintenanceStateFile, JSON.stringify(next, null, 2), 'utf8');
+    } catch (err) {
+      console.error('[Maintenance Mode] Unable to persist state file:', err);
+    }
+    return next;
+  };
+
+  const isMaintenanceAdmin = (email?: string, role?: string): boolean => {
+    if (role === 'Admin') return true;
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    if (!cleanEmail) return false;
+    const superAdminEmail = (process.env.SUPER_ADMIN_EMAIL ?? 'hassanzaka018@gmail.com')
+      .trim()
+      .toLowerCase();
+    if (cleanEmail === superAdminEmail) return true;
+    const extraAdmins = (process.env.NEXOPS_ADMIN_EMAILS ?? '')
+      .split(',')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean);
+    return extraAdmins.includes(cleanEmail);
+  };
+
+  app.get('/api/maintenance/status', (_req, res) => {
+    const state = readMaintenanceState();
+    res.json({
+      enabled: state.enabled,
+      message: state.enabled ? MAINTENANCE_MESSAGE : null,
+      updatedAt: state.updatedAt,
+      updatedBy: state.updatedBy,
+      source: state.source,
+    });
+  });
+
+  app.post('/api/maintenance/check-login', (req, res) => {
+    const state = readMaintenanceState();
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+    const role = typeof req.body?.role === 'string' ? req.body.role : '';
+    if (state.enabled && !isMaintenanceAdmin(email, role)) {
+      res.status(403).json({
+        allowed: false,
+        maintenanceMode: true,
+        error: MAINTENANCE_MESSAGE,
+      });
+      return;
+    }
+    res.json({
+      allowed: true,
+      maintenanceMode: state.enabled,
+    });
+  });
+
+  app.post('/api/maintenance/toggle', (req, res) => {
+    const enabled = req.body?.enabled;
+    const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail.trim() : '';
+    const actorRole = typeof req.body?.actorRole === 'string' ? req.body.actorRole.trim() : '';
+    if (typeof enabled !== 'boolean') {
+      res.status(400).json({ error: 'Invalid maintenance mode toggle payload.' });
+      return;
+    }
+    if (!isMaintenanceAdmin(actorEmail, actorRole)) {
+      res.status(403).json({ error: 'Only Admin / Super Admin can toggle Maintenance Mode.' });
+      return;
+    }
+    const next = writeMaintenanceState(enabled, actorEmail || 'Admin');
+    res.json({
+      enabled: next.enabled,
+      message: next.enabled ? MAINTENANCE_MESSAGE : null,
+      updatedAt: next.updatedAt,
+      updatedBy: next.updatedBy,
+      source: next.source,
+    });
+  });
+
   app.post('/api/ai/review-brief', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     if (!checkAiRateLimit(clientIp)) {

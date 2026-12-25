@@ -42,6 +42,7 @@ import {
   Trash2,
   Type,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -102,6 +103,7 @@ type SettingsMenuItemId =
   | 'storage'
   | 'profile'
   | 'team_chat'
+  | 'maintenance'
   | 'ooo'
   | 'password'
   | 'security'
@@ -151,6 +153,8 @@ interface UserSettingsViewProps {
   onSignOutAllDevices?: () => Promise<void> | void;
   teamChatEnabled?: boolean;
   onToggleTeamChat?: (enabled: boolean) => void;
+  maintenanceModeEnabled?: boolean;
+  onToggleMaintenanceMode?: (enabled: boolean) => void;
   onNotify?: (
     title: string,
     description?: string,
@@ -273,6 +277,8 @@ export function UserSettingsView({
   onSignOutAllDevices,
   teamChatEnabled = true,
   onToggleTeamChat,
+  maintenanceModeEnabled = false,
+  onToggleMaintenanceMode,
   onNotify,
   viewport,
 }: UserSettingsViewProps) {
@@ -289,6 +295,9 @@ export function UserSettingsView({
       return 'appearance';
     }
     if (selectedSection === 'team_chat' && !isSuperAdmin) {
+      return 'appearance';
+    }
+    if (selectedSection === 'maintenance' && !isAdminOrSuperAdmin) {
       return 'appearance';
     }
     return selectedSection;
@@ -506,6 +515,19 @@ export function UserSettingsView({
             },
           ]
         : []),
+      ...(isAdminOrSuperAdmin && onToggleMaintenanceMode
+        ? [
+            {
+              id: 'maintenance' as const,
+              label: 'Maintenance Mode',
+              sublabel: 'Admin update lock',
+              tab: 'profile' as const,
+              targetId: 'settings-section-maintenance',
+              icon: Wrench,
+              statusPill: maintenanceModeEnabled ? 'On' : 'Off',
+            },
+          ]
+        : []),
       ...(isAdminOrSuperAdmin && onSaveDelegation
         ? [
             {
@@ -564,7 +586,9 @@ export function UserSettingsView({
     isAdminOrSuperAdmin,
     isDarkMode,
     isSuperAdmin,
+    maintenanceModeEnabled,
     onSaveDelegation,
+    onToggleMaintenanceMode,
     onToggleTeamChat,
     preferences.fontStyle,
     preferences.textScale,
@@ -841,13 +865,21 @@ export function UserSettingsView({
                           {item.statusPill && (
                             <span
                               className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                isSelected
-                                  ? teamChatEnabled
-                                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                    : 'border-slate-300 bg-slate-100 text-slate-700'
-                                  : teamChatEnabled
-                                    ? 'border-emerald-300/60 bg-emerald-500/25 text-white'
-                                    : 'border-blue-400/50 bg-blue-800/80 text-blue-100'
+                                item.id === 'maintenance'
+                                  ? isSelected
+                                    ? maintenanceModeEnabled
+                                      ? 'border-amber-300 bg-amber-50 text-amber-800'
+                                      : 'border-slate-300 bg-slate-100 text-slate-700'
+                                    : maintenanceModeEnabled
+                                      ? 'border-amber-300/70 bg-amber-500/30 text-white'
+                                      : 'border-blue-400/50 bg-blue-800/80 text-blue-100'
+                                  : isSelected
+                                    ? teamChatEnabled
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                      : 'border-slate-300 bg-slate-100 text-slate-700'
+                                    : teamChatEnabled
+                                      ? 'border-emerald-300/60 bg-emerald-500/25 text-white'
+                                      : 'border-blue-400/50 bg-blue-800/80 text-blue-100'
                               }`}
                             >
                               {item.statusPill}
@@ -1559,6 +1591,87 @@ export function UserSettingsView({
                   <span
                     className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
                       teamChatEnabled ? 'translate-x-5.5' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Admin / Super Admin Only: Maintenance Mode 1-Click Control */}
+        {effectiveSection === 'maintenance' && isAdminOrSuperAdmin && onToggleMaintenanceMode && (
+          <section
+            id="settings-section-maintenance"
+            aria-label="Maintenance Mode Control"
+            className="min-w-0 rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-400">
+                  <Wrench className="h-4 w-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                      Maintenance Mode
+                    </h2>
+                    <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300">
+                      Admin / Super Admin Only
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Temporarily restrict non-administrator sign-ins during scheduled system updates.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedSection('appearance')}
+                aria-label="Close Maintenance Mode Settings"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Close</span>
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  Restrict Non-Administrator Access During Updates
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  When enabled, non-administrator sign-in attempts and active sessions are blocked and display only &ldquo;Please try again later.&rdquo; Administrator and Super Admin accounts retain full access so updates may be completed and Maintenance Mode disabled.
+                </p>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                    maintenanceModeEnabled
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {maintenanceModeEnabled ? 'On' : 'Off'}
+                </span>
+                <button
+                  type="button"
+                  id="admin-maintenance-mode-toggle"
+                  role="switch"
+                  aria-checked={maintenanceModeEnabled}
+                  aria-label="Maintenance Mode"
+                  onClick={() => onToggleMaintenanceMode(!maintenanceModeEnabled)}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${
+                    maintenanceModeEnabled
+                      ? 'border-amber-600 bg-amber-600'
+                      : 'border-slate-300 bg-slate-200 dark:border-slate-700 dark:bg-slate-800'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      maintenanceModeEnabled ? 'translate-x-5.5' : 'translate-x-1'
                     }`}
                   />
                 </button>

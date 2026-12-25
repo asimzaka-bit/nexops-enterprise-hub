@@ -85,6 +85,7 @@ import {
   EditorChangePayload,
   FocusSnoozeDuration,
   LeaveRequest,
+  MAINTENANCE_MODE_ERROR_MESSAGE,
   MeetingActionItem,
   MeetingActionStatus,
   MeetingMinute,
@@ -215,6 +216,12 @@ export default function App() {
   useEffect(() => {
     teamChatEnabledRef.current = isTeamChatEnabled;
   }, [isTeamChatEnabled]);
+  const isMaintenanceModeEnabled = Boolean(branding.maintenanceMode);
+  const maintenanceModeRef = useRef<boolean>(isMaintenanceModeEnabled);
+  useEffect(() => {
+    maintenanceModeRef.current = isMaintenanceModeEnabled;
+  }, [isMaintenanceModeEnabled]);
+  const [maintenanceBlockedMessage, setMaintenanceBlockedMessage] = useState<string | null>(null);
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     dataService.auth.loadSessionSync(),
   );
@@ -2297,17 +2304,34 @@ export default function App() {
               );
             }
           } else if (
+            key === SYSTEM_STATE_KEYS.MAINTENANCE_MODE &&
+            payload.new &&
+            typeof record?.payload === 'object' &&
+            record.payload !== null
+          ) {
+            const flag = (record.payload as { enabled?: unknown }).enabled;
+            if (typeof flag === 'boolean') {
+              setBranding((prev) =>
+                dataService.branding.saveSync({
+                  ...prev,
+                  maintenanceMode: flag,
+                }),
+              );
+            }
+          } else if (
             key === SYSTEM_STATE_KEYS.BRANDING &&
             payload.new &&
             typeof record?.payload === 'object' &&
             record.payload !== null
           ) {
-            const flag = (record.payload as { teamChatEnabled?: unknown }).teamChatEnabled;
-            if (typeof flag === 'boolean') {
+            const chatFlag = (record.payload as { teamChatEnabled?: unknown }).teamChatEnabled;
+            const maintFlag = (record.payload as { maintenanceMode?: unknown }).maintenanceMode;
+            if (typeof chatFlag === 'boolean' || typeof maintFlag === 'boolean') {
               setBranding((prev) =>
                 dataService.branding.saveSync({
                   ...prev,
-                  teamChatEnabled: flag,
+                  ...(typeof chatFlag === 'boolean' ? { teamChatEnabled: chatFlag } : {}),
+                  ...(typeof maintFlag === 'boolean' ? { maintenanceMode: maintFlag } : {}),
                 }),
               );
             }
@@ -2590,6 +2614,17 @@ export default function App() {
           'info',
         );
       })
+      .on('broadcast', { event: 'maintenance:availability' }, (payload) => {
+        const update = payload.payload as { enabled?: boolean } | undefined;
+        if (typeof update?.enabled !== 'boolean') return;
+        const nextEnabled = update.enabled;
+        setBranding((prev) =>
+          dataService.branding.saveSync({
+            ...prev,
+            maintenanceMode: nextEnabled,
+          }),
+        );
+      })
       .subscribe();
 
     const userScopedChannel = client
@@ -2651,19 +2686,28 @@ export default function App() {
     };
   }, [authSession?.isAuthenticated, authSession?.userEmail, isApprovedUser, pushToast]);
 
-  // Cross-tab browser synchronization for global Team Chat On/Off toggle
+  // Cross-tab browser synchronization for global Team Chat & Maintenance Mode toggles
   useEffect(() => {
     const handleStorageSync = (e: StorageEvent) => {
       if (e.key !== 'nexops_enterprise_branding_v1' || !e.newValue) return;
       try {
-        const parsed = JSON.parse(e.newValue) as { teamChatEnabled?: unknown };
-        if (typeof parsed.teamChatEnabled === 'boolean') {
-          const nextEnabled = parsed.teamChatEnabled;
-          setBranding((prev) =>
-            prev.teamChatEnabled === nextEnabled
-              ? prev
-              : { ...prev, teamChatEnabled: nextEnabled },
-          );
+        const parsed = JSON.parse(e.newValue) as {
+          teamChatEnabled?: unknown;
+          maintenanceMode?: unknown;
+        };
+        if (
+          typeof parsed.teamChatEnabled === 'boolean' ||
+          typeof parsed.maintenanceMode === 'boolean'
+        ) {
+          setBranding((prev) => ({
+            ...prev,
+            ...(typeof parsed.teamChatEnabled === 'boolean'
+              ? { teamChatEnabled: parsed.teamChatEnabled }
+              : {}),
+            ...(typeof parsed.maintenanceMode === 'boolean'
+              ? { maintenanceMode: parsed.maintenanceMode }
+              : {}),
+          }));
         }
       } catch {
         // Ignore malformed localStorage payload
@@ -2672,6 +2716,7 @@ export default function App() {
 
     window.addEventListener('storage', handleStorageSync);
     let bc: BroadcastChannel | null = null;
+    let maintBc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         bc = new BroadcastChannel('nexops_team_chat_control');
@@ -2690,10 +2735,28 @@ export default function App() {
       } catch {
         bc = null;
       }
+      try {
+        maintBc = new BroadcastChannel('nexops_maintenance_control');
+        maintBc.onmessage = (evt) => {
+          const payload = evt.data as { enabled?: unknown } | undefined;
+          if (typeof payload?.enabled === 'boolean') {
+            const nextEnabled = payload.enabled;
+            setBranding((prev) =>
+              dataService.branding.saveSync({
+                ...prev,
+                maintenanceMode: nextEnabled,
+              }),
+            );
+          }
+        };
+      } catch {
+        maintBc = null;
+      }
     }
 
     return () => {
       window.removeEventListener('storage', handleStorageSync);
+      maintBc?.close();
       bc?.close();
     };
   }, []);
@@ -2999,6 +3062,49 @@ export default function App() {
     };
   };
 
+  // Poll server-side Maintenance Mode state and immediately lock out active non-admin sessions
+  useEffect(() => {
+    let active = true;
+    const syncServerMaintenance = async () => {
+      const serverState = await dataService.branding.fetchServerMaintenanceMode();
+      if (!active || !serverState) return;
+      setBranding((prev) => {
+        if (Boolean(prev.maintenanceMode) === serverState.enabled) return prev;
+        return dataService.branding.saveSync({
+          ...prev,
+          maintenanceMode: serverState.enabled,
+        });
+      });
+    };
+    void syncServerMaintenance();
+    const timer = window.setInterval(() => {
+      void syncServerMaintenance();
+    }, 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isMaintenanceModeEnabled) {
+      setMaintenanceBlockedMessage(null);
+      return;
+    }
+    if (isSigningInRef.current) return;
+    if (!authSession || !authSession.isAuthenticated) return;
+    const sessionIsAdmin =
+      isSuperAdminOperator ||
+      isSuperAdminEmail(authSession.userEmail) ||
+      currentUser.role === 'Admin';
+    if (!sessionIsAdmin) {
+      dataService.auth.clearSessionSync();
+      void dataService.auth.signOut().catch(() => {});
+      setAuthSession(null);
+      setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+    }
+  }, [isMaintenanceModeEnabled, authSession, isSuperAdminOperator, currentUser.role]);
+
   // Authentication Handlers (Production-Only, 2-Step Login)
   const handleEmailSignIn = async (
     email: string,
@@ -3007,11 +3113,29 @@ export default function App() {
   ) => {
     isSigningInRef.current = true;
     try {
+      const serverMaint = await dataService.branding.fetchServerMaintenanceMode();
+      const maintActive = serverMaint ? serverMaint.enabled : maintenanceModeRef.current;
+
       const { user, session, wasInsertedPending } = await dataService.auth.signInWithEmail(
         email,
         password,
         rememberSession,
       );
+
+      const isAdminAccount =
+        user.role === 'Admin' || isSuperAdminEmail(user.email);
+      const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
+        user.email,
+        user.role,
+      );
+      if ((maintActive || !serverLoginCheck.allowed) && !isAdminAccount) {
+        dataService.auth.clearSessionSync();
+        void dataService.auth.signOut().catch(() => {});
+        setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
+      }
+
+      setMaintenanceBlockedMessage(null);
       const step1Session: AuthSession = {
         ...session,
         identityVerified: false,
@@ -3075,6 +3199,9 @@ export default function App() {
         throw new Error('Google account did not return an email address.');
       }
 
+      const serverMaint = await dataService.branding.fetchServerMaintenanceMode();
+      const maintActive = serverMaint ? serverMaint.enabled : maintenanceModeRef.current;
+
       const { user, session, wasInsertedPending } =
         await dataService.auth.signInWithGoogleUser(
           {
@@ -3086,6 +3213,20 @@ export default function App() {
           true,
         );
 
+      const isAdminAccount =
+        user.role === 'Admin' || isSuperAdminEmail(user.email);
+      const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
+        user.email,
+        user.role,
+      );
+      if ((maintActive || !serverLoginCheck.allowed) && !isAdminAccount) {
+        dataService.auth.clearSessionSync();
+        void dataService.auth.signOut().catch(() => {});
+        setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
+      }
+
+      setMaintenanceBlockedMessage(null);
       if (accessToken) {
         setGoogleToken(accessToken);
       }
@@ -10946,6 +11087,10 @@ export default function App() {
         typeof nextBranding.teamChatEnabled === 'boolean'
           ? nextBranding.teamChatEnabled
           : branding.teamChatEnabled ?? true,
+      maintenanceMode:
+        typeof nextBranding.maintenanceMode === 'boolean'
+          ? nextBranding.maintenanceMode
+          : branding.maintenanceMode ?? false,
     });
     setBranding(saved);
     const sla = saved.slaPolicy ?? DEFAULT_SLA_POLICY;
@@ -10982,6 +11127,7 @@ export default function App() {
     const preserved = dataService.branding.saveSync({
       ...defaults,
       teamChatEnabled: branding.teamChatEnabled ?? true,
+      maintenanceMode: branding.maintenanceMode ?? false,
     });
     setBranding(preserved);
     const auditEntry = createAuditEvent(
@@ -11093,6 +11239,80 @@ export default function App() {
         ? 'Floating Team Chat button and chat panel are now active for all users across the workspace.'
         : 'Floating Team Chat button and chat panel are now hidden for all users across the workspace.',
       enabled ? 'success' : 'info',
+    );
+  };
+
+  const handleToggleMaintenanceMode = async (enabled: boolean) => {
+    const canToggleMaintenance = isSuperAdminOperator || currentUser.role === 'Admin';
+    if (!canToggleMaintenance) {
+      denyPermission('Toggle Maintenance Mode', 'Admin');
+      return;
+    }
+    const serverRes = await dataService.branding.setServerMaintenanceMode(
+      enabled,
+      currentUser.email,
+      currentUser.role,
+    );
+    if (!serverRes.ok) {
+      pushToast(
+        'Maintenance Mode Update Failed',
+        serverRes.error || 'Unable to persist Maintenance Mode on the server.',
+        'error',
+      );
+      return;
+    }
+    const saved = dataService.branding.saveSync({
+      ...branding,
+      maintenanceMode: enabled,
+    });
+    setBranding(saved);
+    if (!enabled) {
+      setMaintenanceBlockedMessage(null);
+    }
+    if (commsChannelRef.current) {
+      void commsChannelRef.current.send({
+        type: 'broadcast',
+        event: 'maintenance:availability',
+        payload: {
+          enabled,
+          updatedByEmail: currentUser.email,
+          updatedAt: new Date().toISOString(),
+        },
+      });
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const bc = new BroadcastChannel('nexops_maintenance_control');
+        bc.postMessage({ enabled });
+        bc.close();
+      } catch {
+        // Ignore BroadcastChannel errors
+      }
+    }
+    const auditEntry = createAuditEvent(
+      'SYS-MAINTENANCE',
+      'Team Updated',
+      `${enabled ? 'Enabled' : 'Disabled'} workspace Maintenance Mode by ${currentUser.name}.`,
+    );
+    setState((prev) => ({
+      ...prev,
+      globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
+    }));
+    void Promise.all([
+      dataService.auditLogs.append(auditEntry),
+      dataService.branding.saveMaintenanceModeCloud(enabled, currentUser.name),
+      dataService.branding.saveCloud(saved, currentUser.name).catch(() => {}),
+    ])
+      .then(() => {
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      })
+      .catch(handleCloudWriteError);
+    pushToast(
+      enabled ? 'Maintenance Mode Enabled' : 'Maintenance Mode Disabled',
+      enabled
+        ? 'Non-administrator sign-ins and active sessions are temporarily restricted. Administrator access remains active.'
+        : 'Maintenance Mode has been disabled. Approved users may now sign in normally.',
+      enabled ? 'warning' : 'success',
     );
   };
 
@@ -11288,6 +11508,7 @@ export default function App() {
           allowInitialAdminSetup={!isAdminInitialized}
           initialRecoveryMode={passwordRecoveryState.active}
           initialRecoveryEmail={passwordRecoveryState.email}
+          maintenanceBlockedMessage={maintenanceBlockedMessage}
           onClearRecoveryMode={() =>
             setPasswordRecoveryState({ active: false, email: '' })
           }
@@ -12068,6 +12289,12 @@ export default function App() {
                     onSignOutAllDevices={handleSignOutAllDevices}
                     teamChatEnabled={isTeamChatEnabled}
                     onToggleTeamChat={isSuperAdminOperator ? handleToggleTeamChat : undefined}
+                    maintenanceModeEnabled={isMaintenanceModeEnabled}
+                    onToggleMaintenanceMode={
+                      isSuperAdminOperator || currentUser.role === 'Admin'
+                        ? (enabled) => void handleToggleMaintenanceMode(enabled)
+                        : undefined
+                    }
                     onNotify={pushToast}
                     viewport={viewport}
                   />

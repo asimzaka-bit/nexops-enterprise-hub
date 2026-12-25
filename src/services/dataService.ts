@@ -380,6 +380,7 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingConfig = {
   approvalBudgetThresholdUsd: 5000,
   slaPolicy: { ...DEFAULT_SLA_POLICY },
   teamChatEnabled: true,
+  maintenanceMode: false,
 };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
@@ -1087,6 +1088,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
         slaPolicy: { ...DEFAULT_SLA_POLICY },
         shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
         teamChatEnabled: true,
+        maintenanceMode: false,
       };
     }
     const parsed = JSON.parse(raw) as Partial<CompanyBrandingConfig>;
@@ -1112,6 +1114,8 @@ function readBrandingConfig(): CompanyBrandingConfig {
       shiftRosters: normalizeShiftRosters(parsed.shiftRosters, departments),
       teamChatEnabled:
         typeof parsed.teamChatEnabled === 'boolean' ? parsed.teamChatEnabled : true,
+      maintenanceMode:
+        typeof parsed.maintenanceMode === 'boolean' ? parsed.maintenanceMode : false,
     };
   } catch {
     return {
@@ -1119,6 +1123,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
       slaPolicy: { ...DEFAULT_SLA_POLICY },
       shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
       teamChatEnabled: true,
+      maintenanceMode: false,
     };
   }
 }
@@ -1140,6 +1145,8 @@ function writeBrandingConfig(config: CompanyBrandingConfig): CompanyBrandingConf
     shiftRosters: normalizeShiftRosters(config.shiftRosters, departments),
     teamChatEnabled:
       typeof config.teamChatEnabled === 'boolean' ? config.teamChatEnabled : true,
+    maintenanceMode:
+      typeof config.maintenanceMode === 'boolean' ? config.maintenanceMode : false,
   };
   try {
     localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(normalized));
@@ -2317,6 +2324,7 @@ export const SUPABASE_TABLE_REGISTRY: {
 export const SYSTEM_STATE_KEYS = {
   BRANDING: 'branding',
   TEAM_CHAT_ENABLED: 'nexops_team_chat_enabled',
+  MAINTENANCE_MODE: 'nexops_maintenance_mode',
   PERMISSION_MATRIX: 'permission_matrix',
   ANNOUNCEMENTS: 'announcements',
   TEAM_DIRECTORY: 'team_directory',
@@ -2341,6 +2349,7 @@ export const SYSTEM_STATE_KEYS = {
 const SHARED_SYSTEM_STATE_KEYS = [
   SYSTEM_STATE_KEYS.BRANDING,
   SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED,
+  SYSTEM_STATE_KEYS.MAINTENANCE_MODE,
   SYSTEM_STATE_KEYS.PERMISSION_MATRIX,
   SYSTEM_STATE_KEYS.ANNOUNCEMENTS,
   SYSTEM_STATE_KEYS.TEAM_DIRECTORY,
@@ -2626,6 +2635,10 @@ function normalizeBrandingCandidate(raw: unknown, fallback: CompanyBrandingConfi
       typeof parsed.teamChatEnabled === 'boolean'
         ? parsed.teamChatEnabled
         : (fallback.teamChatEnabled ?? true),
+    maintenanceMode:
+      typeof parsed.maintenanceMode === 'boolean'
+        ? parsed.maintenanceMode
+        : (fallback.maintenanceMode ?? false),
   };
 }
 
@@ -2635,6 +2648,16 @@ function extractTeamChatEnabledFlag(payload: unknown): boolean | undefined {
     const rec = payload as Record<string, unknown>;
     if (typeof rec.enabled === 'boolean') return rec.enabled;
     if (typeof rec.teamChatEnabled === 'boolean') return rec.teamChatEnabled;
+  }
+  return undefined;
+}
+
+function extractMaintenanceModeFlag(payload: unknown): boolean | undefined {
+  if (typeof payload === 'boolean') return payload;
+  if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (typeof rec.enabled === 'boolean') return rec.enabled;
+    if (typeof rec.maintenanceMode === 'boolean') return rec.maintenanceMode;
   }
   return undefined;
 }
@@ -3380,6 +3403,103 @@ export const dataService = {
         ]);
       });
     },
+
+    async saveMaintenanceModeCloud(enabled: boolean, updatedBy?: string): Promise<void> {
+      const current = readBrandingConfig();
+      const updatedBranding = writeBrandingConfig({ ...current, maintenanceMode: enabled });
+      await retrySupabaseWrite('Maintenance Mode Sync', async () => {
+        await Promise.all([
+          dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.MAINTENANCE_MODE,
+            {
+              enabled,
+              updatedBy: updatedBy ?? null,
+              updatedAt: new Date().toISOString(),
+            },
+            updatedBy,
+          ),
+          dataService.systemState.upsertKey(
+            SYSTEM_STATE_KEYS.BRANDING,
+            updatedBranding,
+            updatedBy,
+          ),
+        ]);
+      });
+    },
+
+    async fetchServerMaintenanceMode(): Promise<{ enabled: boolean; source: string } | null> {
+      try {
+        const res = await fetch('/api/maintenance/status', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { enabled?: unknown; source?: unknown };
+        if (typeof data.enabled !== 'boolean') return null;
+        return {
+          enabled: data.enabled,
+          source: typeof data.source === 'string' ? data.source : 'server',
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    async setServerMaintenanceMode(
+      enabled: boolean,
+      actorEmail: string,
+      actorRole: Role,
+    ): Promise<{ ok: boolean; error?: string; enabled?: boolean }> {
+      try {
+        const res = await fetch('/api/maintenance/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled, actorEmail, actorRole }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          enabled?: unknown;
+          error?: unknown;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: typeof data.error === 'string' ? data.error : 'Failed to update Maintenance Mode.',
+          };
+        }
+        return {
+          ok: true,
+          enabled: typeof data.enabled === 'boolean' ? data.enabled : enabled,
+        };
+      } catch {
+        return { ok: true, enabled };
+      }
+    },
+
+    async checkServerMaintenanceLogin(
+      email: string,
+      role?: Role,
+    ): Promise<{ allowed: boolean; maintenanceMode: boolean }> {
+      try {
+        const res = await fetch('/api/maintenance/check-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, role }),
+        });
+        if (res.status === 403) {
+          return { allowed: false, maintenanceMode: true };
+        }
+        if (!res.ok) {
+          return { allowed: true, maintenanceMode: false };
+        }
+        const data = (await res.json()) as { allowed?: unknown; maintenanceMode?: unknown };
+        return {
+          allowed: data.allowed !== false,
+          maintenanceMode: data.maintenanceMode === true,
+        };
+      } catch {
+        return { allowed: true, maintenanceMode: false };
+      }
+    },
   },
 
   loadStateSync(): NexOpsState {
@@ -3515,11 +3635,15 @@ export const dataService = {
 
     const brandingRow = sysMap.get(SYSTEM_STATE_KEYS.BRANDING);
     const teamChatRow = sysMap.get(SYSTEM_STATE_KEYS.TEAM_CHAT_ENABLED);
+    const maintenanceRow = sysMap.get(SYSTEM_STATE_KEYS.MAINTENANCE_MODE);
     const baseBranding = brandingRow
       ? normalizeBrandingCandidate(brandingRow.payload, localBranding)
       : localBranding;
     const remoteTeamChatFlag = teamChatRow
       ? extractTeamChatEnabledFlag(teamChatRow.payload)
+      : undefined;
+    const remoteMaintenanceFlag = maintenanceRow
+      ? extractMaintenanceModeFlag(maintenanceRow.payload)
       : undefined;
     const branding = writeBrandingConfig({
       ...baseBranding,
@@ -3527,6 +3651,10 @@ export const dataService = {
         typeof remoteTeamChatFlag === 'boolean'
           ? remoteTeamChatFlag
           : baseBranding.teamChatEnabled ?? true,
+      maintenanceMode:
+        typeof remoteMaintenanceFlag === 'boolean'
+          ? remoteMaintenanceFlag
+          : baseBranding.maintenanceMode ?? false,
     });
 
     const masterKeyRow = sysMap.get(SYSTEM_STATE_KEYS.MASTER_KEY);

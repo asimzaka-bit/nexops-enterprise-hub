@@ -12,7 +12,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { CompanyBrandingConfig, Department } from '../types/nexops';
+import {
+  CompanyBrandingConfig,
+  Department,
+  MAINTENANCE_MODE_ERROR_MESSAGE,
+} from '../types/nexops';
 import { evaluatePasswordStrength, validateStrongPassword } from '../utils/storage';
 import { GoogleGColorIcon } from './GoogleWorkspaceIcons';
 import { NexOpsLogo } from './NexOpsLogo';
@@ -42,6 +46,7 @@ interface LoginScreenProps {
   allowInitialAdminSetup?: boolean;
   initialRecoveryMode?: boolean;
   initialRecoveryEmail?: string;
+  maintenanceBlockedMessage?: string | null;
   onClearRecoveryMode?: () => void;
   onEmailSignIn: (
     email: string,
@@ -111,6 +116,7 @@ export function LoginScreen({
   branding,
   initialRecoveryMode = false,
   initialRecoveryEmail = '',
+  maintenanceBlockedMessage = null,
   onClearRecoveryMode,
   onEmailSignIn,
   onGoogleSignIn,
@@ -195,6 +201,11 @@ export function LoginScreen({
       writeLoginGuard(resetGuard);
       setGuard(resetGuard);
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Unable to authenticate.';
+      if (rawMsg === MAINTENANCE_MODE_ERROR_MESSAGE) {
+        setError(MAINTENANCE_MODE_ERROR_MESSAGE);
+        return;
+      }
       const nextAttempts = currentGuard.attempts + 1;
       if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
         const lockedUntil = Date.now() + LOCKOUT_DURATION_MS;
@@ -210,7 +221,6 @@ export function LoginScreen({
         const nextGuard = { attempts: nextAttempts, lockedUntil: 0 };
         writeLoginGuard(nextGuard);
         setGuard(nextGuard);
-        const rawMsg = err instanceof Error ? err.message : 'Unable to authenticate.';
         const lowerMsg = rawMsg.toLowerCase();
         const baseMsg =
           lowerMsg.includes('invalid login credentials') ||
@@ -239,8 +249,12 @@ export function LoginScreen({
     try {
       await onGoogleSignIn();
     } catch (err) {
+      const rawMsg =
+        err instanceof Error ? err.message : 'Unable to complete Google sign-in.';
       setError(
-        err instanceof Error ? err.message : 'Unable to complete Google sign-in.',
+        rawMsg === MAINTENANCE_MODE_ERROR_MESSAGE
+          ? MAINTENANCE_MODE_ERROR_MESSAGE
+          : rawMsg,
       );
     } finally {
       setGoogleSubmitting(false);
@@ -340,9 +354,15 @@ export function LoginScreen({
     }
   };
 
+  const displayedError =
+    maintenanceBlockedMessage === MAINTENANCE_MODE_ERROR_MESSAGE
+      ? MAINTENANCE_MODE_ERROR_MESSAGE
+      : error;
+  const isMaintenanceOnlyError = displayedError === MAINTENANCE_MODE_ERROR_MESSAGE;
   const isCalmNotice =
-    Boolean(error) &&
-    error!.toLowerCase().includes('canceled before finishing');
+    Boolean(displayedError) &&
+    !isMaintenanceOnlyError &&
+    displayedError!.toLowerCase().includes('canceled before finishing');
 
   return (
     <div className="grid min-h-screen w-full grid-cols-1 overflow-x-clip bg-white lg:grid-cols-12">
@@ -494,7 +514,7 @@ export function LoginScreen({
             </div>
           )}
 
-          {error && (
+          {displayedError && (
             <div
               role={isCalmNotice ? 'status' : 'alert'}
               className={`mb-5 flex items-start gap-2 rounded-lg border p-3 text-xs font-medium ${
@@ -508,7 +528,7 @@ export function LoginScreen({
                   isCalmNotice ? 'text-slate-500' : 'text-rose-600'
                 }`}
               />
-              <span>{error}</span>
+              <span>{displayedError}</span>
             </div>
           )}
 
@@ -582,7 +602,7 @@ export function LoginScreen({
                   </div>
                 </div>
 
-                {isLockedOut && (
+                {isLockedOut && !isMaintenanceOnlyError && (
                   <div
                     role="status"
                     className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-semibold text-amber-900"

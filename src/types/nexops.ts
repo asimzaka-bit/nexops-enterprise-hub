@@ -82,7 +82,10 @@ export interface CompanyBrandingConfig {
   slaPolicy?: SlaPolicyConfig;
   shiftRosters?: Record<string, DepartmentShiftConfig>;
   teamChatEnabled?: boolean;
+  maintenanceMode?: boolean;
 }
+
+export const MAINTENANCE_MODE_ERROR_MESSAGE = 'Please try again later.';
 
 export type ProjectStatus = 'Active' | 'On Hold' | 'Completed';
 export type ProjectType = 'Internal Project' | 'Client Engagement' | 'Vendor Program';
