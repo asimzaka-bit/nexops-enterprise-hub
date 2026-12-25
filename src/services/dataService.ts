@@ -4853,9 +4853,13 @@ export const dataService = {
   auth: {
     loadSessionSync(): AuthSession | null {
       try {
-        const persistentRaw = localStorage.getItem(AUTH_SESSION_KEY);
-        const tabRaw = sessionStorage.getItem(AUTH_SESSION_KEY);
-        const raw = persistentRaw || tabRaw;
+        // Strictly tab-isolated: never restore authenticated sessions from localStorage across tabs
+        try {
+          localStorage.removeItem(AUTH_SESSION_KEY);
+        } catch {
+          // Ignore storage restrictions
+        }
+        const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as AuthSession;
         if (!parsed || !parsed.isAuthenticated || !parsed.userId) return null;
@@ -4879,6 +4883,7 @@ export const dataService = {
         if (isSuper) {
           const normalized: AuthSession = {
             ...parsed,
+            rememberSession: false,
             employeeId: SUPER_ADMIN_EMPLOYEE_ID,
             userRole: 'Admin',
             approvalStatus: 'approved',
@@ -4894,6 +4899,7 @@ export const dataService = {
               : clampedSessionRole;
           const normalized: AuthSession = {
             ...parsed,
+            rememberSession: false,
             employeeId: isSuperAdminEmployeeId(parsed.employeeId) ? undefined : parsed.employeeId,
             identityVerified: isSuperAdminEmployeeId(parsed.employeeId)
               ? false
@@ -4930,7 +4936,7 @@ export const dataService = {
           }
         }
 
-        return parsed;
+        return { ...parsed, rememberSession: false };
       } catch {
         return null;
       }
@@ -4938,14 +4944,15 @@ export const dataService = {
 
     saveSessionSync(session: AuthSession): void {
       try {
-        const serialized = JSON.stringify(session);
-        if (session.rememberSession) {
-          localStorage.setItem(AUTH_SESSION_KEY, serialized);
-          sessionStorage.removeItem(AUTH_SESSION_KEY);
-        } else {
-          sessionStorage.setItem(AUTH_SESSION_KEY, serialized);
-          localStorage.removeItem(AUTH_SESSION_KEY);
+        const tabScopedSession: AuthSession = { ...session, rememberSession: false };
+        sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(tabScopedSession));
+        if (!sessionStorage.getItem('nexops_tab_instance_id_v1')) {
+          sessionStorage.setItem(
+            'nexops_tab_instance_id_v1',
+            `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+          );
         }
+        localStorage.removeItem(AUTH_SESSION_KEY);
       } catch {
         // Ignore storage unavailable errors
       }
@@ -4955,6 +4962,7 @@ export const dataService = {
       try {
         localStorage.removeItem(AUTH_SESSION_KEY);
         sessionStorage.removeItem(AUTH_SESSION_KEY);
+        sessionStorage.removeItem('nexops_tab_instance_id_v1');
       } catch {
         // Ignore
       }

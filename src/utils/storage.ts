@@ -1660,6 +1660,23 @@ const LEGACY_GLOBAL_THEME_KEYS = [
   'nexops_user_preferences_v1:default',
 ] as const;
 
+export function resolveThemeDeviceClass(): 'mobile' | 'desktop' {
+  if (typeof window === 'undefined') return 'desktop';
+  try {
+    const isNarrowViewport =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(max-width: 767px)').matches
+        : window.innerWidth < 768;
+    if (isNarrowViewport) return 'mobile';
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    if (/iPhone|iPod|IEMobile|Opera Mini/i.test(ua)) return 'mobile';
+    if (/Android/i.test(ua) && /Mobile/i.test(ua)) return 'mobile';
+  } catch {
+    // Default cleanly to desktop when client hints are unavailable
+  }
+  return 'desktop';
+}
+
 export function resolveUserThemeScopeId(
   identity?:
     | {
@@ -1669,6 +1686,7 @@ export function resolveUserThemeScopeId(
       }
     | string
     | null,
+  deviceClassOverride?: 'mobile' | 'desktop',
 ): string | null {
   if (!identity) return null;
   const rawPrimary =
@@ -1682,7 +1700,12 @@ export function resolveUserThemeScopeId(
           return (identity.email ?? '').trim();
         })();
   if (!rawPrimary || rawPrimary.toLowerCase() === 'unauthenticated') return null;
-  return rawPrimary.toLowerCase().replace(/[^a-z0-9@._-]+/g, '_');
+  const normalized = rawPrimary.toLowerCase().replace(/[^a-z0-9@._:-]+/g, '_');
+  if (normalized.endsWith(':mobile') || normalized.endsWith(':desktop')) {
+    return normalized;
+  }
+  const deviceClass = deviceClassOverride ?? resolveThemeDeviceClass();
+  return `${normalized}:${deviceClass}`;
 }
 
 function getUserPreferencesStorageKey(

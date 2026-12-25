@@ -178,7 +178,6 @@ import {
   loadUserThemePreference,
   maskEmailForLog,
   normalizeActionItemStatus,
-  normalizeCorporateThemeCombo,
   normalizePermissionMatrix,
   normalizePrivateChatMessage,
   normalizeRole,
@@ -434,30 +433,6 @@ export default function App() {
     setUserPreferences(loadedPrefs);
     userPrefsRef.current = loadedPrefs;
     setThemePreference(loadedMode);
-
-    let cancelled = false;
-    const expectedUserId = authSession.userId;
-    if (expectedUserId) {
-      void dataService.auth.loadUserThemeMetadata(expectedUserId).then((remote) => {
-        if (cancelled || !remote || activeThemeScopeRef.current !== activeThemeScopeId) return;
-        if (remote.themeMode) {
-          saveUserThemePreference(activeThemeScopeId, remote.themeMode);
-          setThemePreference(remote.themeMode);
-        }
-        if (remote.corporateTheme) {
-          const normalized = normalizeCorporateThemeCombo(remote.corporateTheme);
-          setUserPreferences((prev) => {
-            if (prev.corporateTheme === normalized) return prev;
-            const next = { ...prev, corporateTheme: normalized };
-            saveUserPreferences(activeThemeScopeId, next);
-            return next;
-          });
-        }
-      });
-    }
-    return () => {
-      cancelled = true;
-    };
   }, [authSession?.isAuthenticated, authSession?.userId, activeThemeScopeId]);
 
   const handleSetThemePreference = useCallback(
@@ -465,15 +440,11 @@ export default function App() {
       setThemePreference(nextPref);
       const scopeId = activeThemeScopeRef.current;
       if (authSession?.isAuthenticated && scopeId) {
+        // Strictly per-user + per-device (mobile vs desktop); never sync theme across devices or tabs
         saveUserThemePreference(scopeId, nextPref);
-        if (authSession.userId) {
-          void dataService.auth.saveUserThemeMetadata(authSession.userId, {
-            themeMode: nextPref,
-          });
-        }
       }
     },
-    [authSession?.isAuthenticated, authSession?.userId],
+    [authSession?.isAuthenticated],
   );
 
   const [quickBookmarks, setQuickBookmarks] = useState<QuickBookmark[]>(() => {
@@ -946,7 +917,9 @@ export default function App() {
     };
 
     void client.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
+      // Strictly tab-isolated: never auto-restore a session in a new tab from Supabase persistent storage
+      const existingTabSession = dataService.auth.loadSessionSync();
+      if (data.session?.user && existingTabSession?.isAuthenticated) {
         void applySupabaseUser(data.session.user, true);
       }
     });
@@ -962,6 +935,8 @@ export default function App() {
       }
       if (event === 'SIGNED_IN' && session?.user) {
         if (isSigningInRef.current) return;
+        const existingTabSession = dataService.auth.loadSessionSync();
+        if (!existingTabSession?.isAuthenticated) return;
         void applySupabaseUser(session.user, false);
       } else if (event === 'SIGNED_OUT') {
         clearLogoTransition();
@@ -2784,7 +2759,45 @@ export default function App() {
     window.addEventListener('storage', handleStorageSync);
     let bc: BroadcastChannel | null = null;
     let maintBc: BroadcastChannel | null = null;
+    let tabGuardBc: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        const TAB_ID_KEY = 'nexops_tab_instance_id_v1';
+        let tabId = sessionStorage.getItem(TAB_ID_KEY);
+        if (!tabId) {
+          tabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          sessionStorage.setItem(TAB_ID_KEY, tabId);
+        }
+        const instanceBootNonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        tabGuardBc = new BroadcastChannel('nexops_tab_session_guard');
+        tabGuardBc.onmessage = (evt) => {
+          const msg = evt.data as
+            | { type?: 'probe' | 'collision'; tabId?: string; nonce?: string }
+            | undefined;
+          if (!msg || msg.tabId !== tabId || msg.nonce === instanceBootNonce) return;
+          if (msg.type === 'probe') {
+            tabGuardBc?.postMessage({ type: 'collision', tabId, nonce: instanceBootNonce });
+          } else if (msg.type === 'collision') {
+            // Duplicated tab detected (cloned sessionStorage): require explicit sign-in in the duplicate tab
+            dataService.auth.clearSessionSync();
+            const freshId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            try {
+              sessionStorage.setItem(TAB_ID_KEY, freshId);
+              tabId = freshId;
+            } catch {
+              // Ignore storage restrictions
+            }
+            clearLogoTransition();
+            setWelcomeStepPending(false);
+            setAuthSession(null);
+          }
+        };
+        if (dataService.auth.loadSessionSync()?.isAuthenticated) {
+          tabGuardBc.postMessage({ type: 'probe', tabId, nonce: instanceBootNonce });
+        }
+      } catch {
+        tabGuardBc = null;
+      }
       try {
         bc = new BroadcastChannel('nexops_team_chat_control');
         bc.onmessage = (evt) => {
@@ -2823,6 +2836,7 @@ export default function App() {
 
     return () => {
       window.removeEventListener('storage', handleStorageSync);
+      tabGuardBc?.close();
       maintBc?.close();
       bc?.close();
     };
@@ -8197,16 +8211,11 @@ export default function App() {
         }
         return next;
       });
-      if (patch.corporateTheme && authSession?.isAuthenticated && authSession.userId) {
-        void dataService.auth.saveUserThemeMetadata(authSession.userId, {
-          corporateTheme: patch.corporateTheme,
-        });
-      }
       if (feedbackLabel) {
         pushToast('Settings Saved', feedbackLabel, 'success');
       }
     },
-    [authSession?.isAuthenticated, authSession?.userId, pushToast],
+    [pushToast],
   );
 
   const handleResetUserPreferences = useCallback(() => {
@@ -8216,15 +8225,9 @@ export default function App() {
     if (scopeId) {
       saveUserPreferences(scopeId, defaults);
     }
-    if (authSession?.isAuthenticated && authSession.userId) {
-      void dataService.auth.saveUserThemeMetadata(authSession.userId, {
-        themeMode: 'light',
-        corporateTheme: defaults.corporateTheme,
-      });
-    }
     handleSetThemePreference('light');
     pushToast('Preferences Restored', 'Reset personal settings to Calibri & Light Mode defaults.', 'info', true);
-  }, [authSession?.isAuthenticated, authSession?.userId, handleSetThemePreference, pushToast]);
+  }, [handleSetThemePreference, pushToast]);
 
   const handleToggleFocusMode = useCallback(
     (duration: FocusSnoozeDuration | 'off') => {
