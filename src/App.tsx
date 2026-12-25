@@ -223,12 +223,33 @@ export default function App() {
   useEffect(() => {
     maintenanceModeRef.current = isMaintenanceModeEnabled;
   }, [isMaintenanceModeEnabled]);
-  const [maintenanceBlockedMessage, setMaintenanceBlockedMessage] = useState<string | null>(null);
+  const [maintenanceBlockedMessage, setMaintenanceBlockedMessage] = useState<string | null>(() => {
+    if (branding.maintenanceMode !== false) return null;
+    const initial = dataService.auth.loadSessionSync();
+    if (!initial || !initial.isAuthenticated) return null;
+    const isAdmin =
+      initial.userRole === 'Admin' ||
+      initial.isSuperAdmin === true ||
+      isMaintenanceAdminEmail(initial.userEmail);
+    return isAdmin ? null : MAINTENANCE_MODE_ERROR_MESSAGE;
+  });
   const [serverMaintenanceAdminAllowed, setServerMaintenanceAdminAllowed] = useState<boolean>(false);
   const [maintenanceUpdating, setMaintenanceUpdating] = useState<boolean>(false);
-  const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
-    dataService.auth.loadSessionSync(),
-  );
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => {
+    const initial = dataService.auth.loadSessionSync();
+    if (!initial || !initial.isAuthenticated) return initial;
+    if (branding.maintenanceMode === false) {
+      const isAdmin =
+        initial.userRole === 'Admin' ||
+        initial.isSuperAdmin === true ||
+        isMaintenanceAdminEmail(initial.userEmail);
+      if (!isAdmin) {
+        dataService.auth.clearSessionSync();
+        return null;
+      }
+    }
+    return initial;
+  });
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mailChatRequestedMode, setMailChatRequestedMode] = useState<{
     mode: 'mail' | 'chat';
@@ -358,7 +379,18 @@ export default function App() {
   }, [triggerLogoTransition, clearLogoTransition]);
 
   const isDarkMode = themePreference === 'system' ? systemPrefersDark : themePreference === 'dark';
-  const showLoginScreenGate = !authSession || !authSession.isAuthenticated || passwordRecoveryState.active;
+  const isSessionAdminCandidate = Boolean(
+    authSession?.isAuthenticated &&
+      (authSession.userRole === 'Admin' ||
+        authSession.isSuperAdmin ||
+        isMaintenanceAdminEmail(authSession.userEmail) ||
+        serverMaintenanceAdminAllowed),
+  );
+  const showLoginScreenGate =
+    !authSession ||
+    !authSession.isAuthenticated ||
+    passwordRecoveryState.active ||
+    (!isMaintenanceModeEnabled && !isSessionAdminCandidate);
 
   const activeThemeScopeId = useMemo(
     () =>
@@ -764,7 +796,7 @@ export default function App() {
     const client = supabase;
     if (!client) return;
 
-    const applySupabaseUser = (
+    const applySupabaseUser = async (
       sbUser: Parameters<typeof buildMemberFromSupabaseUser>[0],
       isInitialHydration = false,
     ) => {
@@ -889,12 +921,24 @@ export default function App() {
       const effectiveRole: Role = isSuper ? 'Admin' : savedClampedRole || resolvedRole;
       const isMaintenanceAdminAccount =
         isSuper || effectiveRole === 'Admin' || isMaintenanceAdminEmail(member.email);
-      if (!maintenanceModeRef.current && !isMaintenanceAdminAccount) {
+      const authMaint = await dataService.branding.resolveAuthoritativeMaintenanceState();
+      if (authMaint.enabled) {
+        setMaintenanceBlockedMessage(null);
+      }
+      setBranding((prev) => {
+        if ((prev.maintenanceMode !== false) === authMaint.enabled) return prev;
+        return dataService.branding.saveSync({
+          ...prev,
+          maintenanceMode: authMaint.enabled,
+        });
+      });
+      if (!authMaint.enabled && !isMaintenanceAdminAccount) {
         dataService.auth.clearSessionSync();
-        void client.auth.signOut().catch(() => {});
+        clearLogoTransition();
         setWelcomeStepPending(false);
         setAuthSession(null);
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        await client.auth.signOut().catch(() => {});
         return;
       }
       dataService.auth.saveSessionSync(nextSession);
@@ -903,7 +947,7 @@ export default function App() {
 
     void client.auth.getSession().then(({ data }) => {
       if (data.session?.user) {
-        applySupabaseUser(data.session.user, true);
+        void applySupabaseUser(data.session.user, true);
       }
     });
 
@@ -918,7 +962,7 @@ export default function App() {
       }
       if (event === 'SIGNED_IN' && session?.user) {
         if (isSigningInRef.current) return;
-        applySupabaseUser(session.user, false);
+        void applySupabaseUser(session.user, false);
       } else if (event === 'SIGNED_OUT') {
         clearLogoTransition();
         setWelcomeStepPending(false);
@@ -1140,7 +1184,15 @@ export default function App() {
             ),
           }));
         }
-        setBranding(remote.branding);
+        const authMaint = await dataService.branding.resolveAuthoritativeMaintenanceState();
+        const syncedBranding = dataService.branding.saveSync({
+          ...remote.branding,
+          maintenanceMode: authMaint.enabled,
+        });
+        setBranding(syncedBranding);
+        if (authMaint.enabled) {
+          setMaintenanceBlockedMessage(null);
+        }
         setTableDiagnostics(remote.diagnostics);
         setDbConnected(remote.cloudHealthy);
         if (remote.cloudHealthy) {
@@ -3077,26 +3129,37 @@ export default function App() {
     };
   };
 
-  // Poll server-side Maintenance Mode state and immediately lock out active non-admin sessions
+  // Keep Maintenance Mode synchronized across server, cloud, and login screen on load, reload (F5), focus, and interval
   useEffect(() => {
     let active = true;
-    const syncServerMaintenance = async () => {
-      const serverState = await dataService.branding.fetchServerMaintenanceMode();
-      if (!active || !serverState || serverState.source === 'default') return;
+    const syncAuthoritativeMaintenance = async () => {
+      const authState = await dataService.branding.resolveAuthoritativeMaintenanceState();
+      if (!active) return;
+      if (authState.enabled) {
+        setMaintenanceBlockedMessage(null);
+      }
       setBranding((prev) => {
-        if ((prev.maintenanceMode !== false) === serverState.enabled) return prev;
+        if ((prev.maintenanceMode !== false) === authState.enabled) return prev;
         return dataService.branding.saveSync({
           ...prev,
-          maintenanceMode: serverState.enabled,
+          maintenanceMode: authState.enabled,
         });
       });
     };
-    void syncServerMaintenance();
+    const handleFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void syncAuthoritativeMaintenance();
+    };
+    void syncAuthoritativeMaintenance();
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
     const timer = window.setInterval(() => {
-      void syncServerMaintenance();
+      void syncAuthoritativeMaintenance();
     }, 30_000);
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
       window.clearInterval(timer);
     };
   }, []);
@@ -3151,15 +3214,18 @@ export default function App() {
   ) => {
     isSigningInRef.current = true;
     try {
-      const [serverMaint, cloudMaint] = await Promise.all([
-        dataService.branding.fetchServerMaintenanceMode(),
-        dataService.branding.fetchCloudMaintenanceMode(),
-      ]);
-      // Active (true) allows non-admin sign-in; Inactive (false) blocks non-admin sign-in
-      const accessActive =
-        (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
-        cloudMaint ??
-        maintenanceModeRef.current;
+      // Single authoritative uncached check across server + cloud (timestamp-aware)
+      const authoritative = await dataService.branding.resolveAuthoritativeMaintenanceState();
+      setBranding((prev) => {
+        if ((prev.maintenanceMode !== false) === authoritative.enabled) return prev;
+        return dataService.branding.saveSync({
+          ...prev,
+          maintenanceMode: authoritative.enabled,
+        });
+      });
+      if (authoritative.enabled) {
+        setMaintenanceBlockedMessage(null);
+      }
 
       const { user, session, wasInsertedPending } = await dataService.auth.signInWithEmail(
         email,
@@ -3170,23 +3236,21 @@ export default function App() {
 
       const isAdminAccount =
         user.role === 'Admin' || isMaintenanceAdminEmail(user.email);
-      const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
-        user.email,
-        user.role,
-      );
-      const serverExplicitlyDenied = !serverLoginCheck.allowed;
-      const serverAllowedWhileInactive =
-        serverLoginCheck.blocked && serverLoginCheck.allowed;
-      if (
-        (!accessActive || serverExplicitlyDenied) &&
+      const serverLoginCheck =
+        authoritative.source === 'server'
+          ? await dataService.branding.checkServerMaintenanceLogin(user.email, user.role)
+          : { allowed: authoritative.enabled || isAdminAccount, blocked: !authoritative.enabled, maintenanceMode: !authoritative.enabled };
+      const shouldBlockNonAdmin =
+        (!authoritative.enabled || !serverLoginCheck.allowed) &&
         !isAdminAccount &&
-        !serverAllowedWhileInactive
-      ) {
+        !(serverLoginCheck.blocked && serverLoginCheck.allowed);
+      if (shouldBlockNonAdmin) {
         dataService.auth.clearSessionSync();
-        void dataService.auth.signOut().catch(() => {});
+        clearLogoTransition();
         setWelcomeStepPending(false);
         setAuthSession(null);
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        await dataService.auth.signOut().catch(() => {});
         throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
       }
 
@@ -3254,14 +3318,17 @@ export default function App() {
         throw new Error('Google account did not return an email address.');
       }
 
-      const [serverMaint, cloudMaint] = await Promise.all([
-        dataService.branding.fetchServerMaintenanceMode(),
-        dataService.branding.fetchCloudMaintenanceMode(),
-      ]);
-      const accessActive =
-        (serverMaint && serverMaint.source !== 'default' ? serverMaint.enabled : undefined) ??
-        cloudMaint ??
-        maintenanceModeRef.current;
+      const authoritative = await dataService.branding.resolveAuthoritativeMaintenanceState();
+      setBranding((prev) => {
+        if ((prev.maintenanceMode !== false) === authoritative.enabled) return prev;
+        return dataService.branding.saveSync({
+          ...prev,
+          maintenanceMode: authoritative.enabled,
+        });
+      });
+      if (authoritative.enabled) {
+        setMaintenanceBlockedMessage(null);
+      }
 
       const { user, session, wasInsertedPending } =
         await dataService.auth.signInWithGoogleUser(
@@ -3277,23 +3344,21 @@ export default function App() {
 
       const isAdminAccount =
         user.role === 'Admin' || isMaintenanceAdminEmail(user.email);
-      const serverLoginCheck = await dataService.branding.checkServerMaintenanceLogin(
-        user.email,
-        user.role,
-      );
-      const serverExplicitlyDenied = !serverLoginCheck.allowed;
-      const serverAllowedWhileInactive =
-        serverLoginCheck.blocked && serverLoginCheck.allowed;
-      if (
-        (!accessActive || serverExplicitlyDenied) &&
+      const serverLoginCheck =
+        authoritative.source === 'server'
+          ? await dataService.branding.checkServerMaintenanceLogin(user.email, user.role)
+          : { allowed: authoritative.enabled || isAdminAccount, blocked: !authoritative.enabled, maintenanceMode: !authoritative.enabled };
+      const shouldBlockNonAdmin =
+        (!authoritative.enabled || !serverLoginCheck.allowed) &&
         !isAdminAccount &&
-        !serverAllowedWhileInactive
-      ) {
+        !(serverLoginCheck.blocked && serverLoginCheck.allowed);
+      if (shouldBlockNonAdmin) {
         dataService.auth.clearSessionSync();
-        void dataService.auth.signOut().catch(() => {});
+        clearLogoTransition();
         setWelcomeStepPending(false);
         setAuthSession(null);
         setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+        await dataService.auth.signOut().catch(() => {});
         throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
       }
 
@@ -3438,6 +3503,16 @@ export default function App() {
     payload: RegisterUserPayload,
     rememberSession: boolean,
   ): Promise<SignUpOutcome> => {
+    const authoritative = await dataService.branding.resolveAuthoritativeMaintenanceState();
+    const isAdminCandidate = isMaintenanceAdminEmail(payload.email);
+    if (!authoritative.enabled && !isAdminCandidate) {
+      dataService.auth.clearSessionSync();
+      clearLogoTransition();
+      setWelcomeStepPending(false);
+      setAuthSession(null);
+      setMaintenanceBlockedMessage(MAINTENANCE_MODE_ERROR_MESSAGE);
+      throw new Error(MAINTENANCE_MODE_ERROR_MESSAGE);
+    }
     const result = await dataService.auth.registerUser(payload, rememberSession);
     const registered = result.user;
 
@@ -11321,10 +11396,12 @@ export default function App() {
     }
     setMaintenanceUpdating(true);
     try {
+      const updatedAt = new Date().toISOString();
       const serverRes = await dataService.branding.setServerMaintenanceMode(
         enabled,
         currentUser.email,
         currentUser.role,
+        updatedAt,
       );
       if (!serverRes.ok) {
         console.error('[Maintenance Mode] Toggle rejected:', {
@@ -11334,15 +11411,13 @@ export default function App() {
           error: serverRes.error,
           forbidden: serverRes.forbidden,
         });
-        const actualServer = await dataService.branding.fetchServerMaintenanceMode();
-        if (actualServer && actualServer.source !== 'default') {
-          setBranding((prev) =>
-            dataService.branding.saveSync({
-              ...prev,
-              maintenanceMode: actualServer.enabled,
-            }),
-          );
-        }
+        const actualAuth = await dataService.branding.resolveAuthoritativeMaintenanceState();
+        setBranding((prev) =>
+          dataService.branding.saveSync({
+            ...prev,
+            maintenanceMode: actualAuth.enabled,
+          }),
+        );
         pushToast(
           'Maintenance Mode Update Failed',
           serverRes.error || 'Unable to update Maintenance Mode. Please review administrator permissions.',
@@ -11377,14 +11452,14 @@ export default function App() {
           payload: {
             enabled: persistedEnabled,
             updatedByEmail: currentUser.email,
-            updatedAt: new Date().toISOString(),
+            updatedAt,
           },
         });
       }
       if (typeof BroadcastChannel !== 'undefined') {
         try {
           const bc = new BroadcastChannel('nexops_maintenance_control');
-          bc.postMessage({ enabled: persistedEnabled });
+          bc.postMessage({ enabled: persistedEnabled, updatedAt });
           bc.close();
         } catch {
           // Ignore BroadcastChannel errors
@@ -11399,20 +11474,24 @@ export default function App() {
         ...prev,
         globalAuditLogs: [auditEntry, ...prev.globalAuditLogs],
       }));
-      void Promise.all([
-        dataService.auditLogs.append(auditEntry),
-        dataService.branding.saveMaintenanceModeCloud(persistedEnabled, currentUser.name),
-        dataService.branding.saveCloud(saved, currentUser.name).catch((err) => {
-          console.warn('[Maintenance Mode] Branding cloud mirror failed:', err);
-        }),
-      ])
-        .then(() => {
-          if (dataService.isSupabaseConfigured()) setDbConnected(true);
-        })
-        .catch((err) => {
-          console.warn('[Maintenance Mode] Cloud persistence warning:', err);
-          handleCloudWriteError(err);
-        });
+      // Await cloud persistence with the identical updatedAt timestamp so server and cloud never drift
+      try {
+        await Promise.all([
+          dataService.auditLogs.append(auditEntry),
+          dataService.branding.saveMaintenanceModeCloud(
+            persistedEnabled,
+            currentUser.name,
+            updatedAt,
+          ),
+          dataService.branding.saveCloud(saved, currentUser.name).catch((err) => {
+            console.warn('[Maintenance Mode] Branding cloud mirror failed:', err);
+          }),
+        ]);
+        if (dataService.isSupabaseConfigured()) setDbConnected(true);
+      } catch (err) {
+        console.warn('[Maintenance Mode] Cloud persistence warning:', err);
+        handleCloudWriteError(err);
+      }
 
       pushToast(
         persistedEnabled ? 'Maintenance Mode Activated' : 'Maintenance Mode Deactivated',
@@ -11609,8 +11688,8 @@ export default function App() {
     pushToast('Moved to Recycle Bin', `${target.title} (30-day retention).`, 'info');
   };
 
-  // Step 1 Guard: unauthenticated users (or active password recovery redirect) see Login / Recovery screen
-  if (!authSession || !authSession.isAuthenticated || passwordRecoveryState.active) {
+  // Step 1 Guard: unauthenticated users, password recovery, or non-admins while restricted see ONLY the Login screen
+  if (showLoginScreenGate) {
     return (
       <>
         <LoginScreen

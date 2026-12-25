@@ -168,13 +168,20 @@ async function startServer() {
     };
   };
 
-  const writeMaintenanceState = (enabled: boolean, updatedBy: string | null): MaintenanceState => {
-    const timestamp = new Date().toISOString();
+  const writeMaintenanceState = (
+    enabled: boolean,
+    updatedBy: string | null,
+    explicitUpdatedAt?: string,
+  ): MaintenanceState => {
+    const parsedTs =
+      explicitUpdatedAt && Number.isFinite(Date.parse(explicitUpdatedAt))
+        ? new Date(Date.parse(explicitUpdatedAt)).toISOString()
+        : new Date().toISOString();
     let persisted: 'file' | 'memory' = 'file';
     try {
       const payload = {
         enabled,
-        updatedAt: timestamp,
+        updatedAt: parsedTs,
         updatedBy,
         source: 'state' as const,
       };
@@ -188,7 +195,7 @@ async function startServer() {
     }
     const next: MaintenanceState = {
       enabled,
-      updatedAt: timestamp,
+      updatedAt: parsedTs,
       updatedBy,
       source: persisted === 'file' ? 'state' : 'memory',
       persisted,
@@ -197,18 +204,26 @@ async function startServer() {
     return next;
   };
 
+  const LEGACY_NON_ADMIN_EMAILS = new Set([
+    'ghangster777@gmail.com',
+    'asim.zaka@mmpakistan.com',
+  ]);
+
   const isMaintenanceAdmin = (email?: string, role?: string): boolean => {
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    const configuredAdmins = getConfiguredMaintenanceAdmins();
+    if (cleanEmail && configuredAdmins.has(cleanEmail)) {
+      return true;
+    }
+    if (cleanEmail && LEGACY_NON_ADMIN_EMAILS.has(cleanEmail)) {
+      return false;
+    }
     const normalizedRole = (role ?? '').trim().toLowerCase();
-    if (
+    return (
       normalizedRole === 'admin' ||
       normalizedRole === 'super admin' ||
       normalizedRole === 'super_admin'
-    ) {
-      return true;
-    }
-    const cleanEmail = (email ?? '').trim().toLowerCase();
-    if (!cleanEmail) return false;
-    return getConfiguredMaintenanceAdmins().has(cleanEmail);
+    );
   };
 
   app.get('/api/maintenance/status', (_req, res) => {
@@ -264,6 +279,8 @@ async function startServer() {
     const enabled = req.body?.enabled;
     const actorEmail = typeof req.body?.actorEmail === 'string' ? req.body.actorEmail.trim() : '';
     const actorRole = typeof req.body?.actorRole === 'string' ? req.body.actorRole.trim() : '';
+    const explicitUpdatedAt =
+      typeof req.body?.updatedAt === 'string' ? req.body.updatedAt.trim() : undefined;
     if (typeof enabled !== 'boolean') {
       console.warn('[Maintenance Mode] Rejected toggle request with invalid payload:', req.body);
       res.status(400).json({ error: 'Invalid Maintenance Mode configuration payload.' });
@@ -277,7 +294,7 @@ async function startServer() {
       res.status(403).json({ error: 'Administrator authorization is required to update Maintenance Mode.' });
       return;
     }
-    const next = writeMaintenanceState(enabled, actorEmail || 'Administrator');
+    const next = writeMaintenanceState(enabled, actorEmail || 'Administrator', explicitUpdatedAt);
     const blocked = !next.enabled;
     console.info('[Maintenance Mode] Updated successfully:', {
       enabled: next.enabled,
