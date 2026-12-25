@@ -14,7 +14,6 @@ import {
   Mail,
   Megaphone,
   MessageSquare,
-  MessageSquareQuote,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -69,7 +68,6 @@ import {
   resolveLivePresenceOverride,
 } from '../utils/storage';
 import {
-  BudgetHealthBar,
   OverdueBadge,
   PresenceBadge,
   PriorityBadge,
@@ -82,7 +80,6 @@ import { QuickLaunchBar } from './QuickLaunchBar';
 import { PinnedAnnouncementsCard } from './PinnedAnnouncementsCard';
 import { WeatherAndMapSection } from './WeatherLocationWidgets';
 import {
-  buildDefaultWorkersView,
   CORPORATE_20_PROJECTS,
   mergeCorporateBaselineProjects,
 } from '../data/enterpriseDataset';
@@ -94,7 +91,8 @@ import {
   doesDepartmentMatch,
   resolveExecutiveDepartments,
 } from '../utils/executiveEmployees';
-import { ProjectVisualAsset } from './ProjectVisualAsset';
+import { ExecutiveEmployeesCard } from './ExecutiveEmployeesCard';
+import { ExecutiveProjectsCard } from './ExecutiveProjectsCard';
 import { ProjectWorkHistoryModal } from './ProjectWorkHistoryModal';
 import { TeamFeedbackPollsCard } from './TeamFeedbackPollsCard';
 
@@ -223,6 +221,7 @@ const DASHBOARD_THEME_MAP: Record<
     actionBtn: string;
     mailIcon: string;
     mailBadge: string;
+    mailBadgeRing: string;
     chatIcon: string;
     brandBadge: string;
     brandSubtext: string;
@@ -245,6 +244,7 @@ const DASHBOARD_THEME_MAP: Record<
       'border-white/15 bg-white/10 text-white hover:border-white/25 hover:bg-white/15 focus-visible:outline-sky-400',
     mailIcon: 'text-sky-300',
     mailBadge: 'bg-sky-400 text-slate-950',
+    mailBadgeRing: 'ring-[#0F172A]',
     chatIcon: 'text-emerald-300',
     brandBadge: 'border-white/15 bg-slate-950/60 text-white',
     brandSubtext: 'text-slate-300',
@@ -266,6 +266,7 @@ const DASHBOARD_THEME_MAP: Record<
       'border-[#3A4A5E] bg-[#28313E] text-white hover:border-[#4B6380] hover:bg-[#313D4D] focus-visible:outline-[#60A5FA]',
     mailIcon: 'text-[#93C5FD]',
     mailBadge: 'bg-[#3B6E9C] text-white',
+    mailBadgeRing: 'ring-[#1F242D]',
     chatIcon: 'text-emerald-300',
     brandBadge: 'border-[#3A4A5E] bg-[#141820]/80 text-white',
     brandSubtext: 'text-slate-300',
@@ -287,6 +288,7 @@ const DASHBOARD_THEME_MAP: Record<
       'border-indigo-300/20 bg-indigo-950/50 text-white hover:border-indigo-300/35 hover:bg-indigo-900/60 focus-visible:outline-indigo-300',
     mailIcon: 'text-indigo-200',
     mailBadge: 'bg-indigo-400 text-slate-950',
+    mailBadgeRing: 'ring-[#1E244D]',
     chatIcon: 'text-emerald-300',
     brandBadge: 'border-indigo-300/20 bg-[#11162B]/80 text-white',
     brandSubtext: 'text-indigo-200',
@@ -308,6 +310,7 @@ const DASHBOARD_THEME_MAP: Record<
       'border-emerald-300/20 bg-[#1B3A32] text-white hover:border-emerald-300/35 hover:bg-[#21473E] focus-visible:outline-emerald-300',
     mailIcon: 'text-emerald-200',
     mailBadge: 'bg-emerald-400 text-slate-950',
+    mailBadgeRing: 'ring-[#152E28]',
     chatIcon: 'text-emerald-300',
     brandBadge: 'border-emerald-300/20 bg-[#0E201C]/80 text-white',
     brandSubtext: 'text-emerald-200',
@@ -1302,9 +1305,10 @@ export function DashboardView({
               <span className="hidden sm:inline">Email</span>
               {unreadMailCount > 0 && (
                 <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${dashTheme.mailBadge}`}
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -right-1.5 -top-1.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold leading-none text-white shadow-xs ring-2 tabular-nums ${dashTheme.mailBadgeRing}`}
                 >
-                  {unreadMailCount}
+                  {unreadMailCount > 99 ? '99+' : unreadMailCount}
                 </span>
               )}
             </button>
@@ -1574,15 +1578,25 @@ export function DashboardView({
         })}
       </section>
 
-      {/* Complete Test & Existing Employee Records Section inside Executive Overview */}
-      <ExecutiveEmployeesSection
-        currentUser={currentUser}
-        teamMembers={teamMembers}
-        onlinePresenceKeys={onlinePresenceKeys}
-        recentlyOfflineKeys={recentlyOfflineKeys}
-        nowMs={nowMs}
-        onNotify={onNotify}
-      />
+      {/* Compact Master-Detail Cards: Projects & Cost Centers + Our Employee Directory */}
+      <section
+        aria-label="Executive Projects and Employees Directory"
+        className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2"
+      >
+        <ExecutiveProjectsCard
+          projects={portfolioProjects}
+          portfolioBudgetPkr={portfolioBudgetPkr}
+          portfolioSpendPkr={portfolioSpendPkr}
+          portfolioUtilPct={portfolioUtilPct}
+          overBudgetProjectsCount={overBudgetProjectsCount}
+          onNavigateToProjects={onNavigateToProjects}
+          onOpenProjectHistory={(proj) => setHistoryProject(proj)}
+        />
+        <ExecutiveEmployeesCard
+          employees={unifiedEmployees}
+          onOpenFullEmployees={() => setDashboardTab('employees')}
+        />
+      </section>
 
       {/* Executive Visual Analytics Row: Task Completion Donut + Dept Workload & Attendance */}
       <section className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
@@ -1816,130 +1830,6 @@ export function DashboardView({
         unifiedEmployees={unifiedEmployees}
         portfolioProjects={portfolioProjects}
       />
-
-      {/* Financial Cost-Center & Budget Variance Tracker */}
-      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <Wallet className="h-4 w-4 text-indigo-600 shrink-0 dark:text-indigo-400" aria-hidden="true" />
-            <div>
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                Financial Cost-Center &amp; Budget Variance Tracker
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Multi-currency project &amp; vendor budget utilization normalized in PKR equivalent
-              </p>
-            </div>
-          </div>
-
-          {onNavigateToProjects && (
-            <button
-              type="button"
-              onClick={onNavigateToProjects}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
-            >
-              <span>Manage Cost Centers</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Portfolio Estimated Budget (PKR eq.)
-            </p>
-            <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl dark:text-slate-100">
-              {formatCurrency(portfolioBudgetPkr, 'PKR')}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-            <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Portfolio Actual Spend (PKR eq.)
-            </p>
-            <p className="mt-1 font-mono text-lg font-bold tracking-tight text-slate-900 tabular-nums sm:text-xl dark:text-slate-100">
-              {formatCurrency(portfolioSpendPkr, 'PKR')}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Overall Utilization</p>
-              <span
-                className={`font-mono text-[11px] font-bold ${
-                  overBudgetProjectsCount > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'
-                }`}
-              >
-                {overBudgetProjectsCount > 0
-                  ? `${overBudgetProjectsCount} Over Budget`
-                  : 'All Healthy'}
-              </span>
-            </div>
-            <div className="mt-2">
-              <BudgetHealthBar utilizationPct={portfolioUtilPct} />
-            </div>
-          </div>
-        </div>
-
-        {portfolioProjects.length > 0 && (
-          <div className="mt-5 grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {portfolioProjects.map((proj) => {
-              const cur = proj.currency || 'PKR';
-              const est = proj.amountReceived ?? proj.estimatedBudget ?? 0;
-              const spend = proj.amountInvested ?? proj.actualSpend ?? 0;
-              const util = getBudgetUtilizationPct(est, spend);
-              return (
-                <div
-                  key={proj.id}
-                  className="nexops-cv-card group rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-950/50"
-                >
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <ProjectVisualAsset
-                        variant="thumbnail"
-                        visualKey={proj.visualKey}
-                        projectCode={proj.code}
-                        projectName={proj.name}
-                        department={proj.department}
-                        onClick={() => setHistoryProject(proj)}
-                        className="h-10 w-14 rounded-lg"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-bold text-indigo-700 dark:text-indigo-400">
-                            {proj.code}
-                          </span>
-                          <span className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            {cur}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 truncate text-xs font-bold text-slate-900 dark:text-slate-100">
-                          {proj.name}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] font-mono font-semibold text-slate-600 tabular-nums dark:text-slate-300">
-                    <span>Invested: {formatCurrency(spend, cur)}</span>
-                    <span>Budget: {formatCurrency(est, cur)}</span>
-                  </div>
-                  <div className="mt-2">
-                    <BudgetHealthBar utilizationPct={util} />
-                  </div>
-                  <div className="mt-2.5 rounded-lg border border-indigo-200/70 bg-indigo-50/50 px-2.5 py-2 dark:border-indigo-900/50 dark:bg-indigo-950/25">
-                    <p className="flex items-center gap-1 text-[10px] font-bold text-[#0F172A] dark:text-indigo-200">
-                      <MessageSquareQuote className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                      <span>Workers View</span>
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-700 dark:text-slate-200">
-                      {proj.workersView || buildDefaultWorkersView(proj)}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
       {/* Workspace Health & Bottleneck Radar (Sole Super Admin Only) */}
       {isNoticeAdmin && bottleneckRadar && (

@@ -2063,7 +2063,7 @@ export function TopBar({
                     </span>
                     {unreadCommsCount > 0 ? (
                       <span className="shrink-0 rounded-full bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white tabular-nums">
-                        {unreadCommsCount}
+                        {unreadCommsCount > 99 ? '99+' : unreadCommsCount}
                       </span>
                     ) : (
                       <GoogleMeetColorIcon className="h-3.5 w-3.5 shrink-0" />

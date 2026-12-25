@@ -109,6 +109,7 @@ interface WorkspaceToolsViewProps {
     description: string,
     variant?: 'success' | 'error' | 'warning' | 'info',
   ) => void;
+  onGmailUnreadChange?: (count: number) => void;
 }
 
 type PendingConfirmation =
@@ -362,6 +363,7 @@ export function WorkspaceToolsView({
   onSaveWorkspaceLink,
   onDeleteWorkspaceLink,
   onNotify,
+  onGmailUnreadChange,
 }: WorkspaceToolsViewProps) {
   const isViewer = activeRole !== 'Admin';
   const firebaseDiagnostics = getFirebaseDiagnostics();
@@ -548,6 +550,7 @@ export function WorkspaceToolsView({
         setGmailMessages(msgs);
         setGmailLabels(labelInfo.labels);
         setInboxUnreadCount(labelInfo.inboxUnread);
+        onGmailUnreadChange?.(labelInfo.inboxUnread);
       } catch (err) {
         setMailboxError(
           sanitizeUserFacingErrorText(
@@ -559,7 +562,7 @@ export function WorkspaceToolsView({
         setLoadingMailbox(false);
       }
     },
-    [googleToken],
+    [googleToken, onGmailUnreadChange],
   );
 
   // Automatically load real Inbox when Google account connects or folder/search changes
@@ -574,6 +577,7 @@ export function WorkspaceToolsView({
     setGmailMessages([]);
     setGmailLabels([]);
     setInboxUnreadCount(0);
+    onGmailUnreadChange?.(0);
     setOpenedMessage(null);
     setLiveMetadata(null);
   };

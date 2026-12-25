@@ -133,6 +133,7 @@ import {
 } from './services/dataService';
 import {
   disconnectGoogleWorkspace,
+  fetchGmailUnreadCount,
   getCurrentGoogleUser,
   getGoogleWorkspaceAccessToken,
   initGoogleWorkspaceAuth,
@@ -526,6 +527,7 @@ export default function App() {
   const [googleToken, setGoogleToken] = useState<string | null>(() =>
     getGoogleWorkspaceAccessToken(),
   );
+  const [gmailUnreadCount, setGmailUnreadCount] = useState<number>(0);
   const [googleEmail, setGoogleEmail] = useState<string | null>(
     () => getCurrentGoogleUser()?.email ?? null,
   );
@@ -2891,15 +2893,40 @@ export default function App() {
     state.notifications,
   ]);
 
+  // Poll authenticated user's live Gmail inbox unread count (client-side Bearer token only)
+  useEffect(() => {
+    if (!googleToken || !currentUser.email.trim()) {
+      setGmailUnreadCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    const pollUnread = () => {
+      void fetchGmailUnreadCount().then((count) => {
+        if (!cancelled && count !== null) {
+          setGmailUnreadCount(count);
+        }
+      });
+    };
+
+    pollUnread();
+    const timer = window.setInterval(pollUnread, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [googleToken, currentUser.email, activeSection]);
+
   const { unreadMailCount, unreadChatCount, unreadCommsCount } = useMemo(() => {
     const selfEmailLower = currentUser.email.trim().toLowerCase();
     if (!selfEmailLower) {
       return { unreadMailCount: 0, unreadChatCount: 0, unreadCommsCount: 0 };
     }
-    const unreadMail = state.corporateMails.filter((m) => {
-      if (!isStrictMailRecipient(m, selfEmailLower)) return false;
-      return !m.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower);
-    }).length;
+    const unreadMail =
+      state.corporateMails.filter((m) => {
+        if (!isStrictMailRecipient(m, selfEmailLower)) return false;
+        return !m.readBy.some((e) => e.trim().toLowerCase() === selfEmailLower);
+      }).length + gmailUnreadCount;
 
     const unreadChat = isTeamChatEnabled
       ? state.chatMessages.filter((msg) => {
@@ -2918,7 +2945,7 @@ export default function App() {
       unreadChatCount: unreadChat,
       unreadCommsCount: unreadMail + unreadChat,
     };
-  }, [state.corporateMails, state.chatMessages, currentUser.email, isTeamChatEnabled]);
+  }, [state.corporateMails, state.chatMessages, currentUser.email, isTeamChatEnabled, gmailUnreadCount]);
 
   const pendingAssignedCount = useMemo(
     () =>
@@ -12008,6 +12035,7 @@ export default function App() {
                     onSaveWorkspaceLink={handleSaveWorkspaceLink}
                     onDeleteWorkspaceLink={handleDeleteWorkspaceLink}
                     onNotify={pushToast}
+                    onGmailUnreadChange={setGmailUnreadCount}
                   />
                 )}
 

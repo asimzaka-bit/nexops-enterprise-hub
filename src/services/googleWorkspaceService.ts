@@ -556,6 +556,27 @@ export async function fetchGmailLabels(): Promise<{
   return { inboxUnread, labels: userLabels };
 }
 
+export async function fetchGmailUnreadCount(): Promise<number | null> {
+  const token = getGoogleWorkspaceAccessToken();
+  if (!token) {
+    return null;
+  }
+  try {
+    const inboxRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/labels/INBOX', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!inboxRes.ok) {
+      return null;
+    }
+    const inboxData = (await inboxRes.json()) as { messagesUnread?: number };
+    return typeof inboxData.messagesUnread === 'number' && Number.isFinite(inboxData.messagesUnread)
+      ? Math.max(0, inboxData.messagesUnread)
+      : 0;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRecentGmailMessages(
   maxResults = 20,
   query = '',

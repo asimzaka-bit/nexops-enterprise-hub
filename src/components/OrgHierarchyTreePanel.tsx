@@ -222,7 +222,7 @@ export function OrgHierarchyTreePanel({
           className={`flex w-full max-w-xs items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition-colors ${
             forPrint
               ? 'border-[#0F172A] bg-white text-[#0F172A]'
-              : 'border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800 dark:border-indigo-400 dark:bg-indigo-600 dark:hover:bg-indigo-500'
+              : 'border-[#0F172A] bg-[#0F172A] text-white hover:bg-slate-800 hover:text-white active:bg-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-indigo-400 dark:bg-indigo-600 dark:text-[#FFFFFF] dark:hover:border-indigo-300 dark:hover:bg-indigo-500 dark:hover:text-[#FFFFFF] dark:active:bg-indigo-700'
           }`}
         >
           <div className="min-w-0">
@@ -233,13 +233,19 @@ export function OrgHierarchyTreePanel({
             >
               Final Boss (Admin)
             </p>
-            <p className="mt-0.5 truncate text-sm font-bold">{tree.finalBossName}</p>
+            <p
+              className={`mt-0.5 truncate text-sm font-bold ${
+                forPrint ? 'text-[#0F172A]' : 'text-white dark:text-[#FFFFFF]'
+              }`}
+            >
+              {tree.finalBossName}
+            </p>
           </div>
           {!forPrint &&
             (showDeputy ? (
-              <ChevronDown className="h-4 w-4 shrink-0 text-white/85" aria-hidden="true" />
+              <ChevronDown className="h-4 w-4 shrink-0 text-white/90" aria-hidden="true" />
             ) : (
-              <ChevronRight className="h-4 w-4 shrink-0 text-white/85" aria-hidden="true" />
+              <ChevronRight className="h-4 w-4 shrink-0 text-white/90" aria-hidden="true" />
             ))}
         </button>
 
@@ -247,7 +253,7 @@ export function OrgHierarchyTreePanel({
           <>
             {/* Connector: Level 1 -> Level 2 */}
             <div
-              className={`h-6 w-px ${forPrint ? 'bg-slate-500' : 'bg-slate-300 dark:bg-slate-700'}`}
+              className={`h-6 w-px ${forPrint ? 'bg-slate-500' : 'bg-slate-300 dark:bg-slate-600'}`}
               aria-hidden="true"
             />
 
@@ -260,28 +266,34 @@ export function OrgHierarchyTreePanel({
               className={`flex w-full max-w-xs items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors ${
                 forPrint
                   ? 'border-slate-400 bg-white text-[#0F172A]'
-                  : 'border-slate-300 bg-slate-50 text-slate-900 hover:border-[#0F172A]/40 hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-slate-500'
+                  : 'border-slate-300 bg-slate-50 text-[#0F172A] hover:border-[#0F172A]/40 hover:bg-slate-100 hover:text-[#0F172A] active:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-600 dark:bg-slate-800 dark:text-[#F8FAFC] dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-[#FFFFFF] dark:active:bg-slate-700/90'
               }`}
             >
               <div className="min-w-0">
                 <p
                   className={`text-[10px] font-bold tracking-wider uppercase ${
-                    forPrint ? 'text-slate-600' : 'text-slate-500 dark:text-slate-400'
+                    forPrint ? 'text-slate-600' : 'text-slate-600 dark:text-slate-300'
                   }`}
                 >
                   Deputy Boss / Deputy Manager
                 </p>
-                <p className="mt-0.5 truncate text-sm font-bold">{tree.deputyManagerName}</p>
+                <p
+                  className={`mt-0.5 truncate text-sm font-bold ${
+                    forPrint ? 'text-[#0F172A]' : 'text-[#0F172A] dark:text-[#F8FAFC]'
+                  }`}
+                >
+                  {tree.deputyManagerName}
+                </p>
               </div>
               {!forPrint &&
                 (showAms ? (
                   <ChevronDown
-                    className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-300"
+                    className="h-4 w-4 shrink-0 text-slate-600 dark:text-slate-200"
                     aria-hidden="true"
                   />
                 ) : (
                   <ChevronRight
-                    className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-300"
+                    className="h-4 w-4 shrink-0 text-slate-600 dark:text-slate-200"
                     aria-hidden="true"
                   />
                 ))}
@@ -293,7 +305,7 @@ export function OrgHierarchyTreePanel({
           <div className="flex w-full min-w-0 flex-col items-center">
             {/* Connector: Level 2 -> Horizontal Branch Rail */}
             <div
-              className={`h-6 w-px ${forPrint ? 'bg-slate-500' : 'bg-slate-300 dark:bg-slate-700'}`}
+              className={`h-6 w-px ${forPrint ? 'bg-slate-500' : 'bg-slate-300 dark:bg-slate-600'}`}
               aria-hidden="true"
             />
 
@@ -311,7 +323,7 @@ export function OrgHierarchyTreePanel({
                 className={`pointer-events-none absolute top-0 right-[12.5%] left-[12.5%] h-px ${
                   forPrint
                     ? 'block bg-slate-500'
-                    : 'hidden xl:block bg-slate-300 dark:bg-slate-700'
+                    : 'hidden xl:block bg-slate-300 dark:bg-slate-600'
                 }`}
               />
 
@@ -328,7 +340,7 @@ export function OrgHierarchyTreePanel({
                       className={`pointer-events-none mx-auto h-5 w-px ${
                         forPrint
                           ? 'block -mt-5 bg-slate-500'
-                          : 'hidden xl:block xl:-mt-5 bg-slate-300 dark:bg-slate-700'
+                          : 'hidden xl:block xl:-mt-5 bg-slate-300 dark:bg-slate-600'
                       }`}
                     />
 
@@ -341,30 +353,34 @@ export function OrgHierarchyTreePanel({
                       className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
                         forPrint
                           ? 'border-slate-400 bg-white text-[#0F172A]'
-                          : 'border-slate-300 bg-white text-slate-900 hover:border-[#0F172A]/50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-slate-500'
+                          : 'border-slate-300 bg-white text-[#0F172A] hover:border-[#0F172A]/50 hover:bg-slate-50 hover:text-[#0F172A] active:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:border-slate-600 dark:bg-slate-800/90 dark:text-[#F8FAFC] dark:hover:border-indigo-400 dark:hover:bg-slate-700 dark:hover:text-[#FFFFFF] dark:active:bg-slate-700/90'
                       }`}
                     >
                       <div className="min-w-0">
                         <p
                           className={`text-[10px] font-bold tracking-wider uppercase ${
-                            forPrint ? 'text-slate-600' : 'text-slate-500 dark:text-slate-400'
+                            forPrint ? 'text-slate-600' : 'text-slate-600 dark:text-slate-300'
                           }`}
                         >
                           Assistant Manager
                         </p>
-                        <p className="mt-0.5 truncate text-xs font-bold sm:text-sm">
+                        <p
+                          className={`mt-0.5 truncate text-xs font-bold sm:text-sm ${
+                            forPrint ? 'text-[#0F172A]' : 'text-[#0F172A] dark:text-[#F8FAFC]'
+                          }`}
+                        >
                           {am.name}
                         </p>
                       </div>
                       {!forPrint &&
                         (isExpanded ? (
                           <ChevronDown
-                            className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
+                            className="h-4 w-4 shrink-0 text-slate-600 dark:text-slate-200"
                             aria-hidden="true"
                           />
                         ) : (
                           <ChevronRight
-                            className="h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
+                            className="h-4 w-4 shrink-0 text-slate-600 dark:text-slate-200"
                             aria-hidden="true"
                           />
                         ))}
@@ -377,7 +393,7 @@ export function OrgHierarchyTreePanel({
                         className={`mt-2 ml-4 space-y-1.5 border-l pl-3 ${
                           forPrint
                             ? 'border-slate-400'
-                            : 'border-slate-300 dark:border-slate-700'
+                            : 'border-slate-300 dark:border-slate-600'
                         }`}
                       >
                         {am.employees.map((empName) => (
@@ -386,7 +402,7 @@ export function OrgHierarchyTreePanel({
                             className={`relative rounded-md border px-3 py-1.5 text-xs font-medium ${
                               forPrint
                                 ? 'border-slate-300 bg-white text-[#111827]'
-                                : 'border-slate-200 bg-slate-50/80 text-slate-900 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-100'
+                                : 'border-slate-200 bg-slate-50/90 text-[#0F172A] dark:border-slate-700 dark:bg-slate-900 dark:text-[#F8FAFC]'
                             }`}
                           >
                             <span
@@ -394,7 +410,7 @@ export function OrgHierarchyTreePanel({
                               className={`pointer-events-none absolute top-1/2 -left-3 h-px w-3 ${
                                 forPrint
                                   ? 'bg-slate-400'
-                                  : 'bg-slate-300 dark:bg-slate-700'
+                                  : 'bg-slate-300 dark:bg-slate-600'
                               }`}
                             />
                             <span className="block truncate">{empName}</span>
