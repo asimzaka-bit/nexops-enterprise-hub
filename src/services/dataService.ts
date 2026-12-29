@@ -3577,48 +3577,71 @@ export const dataService = {
       store?: string;
       persisted: boolean;
     } | null> {
-      try {
-        const res = await fetch(`/api/maintenance?_ts=${Date.now()}`, {
-          method: 'GET',
-          cache: 'no-store',
-          headers: {
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || !contentType.includes('application/json')) {
-          const snippet = (await res.text().catch(() => '')).slice(0, 200);
-          console.error('[Maintenance Mode] GET /api/maintenance failed:', {
-            status: res.status,
-            statusText: res.statusText,
-            contentType,
-            body: snippet,
-          });
-          return null;
-        }
-        const data = (await res.json()) as {
-          maintenance_mode?: unknown;
-          updated_at?: unknown;
-          updated_by?: unknown;
-          store?: unknown;
-          persisted?: unknown;
-        };
-        if (typeof data.maintenance_mode !== 'boolean') {
-          console.error('[Maintenance Mode] GET /api/maintenance returned invalid payload:', data);
-          return null;
-        }
-        return {
-          maintenance_mode: data.maintenance_mode,
-          updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
-          updated_by: typeof data.updated_by === 'string' ? data.updated_by : null,
-          store: typeof data.store === 'string' ? data.store : undefined,
-          persisted: data.persisted !== false,
-        };
-      } catch (err) {
-        console.error('[Maintenance Mode] Network error reading GET /api/maintenance:', err);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         return null;
       }
+
+      const maxAttempts = 2;
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const controller =
+          typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timeoutId =
+          controller !== null
+            ? setTimeout(() => controller.abort(), 8_000)
+            : null;
+        try {
+          const res = await fetch(`/api/maintenance?_ts=${Date.now()}`, {
+            method: 'GET',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: controller?.signal,
+          });
+          const contentType = res.headers.get('content-type') || '';
+          if (!res.ok || !contentType.includes('application/json')) {
+            const snippet = (await res.text().catch(() => '')).slice(0, 200);
+            console.error('[Maintenance Mode] GET /api/maintenance failed:', {
+              status: res.status,
+              statusText: res.statusText,
+              contentType,
+              body: snippet,
+            });
+            return null;
+          }
+          const data = (await res.json()) as {
+            maintenance_mode?: unknown;
+            updated_at?: unknown;
+            updated_by?: unknown;
+            store?: unknown;
+            persisted?: unknown;
+          };
+          if (typeof data.maintenance_mode !== 'boolean') {
+            console.error('[Maintenance Mode] GET /api/maintenance returned invalid payload:', data);
+            return null;
+          }
+          return {
+            maintenance_mode: data.maintenance_mode,
+            updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+            updated_by: typeof data.updated_by === 'string' ? data.updated_by : null,
+            store: typeof data.store === 'string' ? data.store : undefined,
+            persisted: data.persisted !== false,
+          };
+        } catch (err) {
+          if (attempt < maxAttempts) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            continue;
+          }
+          console.warn(
+            '[Maintenance Mode] Unable to reach GET /api/maintenance (using last known state):',
+            err instanceof Error ? err.message : err,
+          );
+          return null;
+        } finally {
+          if (timeoutId !== null) {
+            clearTimeout(timeoutId);
+          }
+        }
+      }
+      return null;
     },
 
     async resolveAuthoritativeMaintenanceState(): Promise<{
@@ -3653,22 +3676,30 @@ export const dataService = {
       role?: Role,
       accessToken?: string | null,
     ): Promise<boolean | null> {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return null;
+      }
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId =
+        controller !== null
+          ? setTimeout(() => controller.abort(), 8_000)
+          : null;
       try {
         const params = new URLSearchParams();
         if (email) params.set('email', email);
         if (role) params.set('role', role);
         params.set('_ts', String(Date.now()));
-        const headers: Record<string, string> = {
-          'Cache-Control': 'no-cache',
-          Pragma: 'no-cache',
-        };
+        const headers: Record<string, string> = {};
         if (accessToken) {
           headers.Authorization = `Bearer ${accessToken}`;
         }
         const res = await fetch(`/api/maintenance/access?${params.toString()}`, {
           method: 'GET',
           cache: 'no-store',
+          credentials: 'same-origin',
           headers,
+          signal: controller?.signal,
         });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) return null;
@@ -3676,6 +3707,10 @@ export const dataService = {
         return typeof data.allowed === 'boolean' ? data.allowed : null;
       } catch {
         return null;
+      } finally {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+        }
       }
     },
 

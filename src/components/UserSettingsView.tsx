@@ -2389,8 +2389,130 @@ export function UserSettingsView({
               </div>
             </section>
         )}
+
+        <SettingsBuildVersionBar />
       </div>
     </div>
+  );
+}
+
+function SettingsBuildVersionBar() {
+  const buildInfo = typeof __NEXOPS_BUILD_INFO__ !== 'undefined'
+    ? __NEXOPS_BUILD_INFO__
+    : { commit: 'local', branch: 'main', builtAt: '', env: 'production' };
+
+  const [checkState, setCheckState] = useState<'idle' | 'checking' | 'current' | 'update' | 'unavailable'>('idle');
+  const [liveCommit, setLiveCommit] = useState<string | null>(null);
+
+  const formattedBuildDate = useMemo(() => {
+    if (!buildInfo.builtAt) return 'Local session';
+    const d = new Date(buildInfo.builtAt);
+    if (Number.isNaN(d.getTime())) return buildInfo.builtAt;
+    return d.toLocaleString(undefined, {
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }, [buildInfo.builtAt]);
+
+  const handleCheckUpdate = async () => {
+    setCheckState('checking');
+    try {
+      const response = await fetch(`/version.json?t=${Date.now()}`, {
+        cache: 'no-store',
+        credentials: 'same-origin',
+      });
+      if (!response.ok) {
+        setCheckState('unavailable');
+        return;
+      }
+      const remote = (await response.json()) as Partial<NexOpsBuildInfo>;
+      const remoteCommit = typeof remote.commit === 'string' ? remote.commit.trim() : '';
+      const remoteBuiltAt = typeof remote.builtAt === 'string' ? remote.builtAt.trim() : '';
+      setLiveCommit(remoteCommit || null);
+
+      const hasNewerCommit =
+        Boolean(remoteCommit && buildInfo.commit && remoteCommit !== buildInfo.commit);
+      const hasNewerTimestamp =
+        Boolean(
+          remoteBuiltAt &&
+            buildInfo.builtAt &&
+            remoteCommit === buildInfo.commit &&
+            remoteBuiltAt !== buildInfo.builtAt,
+        );
+
+      if (hasNewerCommit || hasNewerTimestamp) {
+        setCheckState('update');
+      } else {
+        setCheckState('current');
+      }
+    } catch {
+      setCheckState('unavailable');
+    }
+  };
+
+  return (
+    <footer
+      aria-label="Application Build Information"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-semibold text-[#0F172A] dark:text-slate-200">
+          Deployment Version
+        </span>
+        <span className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums dark:text-slate-300">
+          Build {buildInfo.commit}
+        </span>
+        {buildInfo.branch && (
+          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            ({buildInfo.branch})
+          </span>
+        )}
+        <span className="text-slate-500 dark:text-slate-400">
+          Updated {formattedBuildDate}
+        </span>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {checkState === 'current' && (
+          <span className="font-medium text-emerald-700 dark:text-emerald-400">
+            Latest version active
+          </span>
+        )}
+        {checkState === 'unavailable' && (
+          <span className="text-slate-500 dark:text-slate-400">
+            Version check available on deployed host
+          </span>
+        )}
+        {checkState === 'update' ? (
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-slate-800 dark:bg-indigo-600 dark:hover:bg-indigo-700"
+          >
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />
+            <span>
+              Update Ready{liveCommit ? ` (${liveCommit})` : ''} · Reload
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void handleCheckUpdate()}
+            disabled={checkState === 'checking'}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#0F172A] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${checkState === 'checking' ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{checkState === 'checking' ? 'Checking...' : 'Check for Updates'}</span>
+          </button>
+        )}
+      </div>
+    </footer>
   );
 }
 

@@ -87,6 +87,11 @@ async function startServer() {
   });
 
   // Shared Maintenance Mode & Auth Session routes (identical implementation to Vercel /api/* functions)
+  app.options(/^\/api\/(maintenance|auth)(\/.*)?$/, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
+    res.status(204).end();
+  });
   app.post('/api/auth/session', (req, res) => {
     void handleAuthSession(req, res);
   });
