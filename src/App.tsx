@@ -166,6 +166,7 @@ import {
   isMemberOutOfOfficeActive,
   isPrivateCommsAuditEvent,
   isStrictChatParticipant,
+  isStrictDmThreadMessage,
   isStrictMailParticipant,
   isStrictMailRecipient,
   isStrictWorkspaceEmailParticipant,
@@ -9090,11 +9091,39 @@ export default function App() {
     [currentUser.email, currentUser.name, isApprovedUser],
   );
 
-  const handleSendChatMessage = (payload: SendChatMessagePayload) => {
-    if (!isApprovedUser || !teamChatEnabledRef.current) return;
+  const handleLoadDirectThread = useCallback(
+    async (peerEmail: string): Promise<void> => {
+      if (!isApprovedUser || !teamChatEnabledRef.current) return;
+      const selfEmailLower = currentUser.email.trim().toLowerCase();
+      const peerEmailLower = peerEmail.trim().toLowerCase();
+      if (!selfEmailLower || !peerEmailLower || selfEmailLower === peerEmailLower) {
+        return;
+      }
+      const dmMessages = await dataService.comms.fetchDirectThreadMessages(
+        selfEmailLower,
+        peerEmailLower,
+      );
+      const strictlyScoped = dmMessages.filter((m) =>
+        isStrictDmThreadMessage(m, selfEmailLower, peerEmailLower),
+      );
+      setState((prev) => ({
+        ...prev,
+        chatMessages: mergeChatMessages(prev.chatMessages, strictlyScoped).filter((m) =>
+          isStrictChatParticipant(m, selfEmailLower),
+        ),
+      }));
+    },
+    [currentUser.email, isApprovedUser],
+  );
+
+  const handleSendChatMessage = async (payload: SendChatMessagePayload): Promise<void> => {
+    if (!isApprovedUser || !teamChatEnabledRef.current) {
+      throw new Error('Messaging is unavailable for your current session.');
+    }
     if (payload.roomType === 'dm' && !isDmParticipant(payload.roomId, currentUser.email)) {
-      pushToast('Private DM Restricted', 'You cannot post in a private conversation you are not part of.', 'warning');
-      return;
+      const restrictedMessage = 'You cannot post in a private conversation you are not part of.';
+      pushToast('Private DM Restricted', restrictedMessage, 'warning');
+      throw new Error(restrictedMessage);
     }
     const now = new Date().toISOString();
     const selfEmailLower = currentUser.email.trim().toLowerCase();
@@ -9102,6 +9131,9 @@ export default function App() {
       payload.roomType === 'dm'
         ? extractDmPeerEmail(payload.roomId, selfEmailLower)
         : undefined;
+    if (payload.roomType === 'dm' && (!receiverEmail || receiverEmail === selfEmailLower)) {
+      throw new Error('Invalid direct message recipient.');
+    }
     const safeChatMeetUrl = payload.meetInvite?.url
       ? sanitizeExternalHttpUrl(payload.meetInvite.url)
       : null;
@@ -9126,7 +9158,7 @@ export default function App() {
     };
 
     if (!isStrictChatParticipant(msg, selfEmailLower)) {
-      return;
+      throw new Error('Message failed participant authorization checks.');
     }
 
     setState((prev) => ({
@@ -9135,6 +9167,35 @@ export default function App() {
         isStrictChatParticipant(m, selfEmailLower),
       ),
     }));
+
+    try {
+      const syncedMessages = await dataService.comms.saveChatMessages(
+        [msg],
+        currentUser.name,
+        currentUser.email,
+        true,
+      );
+      if (dataService.isSupabaseConfigured()) {
+        setDbConnected(true);
+        setLastSyncError(null);
+      }
+      setState((prev) => ({
+        ...prev,
+        chatMessages: mergeChatMessages(syncedMessages, prev.chatMessages).filter((m) =>
+          isStrictChatParticipant(m, selfEmailLower),
+        ),
+      }));
+    } catch (err) {
+      // Roll back optimistic message so failed sends never appear sent
+      setState((prev) => ({
+        ...prev,
+        chatMessages: prev.chatMessages.filter((m) => m.id !== msg.id),
+      }));
+      handleCloudWriteError(err);
+      throw new Error(
+        'Unable to send message. Please verify your connection and try again.',
+      );
+    }
 
     if (msg.roomType === 'channel' && !msg.roomId.startsWith('dm:')) {
       void commsChannelRef.current?.send({
@@ -9163,22 +9224,6 @@ export default function App() {
         }
       });
     }
-
-    void dataService.comms
-      .saveChatMessages([msg], currentUser.name, currentUser.email, true)
-      .then((syncedMessages) => {
-        if (dataService.isSupabaseConfigured()) {
-          setDbConnected(true);
-          setLastSyncError(null);
-        }
-        setState((prev) => ({
-          ...prev,
-          chatMessages: mergeChatMessages(syncedMessages, prev.chatMessages).filter((m) =>
-            isStrictChatParticipant(m, selfEmailLower),
-          ),
-        }));
-      })
-      .catch(handleCloudWriteError);
   };
 
   const handleMarkChatRoomRead = useCallback(
@@ -12550,6 +12595,7 @@ export default function App() {
                     onDeleteMailsPermanently={handleDeleteMailsPermanently}
                     onMarkMailRead={handleMarkMailRead}
                     onSendChatMessage={handleSendChatMessage}
+                    onLoadDirectThread={handleLoadDirectThread}
                     onMarkChatRoomRead={handleMarkChatRoomRead}
                     onStartGoogleMeetSession={handleStartGoogleMeetSession}
                     teamChatEnabled={isTeamChatEnabled}
@@ -12789,6 +12835,7 @@ export default function App() {
               isStrictChatParticipant(msg, currentUser.email),
             )}
             onSendChatMessage={handleSendChatMessage}
+            onLoadDirectThread={handleLoadDirectThread}
             onMarkChatRoomRead={handleMarkChatRoomRead}
             onStartGoogleMeetSession={handleStartGoogleMeetSession}
             onOpenFullHub={() => navigateWithLogoTransition('mailchat')}

@@ -2278,6 +2278,31 @@ export function isStrictChatParticipant(
   return false;
 }
 
+export function isStrictDmThreadMessage(
+  msg: Pick<TeamChatMessage, 'roomId' | 'roomType' | 'senderEmail' | 'receiverEmail'>,
+  selfEmail?: string | null,
+  peerEmail?: string | null,
+): boolean {
+  const selfLower = (selfEmail ?? '').trim().toLowerCase();
+  const peerLower = (peerEmail ?? '').trim().toLowerCase();
+  if (!selfLower || !peerLower || selfLower === peerLower) return false;
+
+  const isDm = msg.roomType === 'dm' || msg.roomId.startsWith('dm:');
+  if (!isDm) return false;
+
+  const expectedRoomId = buildDmRoomId(selfLower, peerLower);
+  if (msg.roomId !== expectedRoomId) return false;
+
+  const senderLower = (msg.senderEmail ?? '').trim().toLowerCase();
+  const explicitReceiver = (msg.receiverEmail ?? '').trim().toLowerCase();
+  const receiverLower = explicitReceiver || extractDmPeerEmail(msg.roomId, senderLower) || '';
+
+  return (
+    (senderLower === selfLower && receiverLower === peerLower) ||
+    (senderLower === peerLower && receiverLower === selfLower)
+  );
+}
+
 export function isMailTrashedByUser(
   mail: Pick<CorporateMailMessage, 'trashedBy'>,
   userEmail?: string | null,

@@ -242,7 +242,8 @@
  * CREATE POLICY "Allow all profiles" ON public.profiles FOR ALL USING (true) WITH CHECK (true);
  * CREATE POLICY "Allow all nexops_workspace_emails" ON public.nexops_workspace_emails FOR ALL USING (true) WITH CHECK (true);
  * CREATE POLICY "Allow all nexops_workspace_links" ON public.nexops_workspace_links FOR ALL USING (true) WITH CHECK (true);
- * CREATE POLICY "Allow all nexops_system_state" ON public.nexops_system_state FOR ALL USING (true) WITH CHECK (true);
+ * -- NOTE: Do NOT add an open policy on nexops_system_state or team_chat_messages.
+ * -- Apply supabase/migrations/20261229_private_dm_rls.sql for strict participant-only RLS.
  *
  * -- Enable Supabase Realtime replication across all tables for live cross-device sync
  * ALTER PUBLICATION supabase_realtime ADD TABLE
@@ -334,6 +335,7 @@ import {
   isLegacyDowngradedViewerEmail,
   isPrivateCommsAuditEvent,
   isStrictChatParticipant,
+  isStrictDmThreadMessage,
   isStrictMailParticipant,
   isStrictWorkspaceEmailParticipant,
   isSuperAdminEmail,
@@ -2515,6 +2517,138 @@ export function mergeChatMessages(
     .slice(-400);
 }
 
+function isMissingRelationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const rec = error as { code?: unknown; message?: unknown; details?: unknown };
+  const code = typeof rec.code === 'string' ? rec.code : '';
+  const msg = `${typeof rec.message === 'string' ? rec.message : ''} ${typeof rec.details === 'string' ? rec.details : ''}`.toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    msg.includes('does not exist')
+  );
+}
+
+function mapRelationalChatRow(raw: Record<string, unknown>): TeamChatMessage | null {
+  const id = typeof raw.id === 'string' ? raw.id : '';
+  const roomId =
+    typeof raw.room_id === 'string'
+      ? raw.room_id
+      : typeof raw.roomId === 'string'
+        ? raw.roomId
+        : '';
+  if (!id || !roomId) return null;
+  const roomTypeRaw =
+    typeof raw.room_type === 'string'
+      ? raw.room_type
+      : typeof raw.roomType === 'string'
+        ? raw.roomType
+        : roomId.startsWith('dm:')
+          ? 'dm'
+          : 'channel';
+  const roomType: 'channel' | 'dm' =
+    roomTypeRaw === 'dm' || roomId.startsWith('dm:') ? 'dm' : 'channel';
+  const senderEmail = (
+    typeof raw.sender_email === 'string'
+      ? raw.sender_email
+      : typeof raw.senderEmail === 'string'
+        ? raw.senderEmail
+        : ''
+  )
+    .trim()
+    .toLowerCase();
+  const receiverRaw =
+    typeof raw.receiver_email === 'string'
+      ? raw.receiver_email
+      : typeof raw.receiverEmail === 'string'
+        ? raw.receiverEmail
+        : '';
+  const receiverEmail = receiverRaw.trim().toLowerCase() || undefined;
+  const readByRaw = Array.isArray(raw.read_by)
+    ? raw.read_by
+    : Array.isArray(raw.readBy)
+      ? raw.readBy
+      : [];
+  return normalizePrivateChatMessage({
+    id,
+    roomId,
+    roomType,
+    roomLabel:
+      typeof raw.room_label === 'string'
+        ? raw.room_label
+        : typeof raw.roomLabel === 'string'
+          ? raw.roomLabel
+          : roomId,
+    senderId:
+      typeof raw.sender_id === 'string'
+        ? raw.sender_id
+        : typeof raw.senderId === 'string'
+          ? raw.senderId
+          : senderEmail,
+    senderName:
+      typeof raw.sender_name === 'string'
+        ? raw.sender_name
+        : typeof raw.senderName === 'string'
+          ? raw.senderName
+          : senderEmail,
+    senderEmail,
+    receiverEmail,
+    senderRole: (
+      typeof raw.sender_role === 'string'
+        ? raw.sender_role
+        : typeof raw.senderRole === 'string'
+          ? raw.senderRole
+          : 'Viewer'
+    ) as Role,
+    senderDepartment:
+      typeof raw.sender_department === 'string'
+        ? raw.sender_department
+        : typeof raw.senderDepartment === 'string'
+          ? raw.senderDepartment
+          : 'Operations',
+    body: typeof raw.body === 'string' ? raw.body : '',
+    meetInvite:
+      raw.meet_invite && typeof raw.meet_invite === 'object'
+        ? (raw.meet_invite as TeamChatMessage['meetInvite'])
+        : raw.meetInvite && typeof raw.meetInvite === 'object'
+          ? (raw.meetInvite as TeamChatMessage['meetInvite'])
+          : undefined,
+    readBy: readByRaw.filter((item): item is string => typeof item === 'string'),
+    createdAt:
+      typeof raw.created_at === 'string'
+        ? raw.created_at
+        : typeof raw.createdAt === 'string'
+          ? raw.createdAt
+          : new Date().toISOString(),
+  });
+}
+
+function toRelationalChatRow(msg: TeamChatMessage): Record<string, unknown> {
+  const normalized = normalizePrivateChatMessage(msg);
+  const isDm = normalized.roomType === 'dm' || normalized.roomId.startsWith('dm:');
+  return {
+    id: normalized.id,
+    room_id: normalized.roomId,
+    room_type: isDm ? 'dm' : 'channel',
+    room_label: normalized.roomLabel,
+    sender_id: normalized.senderId,
+    sender_name: normalized.senderName,
+    sender_email: normalized.senderEmail.trim().toLowerCase(),
+    receiver_email: isDm
+      ? (normalized.receiverEmail || extractDmPeerEmail(normalized.roomId, normalized.senderEmail) || '')
+          .trim()
+          .toLowerCase() || null
+      : null,
+    sender_role: normalized.senderRole,
+    sender_department: normalized.senderDepartment,
+    body: normalized.body,
+    meet_invite: normalized.meetInvite ?? null,
+    read_by: Array.isArray(normalized.readBy) ? normalized.readBy : [],
+    created_at: normalized.createdAt,
+  };
+}
+
 export function mergeCalendarEvents(
   existing: CalendarEvent[],
   incoming: CalendarEvent[],
@@ -4232,9 +4366,15 @@ export const dataService = {
 
     const userChatRow = safeEmail ? userCommsMap.get(getUserChatStateKey(safeEmail)) : undefined;
     const channelChatRow = userCommsMap.get(CHANNEL_CHAT_STATE_KEY);
-    const relChatsRaw =
+    const relChatsRaw: TeamChatMessage[] =
       safeEmail && !relChatRes.error && Array.isArray(relChatRes.data)
-        ? (relChatRes.data as TeamChatMessage[])
+        ? relChatRes.data
+            .map((row) =>
+              row && typeof row === 'object'
+                ? mapRelationalChatRow(row as Record<string, unknown>)
+                : null,
+            )
+            .filter((msg): msg is TeamChatMessage => Boolean(msg))
         : [];
     const chatMessages: TeamChatMessage[] = !safeEmail
       ? []
@@ -8368,6 +8508,71 @@ export const dataService = {
       return synced;
     },
 
+    async fetchDirectThreadMessages(
+      selfEmailInput: string,
+      peerEmailInput: string,
+    ): Promise<TeamChatMessage[]> {
+      const safeSelf = sanitizePostgrestEmailFilter(selfEmailInput);
+      const safePeer = sanitizePostgrestEmailFilter(peerEmailInput);
+      if (!safeSelf || !safePeer || safeSelf === safePeer) {
+        return [];
+      }
+
+      const local = readWorkspaceState(safeSelf);
+      const localThread = local.chatMessages
+        .map(normalizePrivateChatMessage)
+        .filter((msg) => isStrictDmThreadMessage(msg, safeSelf, safePeer));
+
+      if (!supabase) {
+        return localThread;
+      }
+
+      // Query strictly scoped to BOTH participants (sender and receiver)
+      const relRes = await supabase
+        .from('team_chat_messages')
+        .select('*')
+        .eq('room_type', 'dm')
+        .or(
+          `and(sender_email.eq.${safeSelf},receiver_email.eq.${safePeer}),and(sender_email.eq.${safePeer},receiver_email.eq.${safeSelf})`,
+        )
+        .order('created_at', { ascending: true });
+
+      let relMessages: TeamChatMessage[] = [];
+      let relationalTableAvailable = false;
+      if (!relRes.error && Array.isArray(relRes.data)) {
+        relationalTableAvailable = true;
+        relMessages = relRes.data
+          .map((row) =>
+            row && typeof row === 'object'
+              ? mapRelationalChatRow(row as Record<string, unknown>)
+              : null,
+          )
+          .filter((msg): msg is TeamChatMessage =>
+            Boolean(msg && isStrictDmThreadMessage(msg, safeSelf, safePeer)),
+          );
+      } else if (relRes.error && !isMissingRelationError(relRes.error)) {
+        throw new Error(
+          relRes.error.message || 'Unable to load private conversation from the database.',
+        );
+      }
+
+      // Merge user-scoped state key as fallback when relational table is not yet provisioned
+      let stateMessages: TeamChatMessage[] = [];
+      if (!relationalTableAvailable) {
+        const userChatKey = getUserChatStateKey(safeSelf);
+        const cloudSelfDms = await dataService.systemState.getKey<TeamChatMessage[]>(userChatKey);
+        if (Array.isArray(cloudSelfDms)) {
+          stateMessages = cloudSelfDms
+            .map(normalizePrivateChatMessage)
+            .filter((msg) => isStrictDmThreadMessage(msg, safeSelf, safePeer));
+        }
+      }
+
+      return mergeChatMessages(mergeChatMessages(localThread, stateMessages), relMessages).filter(
+        (msg) => isStrictDmThreadMessage(msg, safeSelf, safePeer),
+      );
+    },
+
     async saveChatMessages(
       messages: TeamChatMessage[],
       updatedBy?: string,
@@ -8389,61 +8594,90 @@ export const dataService = {
         : [];
       const scopedIncoming = [...channelIncoming, ...dmIncoming];
 
-      const local = readWorkspaceState(safeEmail);
-      const localMerged = mergeChatMessages(local.chatMessages, scopedIncoming).filter((m) =>
-        isStrictChatParticipant(m, safeEmail),
-      );
-      writeWorkspaceState(
-        {
-          ...local,
-          chatMessages: localMerged,
-        },
-        safeEmail,
-      );
+      if (!supabase) {
+        const local = readWorkspaceState(safeEmail);
+        const localMerged = mergeChatMessages(local.chatMessages, scopedIncoming).filter((m) =>
+          isStrictChatParticipant(m, safeEmail),
+        );
+        writeWorkspaceState(
+          {
+            ...local,
+            chatMessages: localMerged,
+          },
+          safeEmail,
+        );
+        return localMerged;
+      }
 
-      if (!supabase) return localMerged;
-
+      // Persist strictly to Supabase FIRST so failures throw cleanly and never fake local sends
       const synced = await retrySupabaseWrite(
-        'nexops_system_state[scoped_chats]',
+        'nexops_chats[strict_scoped]',
         async () => {
+          let persistedInRelational = false;
+          if (scopedIncoming.length > 0) {
+            const relRows = scopedIncoming.map(toRelationalChatRow);
+            const relRes = await supabase
+              .from('team_chat_messages')
+              .upsert(relRows, { onConflict: 'id' });
+            if (!relRes.error) {
+              persistedInRelational = true;
+            } else if (!isMissingRelationError(relRes.error)) {
+              throw new Error(
+                relRes.error.message || 'Unable to save message due to database permissions.',
+              );
+            }
+          }
+
           let mergedChannels: TeamChatMessage[] = [];
           if (channelIncoming.length > 0) {
-            const cloudChannels = await dataService.systemState.getKey<TeamChatMessage[]>(
-              CHANNEL_CHAT_STATE_KEY,
-            );
-            mergedChannels = mergeChatMessages(
-              Array.isArray(cloudChannels)
-                ? cloudChannels.filter((m) => m.roomType === 'channel' && !m.roomId.startsWith('dm:'))
-                : [],
-              channelIncoming,
-            ).filter((m) => m.roomType === 'channel' && !m.roomId.startsWith('dm:'));
-            await dataService.systemState.upsertKey(
-              CHANNEL_CHAT_STATE_KEY,
-              mergedChannels,
-              updatedBy,
-            );
+            try {
+              const cloudChannels = await dataService.systemState.getKey<TeamChatMessage[]>(
+                CHANNEL_CHAT_STATE_KEY,
+              );
+              mergedChannels = mergeChatMessages(
+                Array.isArray(cloudChannels)
+                  ? cloudChannels.filter(
+                      (m) => m.roomType === 'channel' && !m.roomId.startsWith('dm:'),
+                    )
+                  : [],
+                channelIncoming,
+              ).filter((m) => m.roomType === 'channel' && !m.roomId.startsWith('dm:'));
+              await dataService.systemState.upsertKey(
+                CHANNEL_CHAT_STATE_KEY,
+                mergedChannels,
+                updatedBy,
+              );
+            } catch (err) {
+              if (!persistedInRelational) throw err;
+            }
           }
 
           let mergedSelfDms: TeamChatMessage[] = [];
           if (safeEmail && dmIncoming.length > 0) {
-            const userChatKey = getUserChatStateKey(safeEmail);
-            const cloudSelfDms = await dataService.systemState.getKey<TeamChatMessage[]>(userChatKey);
-            mergedSelfDms = mergeChatMessages(
-              Array.isArray(cloudSelfDms)
-                ? cloudSelfDms.filter((m) => isStrictChatParticipant(m, safeEmail))
-                : [],
-              dmIncoming,
-            ).filter((m) => isStrictChatParticipant(m, safeEmail));
-            await dataService.systemState.upsertKey(userChatKey, mergedSelfDms, updatedBy);
+            try {
+              const userChatKey = getUserChatStateKey(safeEmail);
+              const cloudSelfDms = await dataService.systemState.getKey<TeamChatMessage[]>(
+                userChatKey,
+              );
+              mergedSelfDms = mergeChatMessages(
+                Array.isArray(cloudSelfDms)
+                  ? cloudSelfDms.filter((m) => isStrictChatParticipant(m, safeEmail))
+                  : [],
+                dmIncoming,
+              ).filter((m) => isStrictChatParticipant(m, safeEmail));
+              await dataService.systemState.upsertKey(userChatKey, mergedSelfDms, updatedBy);
+            } catch (err) {
+              if (!persistedInRelational) throw err;
+            }
 
-            if (syncPeers) {
+            if (syncPeers && !persistedInRelational) {
               const peerBuckets = new Map<string, TeamChatMessage[]>();
               for (const msg of dmIncoming) {
                 if (msg.senderEmail.trim().toLowerCase() !== safeEmail) continue;
                 const rawPeer = msg.receiverEmail || extractDmPeerEmail(msg.roomId, safeEmail);
                 const peerEmail = sanitizePostgrestEmailFilter(rawPeer);
                 if (!peerEmail || peerEmail === safeEmail) continue;
-                if (!isStrictChatParticipant(msg, peerEmail)) continue;
+                if (!isStrictDmThreadMessage(msg, safeEmail, peerEmail)) continue;
                 const list = peerBuckets.get(peerEmail) ?? [];
                 list.push(msg);
                 peerBuckets.set(peerEmail, list);
@@ -8467,12 +8701,16 @@ export const dataService = {
             }
           }
 
+          const local = readWorkspaceState(safeEmail);
+          const localMerged = mergeChatMessages(local.chatMessages, scopedIncoming).filter((m) =>
+            isStrictChatParticipant(m, safeEmail),
+          );
           const existingLocalChannels =
-            channelIncoming.length > 0
+            mergedChannels.length > 0
               ? mergedChannels
               : localMerged.filter((m) => m.roomType === 'channel' && !m.roomId.startsWith('dm:'));
           const existingLocalDms =
-            dmIncoming.length > 0
+            mergedSelfDms.length > 0
               ? mergedSelfDms
               : localMerged.filter((m) => m.roomType === 'dm' || m.roomId.startsWith('dm:'));
 

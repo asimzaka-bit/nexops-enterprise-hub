@@ -1,6 +1,9 @@
 import {
+  AlertCircle,
+  ArrowLeft,
   ExternalLink,
   Hash,
+  Loader2,
   Lock,
   Maximize2,
   MessageSquare,
@@ -8,7 +11,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MeetInviteCardData, TeamChatMessage, TeamMember } from '../types/nexops';
 import {
   buildChannelRoomId,
@@ -16,12 +19,14 @@ import {
   formatPresenceStatus,
   isDmParticipant,
   isStrictChatParticipant,
+  isStrictDmThreadMessage,
   resolveLivePresenceOverride,
   sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import type { ViewportInfo } from '../hooks/useViewport';
 import { SendChatMessagePayload, StartGoogleMeetPayload } from './MailChatHubView';
 import { GoogleMeetColorIcon } from './GoogleWorkspaceIcons';
+import { TeamChatUserPickerMenu } from './TeamChatUserPickerMenu';
 import { UserAvatar } from './UserAvatar';
 
 interface QuickChatDrawerProps {
@@ -31,7 +36,8 @@ interface QuickChatDrawerProps {
   onlinePresenceKeys?: Set<string>;
   recentlyOfflineKeys?: Set<string>;
   chatMessages: TeamChatMessage[];
-  onSendChatMessage: (payload: SendChatMessagePayload) => void;
+  onSendChatMessage: (payload: SendChatMessagePayload) => Promise<void> | void;
+  onLoadDirectThread?: (peerEmail: string) => Promise<void>;
   onMarkChatRoomRead: (roomId: string) => void;
   onStartGoogleMeetSession: (payload: StartGoogleMeetPayload) => void;
   onOpenFullHub: () => void;
@@ -59,6 +65,7 @@ export function QuickChatDrawer({
   recentlyOfflineKeys,
   chatMessages,
   onSendChatMessage,
+  onLoadDirectThread,
   onMarkChatRoomRead,
   onStartGoogleMeetSession,
   onOpenFullHub,
@@ -69,6 +76,10 @@ export function QuickChatDrawer({
   const [open, setOpen] = useState(false);
   const [activeRoomId, setActiveRoomId] = useState<string>(() => buildChannelRoomId('General'));
   const [draft, setDraft] = useState('');
+  const [dmLoading, setDmLoading] = useState(false);
+  const [dmLoadError, setDmLoadError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -159,12 +170,70 @@ export function QuickChatDrawer({
   const roomMessages = useMemo(
     () =>
       chatMessages
-        .filter(
-          (m) => m.roomId === activeRoom.roomId && isStrictChatParticipant(m, selfEmail),
-        )
+        .filter((m) => {
+          if (activeRoom.roomType === 'dm' && activeRoom.peer) {
+            return isStrictDmThreadMessage(m, selfEmail, activeRoom.peer.email);
+          }
+          return (
+            m.roomId === activeRoom.roomId &&
+            m.roomType === 'channel' &&
+            !m.roomId.startsWith('dm:') &&
+            isStrictChatParticipant(m, selfEmail)
+          );
+        })
         .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
-    [chatMessages, activeRoom.roomId, selfEmail],
+    [chatMessages, activeRoom.roomId, activeRoom.roomType, activeRoom.peer, selfEmail],
   );
+
+  const activePeerEmail = activeRoom.roomType === 'dm' ? activeRoom.peer?.email ?? '' : '';
+
+  const loadActiveDirectThread = useCallback(async () => {
+    if (!onLoadDirectThread || !activePeerEmail) return;
+    setDmLoading(true);
+    setDmLoadError(null);
+    try {
+      await onLoadDirectThread(activePeerEmail);
+    } catch (err) {
+      setDmLoadError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to load private conversation. Please try again.',
+      );
+    } finally {
+      setDmLoading(false);
+    }
+  }, [onLoadDirectThread, activePeerEmail]);
+
+  useEffect(() => {
+    setSendError(null);
+    setDmLoadError(null);
+    if (!open || !teamChatEnabled || !onLoadDirectThread || !activePeerEmail) {
+      setDmLoading(false);
+      return;
+    }
+    let active = true;
+    setDmLoading(true);
+    onLoadDirectThread(activePeerEmail)
+      .then(() => {
+        if (!active) return;
+        setDmLoadError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDmLoadError(
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Unable to load private conversation. Please try again.',
+        );
+      })
+      .finally(() => {
+        if (!active) return;
+        setDmLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, teamChatEnabled, onLoadDirectThread, activePeerEmail]);
 
   useEffect(() => {
     if (!open || !teamChatEnabled) return;
@@ -179,29 +248,59 @@ export function QuickChatDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [open, teamChatEnabled, roomMessages, activeRoom.roomId, selfEmail, onMarkChatRoomRead]);
 
-  const handleSend = () => {
-    if (!teamChatEnabled) return;
+  const handleSelectPrivateUser = (member: TeamMember) => {
+    const dmId = buildDmRoomId(selfEmail, member.email);
+    setActiveRoomId(dmId);
+    setSendError(null);
+    onMarkChatRoomRead(dmId);
+  };
+
+  const handleReturnToGeneral = () => {
+    const generalId = buildChannelRoomId('General');
+    setActiveRoomId(generalId);
+    setSendError(null);
+    onMarkChatRoomRead(generalId);
+  };
+
+  const handleSend = async () => {
+    if (!teamChatEnabled || sending) return;
     const clean = draft.trim();
     if (!clean) return;
-    if (activeRoom.roomType === 'dm' && !isDmParticipant(activeRoom.roomId, selfEmail)) return;
-    onSendChatMessage({
-      roomId: activeRoom.roomId,
-      roomType: activeRoom.roomType,
-      roomLabel: activeRoom.label,
-      body: clean,
-    });
-    setDraft('');
+    if (activeRoom.roomType === 'dm' && !isDmParticipant(activeRoom.roomId, selfEmail)) {
+      setSendError('You are not authorized to send messages in this private conversation.');
+      return;
+    }
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendChatMessage({
+        roomId: activeRoom.roomId,
+        roomType: activeRoom.roomType,
+        roomLabel: activeRoom.label,
+        body: clean,
+      });
+      setDraft('');
+    } catch (err) {
+      setDraft(clean);
+      setSendError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to send message. Please verify your connection and try again.',
+      );
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
-  const handleStartMeet = () => {
-    if (!teamChatEnabled) return;
+  const handleStartMeet = async () => {
+    if (!teamChatEnabled || sending) return;
     const meetUrl = 'https://meet.google.com/new';
     openExternalUrlSafely(meetUrl);
     const nowIso = new Date().toISOString();
@@ -215,21 +314,33 @@ export function QuickChatDrawer({
       title,
       createdAt: nowIso,
     };
-    onSendChatMessage({
-      roomId: activeRoom.roomId,
-      roomType: activeRoom.roomType,
-      roomLabel: activeRoom.label,
-      body: `Started a Google Meet video call for ${activeRoom.label}.`,
-      meetInvite: invite,
-    });
-    if (activeRoom.roomType !== 'dm') {
-      onStartGoogleMeetSession({
-        title,
-        department: currentUser.department,
-        attendees: [currentUser.name, `${activeRoom.rawLabel} Team`],
-        meetUrl,
-        sourceLabel: `Quick Chat (${activeRoom.label})`,
+    setSending(true);
+    setSendError(null);
+    try {
+      await onSendChatMessage({
+        roomId: activeRoom.roomId,
+        roomType: activeRoom.roomType,
+        roomLabel: activeRoom.label,
+        body: `Started a Google Meet video call for ${activeRoom.label}.`,
+        meetInvite: invite,
       });
+      if (activeRoom.roomType !== 'dm') {
+        onStartGoogleMeetSession({
+          title,
+          department: currentUser.department,
+          attendees: [currentUser.name, `${activeRoom.rawLabel} Team`],
+          meetUrl,
+          sourceLabel: `Quick Chat (${activeRoom.label})`,
+        });
+      }
+    } catch (err) {
+      setSendError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to share meeting invitation. Please try again.',
+      );
+    } finally {
+      setSending(false);
     }
   };
 
@@ -264,24 +375,65 @@ export function QuickChatDrawer({
         >
           {/* Drawer Header */}
           <div className="border-b border-slate-200 bg-[#0F172A] text-white dark:border-slate-800">
-            <div className="flex items-center justify-between px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
                 <MessageSquare className="h-4 w-4 shrink-0 text-indigo-400" />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-bold">Quick Team Chat</p>
-                  <p className="truncate text-[10px] text-slate-300">{activeRoom.label}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-bold">
+                      {activeRoom.roomType === 'dm' ? activeRoom.label : 'Quick Team Chat'}
+                    </p>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide uppercase ${
+                        activeRoom.roomType === 'dm'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-indigo-500/20 text-indigo-200'
+                      }`}
+                    >
+                      {activeRoom.roomType === 'dm' ? (
+                        <>
+                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                          <span>Private DM</span>
+                        </>
+                      ) : (
+                        <>
+                          <Hash className="h-2.5 w-2.5" aria-hidden="true" />
+                          <span>Team Channel</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
+                  <p className="truncate text-[10px] text-slate-300">
+                    {activeRoom.roomType === 'dm' && activeRoom.peer
+                      ? `${activeRoom.peer.department} · Direct conversation`
+                      : activeRoom.label}
+                  </p>
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={handleStartMeet}
+                  onClick={() => void handleStartMeet()}
+                  disabled={sending}
                   title="Start Google Meet"
-                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
                 >
                   <GoogleMeetColorIcon className="h-3.5 w-3.5 shrink-0" />
                   <span>Meet</span>
                 </button>
+                <TeamChatUserPickerMenu
+                  currentUserEmail={currentUser.email}
+                  users={teamMembers}
+                  activeRoomId={activeRoom.roomId}
+                  isPrivateDmActive={activeRoom.roomType === 'dm'}
+                  unreadByRoom={unreadByRoom}
+                  nowMs={nowMs}
+                  onlinePresenceKeys={onlinePresenceKeys}
+                  recentlyOfflineKeys={recentlyOfflineKeys}
+                  onSelectUser={handleSelectPrivateUser}
+                  onReturnToTeamChat={handleReturnToGeneral}
+                  variant="navy-header"
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -303,11 +455,25 @@ export function QuickChatDrawer({
                 </button>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 border-t border-slate-800/80 bg-slate-950/70 px-3.5 py-1 text-[10px] font-medium text-slate-300">
-              <Lock className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
-              <span className="truncate">
-                End-to-End Participant Private • Visible only to sender &amp; recipient
-              </span>
+            <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/70 px-3.5 py-1.5 text-[10px] font-medium text-slate-300">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Lock className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
+                <span className="truncate">
+                  {activeRoom.roomType === 'dm' && activeRoom.peer
+                    ? `Private 1-on-1 • Visible only to you and ${activeRoom.peer.name}`
+                    : 'Team Channel • Visible to approved workspace members'}
+                </span>
+              </div>
+              {activeRoom.roomType === 'dm' && (
+                <button
+                  type="button"
+                  onClick={handleReturnToGeneral}
+                  className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-slate-700"
+                >
+                  <ArrowLeft className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>Back to #General</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -375,14 +541,52 @@ export function QuickChatDrawer({
 
           {/* Message Feed */}
           <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3">
-            {roomMessages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center">
-                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  No messages in {activeRoom.label} yet
+            {dmLoading && activeRoom.roomType === 'dm' && roomMessages.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+                <Loader2 className="h-5 w-5 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Loading private conversation...
                 </p>
-                <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
-                  Send a message or click Meet to launch a Google Meet call.
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Verifying participant access for this thread.
                 </p>
+              </div>
+            ) : dmLoadError && activeRoom.roomType === 'dm' ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
+                <AlertCircle className="h-5 w-5 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  {dmLoadError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void loadActiveDirectThread()}
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : roomMessages.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center px-4 text-center">
+                {activeRoom.roomType === 'dm' ? (
+                  <>
+                    <Lock className="mb-2 h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      No private messages with {activeRoom.label} yet
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Messages sent here remain isolated from Team Chat and are visible only to you and {activeRoom.label}.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      No messages in {activeRoom.label} yet
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                      Send a message or click Meet to launch a Google Meet call.
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               roomMessages.map((msg) => {
@@ -442,24 +646,47 @@ export function QuickChatDrawer({
           </div>
 
           {/* Input Bar */}
-          <div className="flex items-end gap-1.5 border-t border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
-            <textarea
-              rows={1}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={`Message ${activeRoom.label}...`}
-              className="max-h-24 min-h-[36px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
-            />
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={!draft.trim()}
-              aria-label="Send chat message"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              <Send className="h-3.5 w-3.5" />
-            </button>
+          <div className="border-t border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+            {sendError && (
+              <div
+                role="alert"
+                className="mb-2 flex items-start gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <span>{sendError}</span>
+              </div>
+            )}
+            <div className="flex items-end gap-1.5">
+              <textarea
+                rows={1}
+                value={draft}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  if (sendError) setSendError(null);
+                }}
+                onKeyDown={handleKeyDown}
+                disabled={sending}
+                placeholder={
+                  activeRoom.roomType === 'dm'
+                    ? `Send a private message to ${activeRoom.label}...`
+                    : `Message ${activeRoom.label}...`
+                }
+                className="max-h-24 min-h-[36px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 caret-slate-900 placeholder:text-slate-500 focus:border-indigo-500 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-50 dark:caret-slate-50 dark:placeholder:text-slate-400 dark:focus:border-indigo-400 dark:focus:bg-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSend()}
+                disabled={!draft.trim() || sending}
+                aria-label="Send chat message"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {sending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

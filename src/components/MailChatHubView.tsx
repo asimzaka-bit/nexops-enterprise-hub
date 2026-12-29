@@ -1,4 +1,6 @@
 import {
+  AlertCircle,
+  ArrowLeft,
   CalendarOff,
   Check,
   Clock,
@@ -9,6 +11,7 @@ import {
   Forward,
   Hash,
   Inbox,
+  Loader2,
   Lock,
   Mail,
   MessageSquare,
@@ -25,7 +28,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { FormEvent, KeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchRecentGmailMessages,
   GmailRecentMessage,
@@ -50,12 +53,14 @@ import {
   isMailTrashedByUser,
   isMemberOutOfOfficeActive,
   isStrictChatParticipant,
+  isStrictDmThreadMessage,
   isStrictMailParticipant,
   isStrictMailRecipient,
   resolveLivePresenceOverride,
   sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import { GmailColorIcon, GoogleGColorIcon, GoogleMeetColorIcon } from './GoogleWorkspaceIcons';
+import { TeamChatUserPickerMenu } from './TeamChatUserPickerMenu';
 import { UserAvatar } from './UserAvatar';
 
 export interface StartGoogleMeetPayload {
@@ -117,7 +122,8 @@ interface MailChatHubViewProps {
   onRestoreMailsFromTrash: (mailIds: string[]) => void;
   onDeleteMailsPermanently: (mailIds: string[]) => void;
   onMarkMailRead: (mailId: string) => void;
-  onSendChatMessage: (payload: SendChatMessagePayload) => void;
+  onSendChatMessage: (payload: SendChatMessagePayload) => Promise<void> | void;
+  onLoadDirectThread?: (peerEmail: string) => Promise<void>;
   onMarkChatRoomRead: (roomId: string) => void;
   onStartGoogleMeetSession: (payload: StartGoogleMeetPayload) => void;
   teamChatEnabled?: boolean;
@@ -307,6 +313,7 @@ export function MailChatHubView({
   onDeleteMailsPermanently,
   onMarkMailRead,
   onSendChatMessage,
+  onLoadDirectThread,
   onMarkChatRoomRead,
   onStartGoogleMeetSession,
   teamChatEnabled = true,
@@ -844,6 +851,10 @@ export function MailChatHubView({
   const [activeRoomId, setActiveRoomId] = useState<string>(() => buildChannelRoomId('General'));
   const [chatDirectoryQuery, setChatDirectoryQuery] = useState('');
   const [chatDraft, setChatDraft] = useState('');
+  const [dmLoading, setDmLoading] = useState(false);
+  const [dmLoadError, setDmLoadError] = useState<string | null>(null);
+  const [sendingChat, setSendingChat] = useState(false);
+  const [chatSendError, setChatSendError] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const activeRoomMeta = useMemo(() => {
@@ -907,13 +918,75 @@ export function MailChatHubView({
   const activeRoomMessages = useMemo(
     () =>
       chatMessages
-        .filter(
-          (m) =>
-            m.roomId === activeRoomMeta.roomId && isStrictChatParticipant(m, selfEmail),
-        )
+        .filter((m) => {
+          if (activeRoomMeta.roomType === 'dm' && activeRoomMeta.peer) {
+            return isStrictDmThreadMessage(m, selfEmail, activeRoomMeta.peer.email);
+          }
+          return (
+            m.roomId === activeRoomMeta.roomId &&
+            m.roomType === 'channel' &&
+            !m.roomId.startsWith('dm:') &&
+            isStrictChatParticipant(m, selfEmail)
+          );
+        })
         .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
-    [chatMessages, activeRoomMeta.roomId, selfEmail],
+    [chatMessages, activeRoomMeta.roomId, activeRoomMeta.roomType, activeRoomMeta.peer, selfEmail],
   );
+
+  const activePeerEmail = activeRoomMeta.roomType === 'dm' ? activeRoomMeta.peer?.email ?? '' : '';
+
+  const loadActiveDirectThread = useCallback(async () => {
+    if (!onLoadDirectThread || !activePeerEmail) return;
+    setDmLoading(true);
+    setDmLoadError(null);
+    try {
+      await onLoadDirectThread(activePeerEmail);
+    } catch (err) {
+      setDmLoadError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to load private conversation. Please try again.',
+      );
+    } finally {
+      setDmLoading(false);
+    }
+  }, [onLoadDirectThread, activePeerEmail]);
+
+  useEffect(() => {
+    setChatSendError(null);
+    setDmLoadError(null);
+    if (
+      !teamChatEnabled ||
+      (effectiveViewMode !== 'chat' && effectiveViewMode !== 'split') ||
+      !onLoadDirectThread ||
+      !activePeerEmail
+    ) {
+      setDmLoading(false);
+      return;
+    }
+    let active = true;
+    setDmLoading(true);
+    onLoadDirectThread(activePeerEmail)
+      .then(() => {
+        if (!active) return;
+        setDmLoadError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDmLoadError(
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Unable to load private conversation. Please try again.',
+        );
+      })
+      .finally(() => {
+        if (!active) return;
+        setDmLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [teamChatEnabled, effectiveViewMode, onLoadDirectThread, activePeerEmail]);
 
   // Mark messages in the active room read automatically when chat panel is open
   useEffect(() => {
@@ -954,31 +1027,59 @@ export function MailChatHubView({
     );
   }, [activeTeammates, chatDirectoryQuery]);
 
-  const handleSendChat = () => {
-    if (!teamChatEnabled) return;
+  const handleSelectPrivateUserFromMenu = (member: TeamMember) => {
+    const dmRoomId = buildDmRoomId(selfEmail, member.email);
+    setActiveRoomId(dmRoomId);
+    setChatSendError(null);
+    onMarkChatRoomRead(dmRoomId);
+  };
+
+  const handleReturnToTeamChat = () => {
+    const generalRoomId = channelRooms[0]?.roomId ?? buildChannelRoomId('General');
+    setActiveRoomId(generalRoomId);
+    setChatSendError(null);
+    onMarkChatRoomRead(generalRoomId);
+  };
+
+  const handleSendChat = async () => {
+    if (!teamChatEnabled || sendingChat) return;
     const clean = chatDraft.trim();
     if (!clean) return;
     if (activeRoomMeta.roomType === 'dm' && !isDmParticipant(activeRoomMeta.roomId, selfEmail)) {
+      setChatSendError('You are not authorized to send messages in this private conversation.');
       return;
     }
-    onSendChatMessage({
-      roomId: activeRoomMeta.roomId,
-      roomType: activeRoomMeta.roomType,
-      roomLabel: activeRoomMeta.label,
-      body: clean,
-    });
-    setChatDraft('');
+    setSendingChat(true);
+    setChatSendError(null);
+    try {
+      await onSendChatMessage({
+        roomId: activeRoomMeta.roomId,
+        roomType: activeRoomMeta.roomType,
+        roomLabel: activeRoomMeta.label,
+        body: clean,
+      });
+      setChatDraft('');
+    } catch (err) {
+      setChatDraft(clean);
+      setChatSendError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to send message. Please verify your connection and try again.',
+      );
+    } finally {
+      setSendingChat(false);
+    }
   };
 
   const handleChatKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSendChat();
+      void handleSendChat();
     }
   };
 
-  const handleStartGoogleMeetInChat = () => {
-    if (!teamChatEnabled) return;
+  const handleStartGoogleMeetInChat = async () => {
+    if (!teamChatEnabled || sendingChat) return;
     const meetUrl = 'https://meet.google.com/new';
     openExternalUrlSafely(meetUrl);
     const nowIso = new Date().toISOString();
@@ -995,26 +1096,38 @@ export function MailChatHubView({
       createdAt: nowIso,
     };
 
-    onSendChatMessage({
-      roomId: activeRoomMeta.roomId,
-      roomType: activeRoomMeta.roomType,
-      roomLabel: activeRoomMeta.label,
-      body: `Started a Google Meet video call for ${activeRoomMeta.label}. Click Join Meet below to enter.`,
-      meetInvite: invite,
-    });
-
-    if (activeRoomMeta.roomType !== 'dm') {
-      const attendees = [currentUser.name, `${activeRoomMeta.rawLabel} Team`];
-      onStartGoogleMeetSession({
-        title: meetingTitle,
-        department:
-          activeRoomMeta.rawLabel !== 'General'
-            ? activeRoomMeta.rawLabel
-            : currentUser.department,
-        attendees,
-        meetUrl,
-        sourceLabel: `Chat (${activeRoomMeta.label})`,
+    setSendingChat(true);
+    setChatSendError(null);
+    try {
+      await onSendChatMessage({
+        roomId: activeRoomMeta.roomId,
+        roomType: activeRoomMeta.roomType,
+        roomLabel: activeRoomMeta.label,
+        body: `Started a Google Meet video call for ${activeRoomMeta.label}. Click Join Meet below to enter.`,
+        meetInvite: invite,
       });
+
+      if (activeRoomMeta.roomType !== 'dm') {
+        const attendees = [currentUser.name, `${activeRoomMeta.rawLabel} Team`];
+        onStartGoogleMeetSession({
+          title: meetingTitle,
+          department:
+            activeRoomMeta.rawLabel !== 'General'
+              ? activeRoomMeta.rawLabel
+              : currentUser.department,
+          attendees,
+          meetUrl,
+          sourceLabel: `Chat (${activeRoomMeta.label})`,
+        });
+      }
+    } catch (err) {
+      setChatSendError(
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'Unable to share meeting invitation. Please try again.',
+      );
+    } finally {
+      setSendingChat(false);
     }
   };
 
@@ -1803,10 +1916,29 @@ export function MailChatHubView({
                   </span>
                 )}
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
                       {activeRoomMeta.label}
                     </h3>
+                    <span
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide uppercase ${
+                        activeRoomMeta.roomType === 'dm'
+                          ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-800/70'
+                          : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/70'
+                      }`}
+                    >
+                      {activeRoomMeta.roomType === 'dm' ? (
+                        <>
+                          <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                          <span>Private DM</span>
+                        </>
+                      ) : (
+                        <>
+                          <Hash className="h-2.5 w-2.5" aria-hidden="true" />
+                          <span>Team Channel</span>
+                        </>
+                      )}
+                    </span>
                     {peerPresence && (
                       <span
                         className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -1832,20 +1964,50 @@ export function MailChatHubView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleStartGoogleMeetInChat}
-                className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-600 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
-              >
-                <GoogleMeetColorIcon className="h-4 w-4 shrink-0" />
-                <span>Start Google Meet</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                {activeRoomMeta.roomType === 'dm' && (
+                  <button
+                    type="button"
+                    onClick={handleReturnToTeamChat}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Back to Team Chat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleStartGoogleMeetInChat()}
+                  disabled={sendingChat}
+                  className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 focus-visible:outline-2 focus-visible:outline-emerald-600 disabled:opacity-60 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-900/60"
+                >
+                  <GoogleMeetColorIcon className="h-4 w-4 shrink-0" />
+                  <span>Start Google Meet</span>
+                </button>
+                <TeamChatUserPickerMenu
+                  currentUserEmail={currentUser.email}
+                  users={teamMembers}
+                  activeRoomId={activeRoomMeta.roomId}
+                  isPrivateDmActive={activeRoomMeta.roomType === 'dm'}
+                  unreadByRoom={roomUnreadCounts}
+                  nowMs={nowMs}
+                  onlinePresenceKeys={onlinePresenceKeys}
+                  recentlyOfflineKeys={recentlyOfflineKeys}
+                  onSelectUser={handleSelectPrivateUserFromMenu}
+                  onReturnToTeamChat={handleReturnToTeamChat}
+                  variant="surface-header"
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-2 border-t border-slate-100 bg-[#0F172A] px-4 py-1.5 text-[11px] font-medium text-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
-              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
-              <span className="truncate">
-                End-to-End Participant Private • Visible only to sender &amp; recipient
-              </span>
+            <div className="flex items-center justify-between gap-2 border-t border-slate-100 bg-[#0F172A] px-4 py-1.5 text-[11px] font-medium text-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-200">
+              <div className="flex min-w-0 items-center gap-2">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden="true" />
+                <span className="truncate">
+                  {activeRoomMeta.roomType === 'dm' && activeRoomMeta.peer
+                    ? `Private 1-on-1 Conversation • Visible only to you and ${activeRoomMeta.peer.name}`
+                    : 'Team Channel • Visible to approved workspace members'}
+                </span>
+              </div>
             </div>
             {activeRoomMeta.roomType === 'dm' &&
               activeRoomMeta.peer &&
@@ -1876,16 +2038,54 @@ export function MailChatHubView({
 
           {/* Messages Scroll Area */}
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/40 p-4 dark:bg-slate-950/40">
-            {activeRoomMessages.length === 0 ? (
+            {dmLoading && activeRoomMeta.roomType === 'dm' && activeRoomMessages.length === 0 ? (
+              <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2 text-center">
+                <Loader2 className="h-6 w-6 animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  Loading private conversation...
+                </p>
+                <p className="max-w-xs text-xs text-slate-500 dark:text-slate-400">
+                  Verifying participant access and retrieving thread history.
+                </p>
+              </div>
+            ) : dmLoadError && activeRoomMeta.roomType === 'dm' ? (
+              <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2.5 text-center">
+                <AlertCircle className="h-7 w-7 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <p className="max-w-sm text-sm font-semibold text-rose-700 dark:text-rose-300">
+                  {dmLoadError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void loadActiveDirectThread()}
+                  className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : activeRoomMessages.length === 0 ? (
               <div className="flex h-full min-h-[280px] flex-col items-center justify-center text-center">
-                <MessageSquare className="h-8 w-8 text-slate-300 dark:text-slate-600" />
-                <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Start the conversation in {activeRoomMeta.label}
-                </p>
-                <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
-                  Messages deliver in real time across active sessions. Click Start Google Meet
-                  anytime to drop a video call card.
-                </p>
+                {activeRoomMeta.roomType === 'dm' ? (
+                  <>
+                    <Lock className="h-8 w-8 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />
+                    <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                      No private messages with {activeRoomMeta.label} yet
+                    </p>
+                    <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
+                      This conversation is isolated from Team Chat and visible exclusively to you and {activeRoomMeta.label}.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <MessageSquare className="h-8 w-8 text-slate-300 dark:text-slate-600" />
+                    <p className="mt-2.5 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                      Start the conversation in {activeRoomMeta.label}
+                    </p>
+                    <p className="mt-1 max-w-xs text-xs text-slate-500 dark:text-slate-400">
+                      Messages deliver in real time across active sessions. Click Start Google Meet
+                      anytime to drop a video call card.
+                    </p>
+                  </>
+                )}
               </div>
             ) : (
               activeRoomMessages.map((msg) => {
@@ -1931,31 +2131,58 @@ export function MailChatHubView({
 
           {/* Chat Composer Bar */}
           <div className="border-t border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+            {chatSendError && (
+              <div
+                role="alert"
+                className="mb-2.5 flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200"
+              >
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+                <span>{chatSendError}</span>
+              </div>
+            )}
             <div className="flex items-end gap-2">
               <button
                 type="button"
-                onClick={handleStartGoogleMeetInChat}
+                onClick={() => void handleStartGoogleMeetInChat()}
+                disabled={sendingChat}
                 title="Start Google Meet video call in this chat"
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 transition-colors hover:bg-emerald-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-emerald-950/60"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 transition-colors hover:bg-emerald-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-emerald-950/60"
               >
                 <GoogleMeetColorIcon className="h-5 w-5" />
               </button>
               <textarea
                 rows={1}
                 value={chatDraft}
-                onChange={(e) => setChatDraft(e.target.value)}
+                onChange={(e) => {
+                  setChatDraft(e.target.value);
+                  if (chatSendError) setChatSendError(null);
+                }}
                 onKeyDown={handleChatKeyDown}
-                placeholder={`Message ${activeRoomMeta.label} (Enter to send, Shift+Enter for new line)...`}
-                className="max-h-28 min-h-[40px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-900"
+                disabled={sendingChat}
+                placeholder={
+                  activeRoomMeta.roomType === 'dm'
+                    ? `Send a private message to ${activeRoomMeta.label} (Enter to send)...`
+                    : `Message ${activeRoomMeta.label} (Enter to send, Shift+Enter for new line)...`
+                }
+                className="max-h-28 min-h-[40px] flex-1 resize-none rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:bg-slate-900"
               />
               <button
                 type="button"
-                onClick={handleSendChat}
-                disabled={!chatDraft.trim()}
+                onClick={() => void handleSendChat()}
+                disabled={!chatDraft.trim() || sendingChat}
                 className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 text-xs font-bold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Send className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Send</span>
+                {sendingChat ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    <span className="hidden sm:inline">Sending...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Send</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
