@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowLeft,
   ExternalLink,
   Hash,
   Loader2,
@@ -16,11 +15,9 @@ import { MeetInviteCardData, TeamChatMessage, TeamMember } from '../types/nexops
 import {
   buildChannelRoomId,
   buildDmRoomId,
-  formatPresenceStatus,
   isDmParticipant,
   isStrictChatParticipant,
   isStrictDmThreadMessage,
-  resolveLivePresenceOverride,
   sanitizeExternalHttpUrl,
 } from '../utils/storage';
 import type { ViewportInfo } from '../hooks/useViewport';
@@ -74,7 +71,8 @@ export function QuickChatDrawer({
 }: QuickChatDrawerProps) {
   const isCompactMobile = viewport ? viewport.isMobile : false;
   const [open, setOpen] = useState(false);
-  const [activeRoomId, setActiveRoomId] = useState<string>(() => buildChannelRoomId('General'));
+  const [activeChannelId, setActiveChannelId] = useState<string>(() => buildChannelRoomId('General'));
+  const [selectedRecipient, setSelectedRecipient] = useState<TeamMember | null>(null);
   const [draft, setDraft] = useState('');
   const [dmLoading, setDmLoading] = useState(false);
   const [dmLoadError, setDmLoadError] = useState<string | null>(null);
@@ -135,8 +133,38 @@ export function QuickChatDrawer({
     return sum;
   }, [unreadByRoom]);
 
+  // Clear private selection automatically if the selected user becomes inactive or unapproved
+  useEffect(() => {
+    if (!selectedRecipient) return;
+    const stillEligible = activeTeammates.some(
+      (m) => m.email.trim().toLowerCase() === selectedRecipient.email.trim().toLowerCase(),
+    );
+    if (!stillEligible) {
+      setSelectedRecipient(null);
+      setDraft('');
+      setDmLoading(false);
+      setDmLoadError(null);
+      setSendError(null);
+    }
+  }, [selectedRecipient, activeTeammates]);
+
   const activeRoom = useMemo(() => {
-    const chan = channels.find((c) => c.roomId === activeRoomId);
+    if (selectedRecipient) {
+      const peer = activeTeammates.find(
+        (m) => m.email.trim().toLowerCase() === selectedRecipient.email.trim().toLowerCase(),
+      );
+      if (peer) {
+        const dmRoomId = buildDmRoomId(selfEmail, peer.email);
+        return {
+          roomId: dmRoomId,
+          roomType: 'dm' as const,
+          label: peer.name,
+          rawLabel: peer.name,
+          peer,
+        };
+      }
+    }
+    const chan = channels.find((c) => c.roomId === activeChannelId);
     if (chan) {
       return {
         roomId: chan.roomId,
@@ -146,18 +174,6 @@ export function QuickChatDrawer({
         peer: undefined as TeamMember | undefined,
       };
     }
-    const peer = activeTeammates.find(
-      (m) => buildDmRoomId(selfEmail, m.email) === activeRoomId,
-    );
-    if (peer) {
-      return {
-        roomId: activeRoomId,
-        roomType: 'dm' as const,
-        label: peer.name,
-        rawLabel: peer.name,
-        peer,
-      };
-    }
     return {
       roomId: buildChannelRoomId('General'),
       roomType: 'channel' as const,
@@ -165,7 +181,7 @@ export function QuickChatDrawer({
       rawLabel: 'General',
       peer: undefined,
     };
-  }, [activeRoomId, channels, activeTeammates, selfEmail]);
+  }, [selectedRecipient, activeChannelId, channels, activeTeammates, selfEmail]);
 
   const roomMessages = useMemo(
     () =>
@@ -248,18 +264,44 @@ export function QuickChatDrawer({
     scrollEndRef.current?.scrollIntoView({ behavior: 'auto' });
   }, [open, teamChatEnabled, roomMessages, activeRoom.roomId, selfEmail, onMarkChatRoomRead]);
 
-  const handleSelectPrivateUser = (member: TeamMember) => {
-    const dmId = buildDmRoomId(selfEmail, member.email);
-    setActiveRoomId(dmId);
+  const handleSelectChannel = (channelRoomId: string) => {
+    if (selectedRecipient !== null) {
+      setDraft('');
+    }
+    setSelectedRecipient(null);
+    setActiveChannelId(channelRoomId);
+    setDmLoading(false);
+    setDmLoadError(null);
     setSendError(null);
-    onMarkChatRoomRead(dmId);
+    onMarkChatRoomRead(channelRoomId);
   };
 
-  const handleReturnToGeneral = () => {
-    const generalId = buildChannelRoomId('General');
-    setActiveRoomId(generalId);
+  const handleReturnToActiveChannel = () => {
+    const targetChannelId =
+      channels.find((c) => c.roomId === activeChannelId)?.roomId ??
+      buildChannelRoomId('General');
+    setSelectedRecipient(null);
+    setActiveChannelId(targetChannelId);
+    setDraft('');
+    setDmLoading(false);
+    setDmLoadError(null);
     setSendError(null);
-    onMarkChatRoomRead(generalId);
+    onMarkChatRoomRead(targetChannelId);
+  };
+
+  const handleSelectPrivateUser = (member: TeamMember) => {
+    const currentEmailLower = selectedRecipient?.email.trim().toLowerCase() ?? '';
+    const nextEmailLower = member.email.trim().toLowerCase();
+    if (currentEmailLower && currentEmailLower === nextEmailLower) {
+      handleReturnToActiveChannel();
+      return;
+    }
+    const dmId = buildDmRoomId(selfEmail, member.email);
+    setSelectedRecipient(member);
+    setDraft('');
+    setDmLoadError(null);
+    setSendError(null);
+    onMarkChatRoomRead(dmId);
   };
 
   const handleSend = async () => {
@@ -425,13 +467,14 @@ export function QuickChatDrawer({
                   currentUserEmail={currentUser.email}
                   users={teamMembers}
                   activeRoomId={activeRoom.roomId}
+                  selectedRecipient={selectedRecipient}
                   isPrivateDmActive={activeRoom.roomType === 'dm'}
                   unreadByRoom={unreadByRoom}
                   nowMs={nowMs}
                   onlinePresenceKeys={onlinePresenceKeys}
                   recentlyOfflineKeys={recentlyOfflineKeys}
                   onSelectUser={handleSelectPrivateUser}
-                  onReturnToTeamChat={handleReturnToGeneral}
+                  onReturnToTeamChat={handleReturnToActiveChannel}
                   variant="navy-header"
                 />
                 <button
@@ -455,45 +498,34 @@ export function QuickChatDrawer({
                 </button>
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 bg-slate-950/70 px-3.5 py-1.5 text-[10px] font-medium text-slate-300">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <Lock className="h-3 w-3 shrink-0 text-emerald-400" aria-hidden="true" />
-                <span className="truncate">
-                  {activeRoom.roomType === 'dm' && activeRoom.peer
-                    ? `Private 1-on-1 • Visible only to you and ${activeRoom.peer.name}`
-                    : 'Team Channel • Visible to approved workspace members'}
-                </span>
-              </div>
-              {activeRoom.roomType === 'dm' && (
-                <button
-                  type="button"
-                  onClick={handleReturnToGeneral}
-                  className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-slate-700"
-                >
-                  <ArrowLeft className="h-2.5 w-2.5" aria-hidden="true" />
-                  <span>Back to #General</span>
-                </button>
-              )}
-            </div>
           </div>
 
-          {/* Room Switcher Strip */}
-          <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-950">
+          {/* Public Team Channels Strip (Strictly Channels Only — No Private DM Users) */}
+          <div
+            role="tablist"
+            aria-label="Team Channels"
+            className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-950"
+          >
             {channels.map((chan) => {
-              const isSelected = activeRoom.roomId === chan.roomId;
+              const isDmActive = activeRoom.roomType === 'dm';
+              const isSelected = !isDmActive && activeRoom.roomId === chan.roomId;
               const unread = unreadByRoom.get(chan.roomId) ?? 0;
               return (
                 <button
                   key={chan.roomId}
                   type="button"
-                  onClick={() => setActiveRoomId(chan.roomId)}
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSelectChannel(chan.roomId)}
                   className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
                     isSelected
                       ? 'bg-indigo-600 text-white'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      : isDmActive
+                        ? 'border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
-                  <Hash className="h-3 w-3" />
+                  <Hash className="h-3 w-3" aria-hidden="true" />
                   <span>{chan.label}</span>
                   {unread > 0 && (
                     <span className="rounded-full bg-rose-600 px-1 font-mono text-[9px] text-white tabular-nums">
@@ -503,41 +535,36 @@ export function QuickChatDrawer({
                 </button>
               );
             })}
-            {activeTeammates.map((member) => {
-              const dmId = buildDmRoomId(selfEmail, member.email);
-              const isSelected = activeRoom.roomId === dmId;
-              const unread = unreadByRoom.get(dmId) ?? 0;
-              const presence = formatPresenceStatus(
-                member.lastActiveAt || member.lastActive,
-                nowMs,
-                resolveLivePresenceOverride(member, onlinePresenceKeys, recentlyOfflineKeys),
-              );
-              return (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => setActiveRoomId(dmId)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
-                    isSelected
-                      ? 'bg-indigo-600 text-white'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      presence.isOnline ? 'bg-emerald-500' : 'bg-slate-400'
-                    }`}
-                  />
-                  <span>{member.name.split(' ')[0]}</span>
-                  {unread > 0 && (
-                    <span className="rounded-full bg-rose-600 px-1 font-mono text-[9px] text-white tabular-nums">
-                      {unread}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
           </div>
+
+          {/* Dedicated Status Banner Above Message Feed */}
+          {activeRoom.roomType === 'dm' && activeRoom.peer ? (
+            <div className="flex items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[10px] font-medium text-emerald-900 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Lock className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                <span className="truncate">
+                  Private DM with <strong>{activeRoom.peer.name}</strong> • Visible only to both participants
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleReturnToActiveChannel}
+                aria-label="Unselect private recipient and return to Team Chat"
+                title="Unselect recipient and return to Team Chat"
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-emerald-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200 dark:hover:bg-slate-800"
+              >
+                <span>Unselect</span>
+                <X className="h-2.5 w-2.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-1 text-[10px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+              <Hash className="h-3 w-3 shrink-0 text-indigo-500 dark:text-indigo-400" aria-hidden="true" />
+              <span className="truncate">
+                Public Team Channel ({activeRoom.label}) • Select ⋮ above for a private 1-on-1 chat
+              </span>
+            </div>
+          )}
 
           {/* Message Feed */}
           <div className="flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3">

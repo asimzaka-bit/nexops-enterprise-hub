@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  ArrowLeft,
   CalendarOff,
   Check,
   Clock,
@@ -849,6 +848,7 @@ export function MailChatHubView({
   }, [departments]);
 
   const [activeRoomId, setActiveRoomId] = useState<string>(() => buildChannelRoomId('General'));
+  const [selectedRecipient, setSelectedRecipient] = useState<TeamMember | null>(null);
   const [chatDirectoryQuery, setChatDirectoryQuery] = useState('');
   const [chatDraft, setChatDraft] = useState('');
   const [dmLoading, setDmLoading] = useState(false);
@@ -857,7 +857,37 @@ export function MailChatHubView({
   const [chatSendError, setChatSendError] = useState<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
+  // Clear private selection automatically if the selected user becomes inactive or unapproved
+  useEffect(() => {
+    if (!selectedRecipient) return;
+    const stillEligible = activeTeammates.some(
+      (m) => m.email.trim().toLowerCase() === selectedRecipient.email.trim().toLowerCase(),
+    );
+    if (!stillEligible) {
+      setSelectedRecipient(null);
+      setChatDraft('');
+      setDmLoading(false);
+      setDmLoadError(null);
+      setChatSendError(null);
+    }
+  }, [selectedRecipient, activeTeammates]);
+
   const activeRoomMeta = useMemo(() => {
+    if (selectedRecipient) {
+      const peer = activeTeammates.find(
+        (m) => m.email.trim().toLowerCase() === selectedRecipient.email.trim().toLowerCase(),
+      );
+      if (peer) {
+        const dmRoomId = buildDmRoomId(selfEmail, peer.email);
+        return {
+          roomId: dmRoomId,
+          roomType: 'dm' as const,
+          label: peer.name,
+          rawLabel: peer.name,
+          peer,
+        };
+      }
+    }
     const chan = channelRooms.find((c) => c.roomId === activeRoomId);
     if (chan) {
       return {
@@ -866,18 +896,6 @@ export function MailChatHubView({
         label: `#${chan.label}`,
         rawLabel: chan.label,
         peer: undefined as TeamMember | undefined,
-      };
-    }
-    const peer = activeTeammates.find(
-      (m) => buildDmRoomId(selfEmail, m.email) === activeRoomId,
-    );
-    if (peer) {
-      return {
-        roomId: activeRoomId,
-        roomType: 'dm' as const,
-        label: peer.name,
-        rawLabel: peer.name,
-        peer,
       };
     }
     const fallback = channelRooms[0] ?? {
@@ -892,7 +910,7 @@ export function MailChatHubView({
       rawLabel: fallback.label,
       peer: undefined,
     };
-  }, [activeRoomId, channelRooms, activeTeammates, selfEmail]);
+  }, [selectedRecipient, activeRoomId, channelRooms, activeTeammates, selfEmail]);
 
   const roomUnreadCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -1027,18 +1045,45 @@ export function MailChatHubView({
     );
   }, [activeTeammates, chatDirectoryQuery]);
 
-  const handleSelectPrivateUserFromMenu = (member: TeamMember) => {
-    const dmRoomId = buildDmRoomId(selfEmail, member.email);
-    setActiveRoomId(dmRoomId);
+  const handleSelectChannelRoom = (channelRoomId: string) => {
+    if (selectedRecipient !== null) {
+      setChatDraft('');
+    }
+    setSelectedRecipient(null);
+    setActiveRoomId(channelRoomId);
+    setDmLoading(false);
+    setDmLoadError(null);
     setChatSendError(null);
-    onMarkChatRoomRead(dmRoomId);
+    onMarkChatRoomRead(channelRoomId);
   };
 
   const handleReturnToTeamChat = () => {
-    const generalRoomId = channelRooms[0]?.roomId ?? buildChannelRoomId('General');
-    setActiveRoomId(generalRoomId);
+    const targetChannelId =
+      channelRooms.find((c) => c.roomId === activeRoomId)?.roomId ??
+      channelRooms[0]?.roomId ??
+      buildChannelRoomId('General');
+    setSelectedRecipient(null);
+    setActiveRoomId(targetChannelId);
+    setChatDraft('');
+    setDmLoading(false);
+    setDmLoadError(null);
     setChatSendError(null);
-    onMarkChatRoomRead(generalRoomId);
+    onMarkChatRoomRead(targetChannelId);
+  };
+
+  const handleSelectPrivateUserFromMenu = (member: TeamMember) => {
+    const currentEmailLower = selectedRecipient?.email.trim().toLowerCase() ?? '';
+    const nextEmailLower = member.email.trim().toLowerCase();
+    if (currentEmailLower && currentEmailLower === nextEmailLower) {
+      handleReturnToTeamChat();
+      return;
+    }
+    const dmRoomId = buildDmRoomId(selfEmail, member.email);
+    setSelectedRecipient(member);
+    setChatDraft('');
+    setDmLoadError(null);
+    setChatSendError(null);
+    onMarkChatRoomRead(dmRoomId);
   };
 
   const handleSendChat = async () => {
@@ -1774,10 +1819,7 @@ export function MailChatHubView({
                     <button
                       key={chan.roomId}
                       type="button"
-                      onClick={() => {
-                        setActiveRoomId(chan.roomId);
-                        onMarkChatRoomRead(chan.roomId);
-                      }}
+                      onClick={() => handleSelectChannelRoom(chan.roomId)}
                       className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
                         isActive
                           ? 'bg-indigo-600 font-bold text-white'
@@ -1837,10 +1879,13 @@ export function MailChatHubView({
                       <button
                         key={member.id}
                         type="button"
-                        onClick={() => {
-                          setActiveRoomId(dmRoomId);
-                          onMarkChatRoomRead(dmRoomId);
-                        }}
+                        aria-pressed={isActive}
+                        title={
+                          isActive
+                            ? `Unselect ${member.name} and return to Team Chat`
+                            : `Start a private 1-on-1 chat with ${member.name}`
+                        }
+                        onClick={() => handleSelectPrivateUserFromMenu(member)}
                         className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
                           isActive
                             ? 'bg-indigo-600 text-white'
@@ -1969,10 +2014,12 @@ export function MailChatHubView({
                   <button
                     type="button"
                     onClick={handleReturnToTeamChat}
+                    aria-label="Unselect private recipient and return to Team Chat"
+                    title="Unselect recipient and return to Team Chat"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#0F172A] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
-                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Back to Team Chat</span>
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Unselect · Team Chat</span>
                   </button>
                 )}
                 <button
@@ -1988,6 +2035,7 @@ export function MailChatHubView({
                   currentUserEmail={currentUser.email}
                   users={teamMembers}
                   activeRoomId={activeRoomMeta.roomId}
+                  selectedRecipient={selectedRecipient}
                   isPrivateDmActive={activeRoomMeta.roomType === 'dm'}
                   unreadByRoom={roomUnreadCounts}
                   nowMs={nowMs}
@@ -2008,6 +2056,18 @@ export function MailChatHubView({
                     : 'Team Channel • Visible to approved workspace members'}
                 </span>
               </div>
+              {activeRoomMeta.roomType === 'dm' && (
+                <button
+                  type="button"
+                  onClick={handleReturnToTeamChat}
+                  aria-label="Unselect private recipient and return to Team Chat"
+                  title="Unselect recipient and return to Team Chat"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors hover:bg-slate-700"
+                >
+                  <span>Unselect</span>
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              )}
             </div>
             {activeRoomMeta.roomType === 'dm' &&
               activeRoomMeta.peer &&

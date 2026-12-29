@@ -12,6 +12,7 @@ interface TeamChatUserPickerMenuProps {
   currentUserEmail: string;
   users: TeamMember[];
   activeRoomId: string;
+  selectedRecipient?: TeamMember | null;
   isPrivateDmActive: boolean;
   unreadByRoom: Map<string, number>;
   nowMs: number;
@@ -26,6 +27,7 @@ export function TeamChatUserPickerMenu({
   currentUserEmail,
   users,
   activeRoomId,
+  selectedRecipient = null,
   isPrivateDmActive,
   unreadByRoom,
   nowMs,
@@ -172,7 +174,7 @@ export function TeamChatUserPickerMenu({
             </div>
           </div>
 
-          {/* Switch Back to Team Chat */}
+          {/* Unselect Active Recipient & Return to Team Chat */}
           {isPrivateDmActive && onReturnToTeamChat && (
             <div className="border-b border-slate-200 p-1.5 dark:border-slate-800">
               <button
@@ -182,10 +184,16 @@ export function TeamChatUserPickerMenu({
                   onReturnToTeamChat();
                   setOpen(false);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg bg-slate-100 px-2.5 py-2 text-left text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-2 text-left text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
               >
-                <Hash className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                <span>Return to Team Chat</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <Hash className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                  <span className="truncate">Back to Team Chat</span>
+                </span>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                  <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  <span>Unselect</span>
+                </span>
               </button>
             </div>
           )}
@@ -206,7 +214,12 @@ export function TeamChatUserPickerMenu({
             ) : (
               filteredUsers.map((member) => {
                 const dmRoomId = buildDmRoomId(selfLower, member.email);
-                const isSelected = activeRoomId === dmRoomId;
+                const selectedEmailLower = selectedRecipient?.email.trim().toLowerCase() ?? '';
+                const isSelected =
+                  isPrivateDmActive &&
+                  (selectedEmailLower
+                    ? selectedEmailLower === member.email.trim().toLowerCase()
+                    : activeRoomId === dmRoomId);
                 const unread = unreadByRoom.get(dmRoomId) ?? 0;
                 const presence = formatPresenceStatus(
                   member.lastActiveAt || member.lastActive,
@@ -217,9 +230,19 @@ export function TeamChatUserPickerMenu({
                   <button
                     key={member.id}
                     type="button"
-                    role="menuitem"
+                    role="menuitemcheckbox"
+                    aria-checked={isSelected}
+                    title={
+                      isSelected
+                        ? `Unselect ${member.name} and return to Team Chat`
+                        : `Start a private 1-on-1 chat with ${member.name}`
+                    }
                     onClick={() => {
-                      onSelectUser(member);
+                      if (isSelected && onReturnToTeamChat) {
+                        onReturnToTeamChat();
+                      } else {
+                        onSelectUser(member);
+                      }
                       setOpen(false);
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
@@ -255,7 +278,9 @@ export function TeamChatUserPickerMenu({
                               : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
-                          {member.department} · {presence.isOnline ? 'Online' : presence.label}
+                          {isSelected
+                            ? 'Selected · Click to unselect'
+                            : `${member.department} · ${presence.isOnline ? 'Online' : presence.label}`}
                         </p>
                       </div>
                     </div>
@@ -269,7 +294,12 @@ export function TeamChatUserPickerMenu({
                           {unread}
                         </span>
                       )}
-                      {isSelected && <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />}
+                      {isSelected && (
+                        <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          <Check className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                          <X className="h-3 w-3 text-slate-200" aria-hidden="true" />
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
