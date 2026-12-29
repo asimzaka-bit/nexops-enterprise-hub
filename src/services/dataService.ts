@@ -380,7 +380,7 @@ export const DEFAULT_COMPANY_BRANDING: CompanyBrandingConfig = {
   approvalBudgetThresholdUsd: 5000,
   slaPolicy: { ...DEFAULT_SLA_POLICY },
   teamChatEnabled: true,
-  maintenanceMode: true,
+  maintenanceMode: false,
 };
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
@@ -1088,7 +1088,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
         slaPolicy: { ...DEFAULT_SLA_POLICY },
         shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
         teamChatEnabled: true,
-        maintenanceMode: true,
+        maintenanceMode: false,
       };
     }
     const parsed = JSON.parse(raw) as Partial<CompanyBrandingConfig>;
@@ -1115,7 +1115,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
       teamChatEnabled:
         typeof parsed.teamChatEnabled === 'boolean' ? parsed.teamChatEnabled : true,
       maintenanceMode:
-        typeof parsed.maintenanceMode === 'boolean' ? parsed.maintenanceMode : true,
+        typeof parsed.maintenanceMode === 'boolean' ? parsed.maintenanceMode : false,
     };
   } catch {
     return {
@@ -1123,7 +1123,7 @@ function readBrandingConfig(): CompanyBrandingConfig {
       slaPolicy: { ...DEFAULT_SLA_POLICY },
       shiftRosters: normalizeShiftRosters(undefined, DEFAULT_DEPARTMENTS),
       teamChatEnabled: true,
-      maintenanceMode: true,
+      maintenanceMode: false,
     };
   }
 }
@@ -1146,7 +1146,7 @@ function writeBrandingConfig(config: CompanyBrandingConfig): CompanyBrandingConf
     teamChatEnabled:
       typeof config.teamChatEnabled === 'boolean' ? config.teamChatEnabled : true,
     maintenanceMode:
-      typeof config.maintenanceMode === 'boolean' ? config.maintenanceMode : true,
+      typeof config.maintenanceMode === 'boolean' ? config.maintenanceMode : false,
   };
   try {
     localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(normalized));
@@ -2638,7 +2638,7 @@ function normalizeBrandingCandidate(raw: unknown, fallback: CompanyBrandingConfi
     maintenanceMode:
       typeof parsed.maintenanceMode === 'boolean'
         ? parsed.maintenanceMode
-        : (fallback.maintenanceMode ?? true),
+        : (fallback.maintenanceMode ?? false),
   };
 }
 
@@ -2656,8 +2656,9 @@ function extractMaintenanceModeFlag(payload: unknown): boolean | undefined {
   if (typeof payload === 'boolean') return payload;
   if (payload && typeof payload === 'object') {
     const rec = payload as Record<string, unknown>;
-    if (typeof rec.enabled === 'boolean') return rec.enabled;
+    if (typeof rec.maintenance_mode === 'boolean') return rec.maintenance_mode;
     if (typeof rec.maintenanceMode === 'boolean') return rec.maintenanceMode;
+    if (typeof rec.enabled === 'boolean') return !rec.enabled;
   }
   return undefined;
 }
@@ -3405,24 +3406,24 @@ export const dataService = {
     },
 
     async saveMaintenanceModeCloud(
-      enabled: boolean,
+      maintenanceMode: boolean,
       updatedBy?: string,
       explicitUpdatedAt?: string,
     ): Promise<void> {
-      const updatedAt =
+      const updated_at =
         explicitUpdatedAt && Number.isFinite(Date.parse(explicitUpdatedAt))
           ? new Date(Date.parse(explicitUpdatedAt)).toISOString()
           : new Date().toISOString();
       const current = readBrandingConfig();
-      const updatedBranding = writeBrandingConfig({ ...current, maintenanceMode: enabled });
+      const updatedBranding = writeBrandingConfig({ ...current, maintenanceMode });
       await retrySupabaseWrite('Maintenance Mode Sync', async () => {
         await Promise.all([
           dataService.systemState.upsertKey(
             SYSTEM_STATE_KEYS.MAINTENANCE_MODE,
             {
-              enabled,
-              updatedBy: updatedBy ?? null,
-              updatedAt,
+              maintenance_mode: maintenanceMode,
+              updated_by: updatedBy ?? null,
+              updated_at,
             },
             updatedBy,
           ),
@@ -3435,71 +3436,15 @@ export const dataService = {
       });
     },
 
-    async fetchCloudMaintenanceState(): Promise<{
-      enabled: boolean;
-      updatedAt: string | null;
-      source: 'cloud';
-    } | null> {
-      if (!supabase) return null;
-      try {
-        const { data, error } = await supabase
-          .from('system_state')
-          .select('state_key, payload, updated_at')
-          .in('state_key', [SYSTEM_STATE_KEYS.MAINTENANCE_MODE, SYSTEM_STATE_KEYS.BRANDING]);
-        if (error || !Array.isArray(data)) return null;
-        const maintRow = data.find(
-          (row) => (row as { state_key?: string }).state_key === SYSTEM_STATE_KEYS.MAINTENANCE_MODE,
-        ) as { payload?: unknown; updated_at?: string | null } | undefined;
-        if (maintRow) {
-          const flag = extractMaintenanceModeFlag(maintRow.payload);
-          if (typeof flag === 'boolean') {
-            const payloadTs =
-              maintRow.payload && typeof maintRow.payload === 'object'
-                ? (maintRow.payload as { updatedAt?: unknown }).updatedAt
-                : undefined;
-            const resolvedTs =
-              typeof payloadTs === 'string' && Number.isFinite(Date.parse(payloadTs))
-                ? payloadTs
-                : typeof maintRow.updated_at === 'string'
-                  ? maintRow.updated_at
-                  : null;
-            return { enabled: flag, updatedAt: resolvedTs, source: 'cloud' };
-          }
-        }
-        const brandRow = data.find(
-          (row) => (row as { state_key?: string }).state_key === SYSTEM_STATE_KEYS.BRANDING,
-        ) as { payload?: unknown; updated_at?: string | null } | undefined;
-        if (brandRow && brandRow.payload && typeof brandRow.payload === 'object') {
-          const raw = (brandRow.payload as { maintenanceMode?: unknown }).maintenanceMode;
-          if (typeof raw === 'boolean') {
-            return {
-              enabled: raw,
-              updatedAt: typeof brandRow.updated_at === 'string' ? brandRow.updated_at : null,
-              source: 'cloud',
-            };
-          }
-        }
-        return null;
-      } catch (err) {
-        console.warn('[Maintenance Mode] Unable to query cloud state:', err);
-        return null;
-      }
-    },
-
-    async fetchCloudMaintenanceMode(): Promise<boolean | null> {
-      const state = await dataService.branding.fetchCloudMaintenanceState();
-      return state ? state.enabled : null;
-    },
-
-    async fetchServerMaintenanceMode(): Promise<{
-      enabled: boolean;
-      blocked: boolean;
-      updatedAt: string | null;
-      source: string;
-      persisted?: string;
+    async fetchMaintenanceState(): Promise<{
+      maintenance_mode: boolean;
+      updated_at: string | null;
+      updated_by: string | null;
+      store?: string;
+      persisted: boolean;
     } | null> {
       try {
-        const res = await fetch(`/api/maintenance/status?_ts=${Date.now()}`, {
+        const res = await fetch(`/api/maintenance?_ts=${Date.now()}`, {
           method: 'GET',
           cache: 'no-store',
           headers: {
@@ -3509,97 +3454,87 @@ export const dataService = {
         });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
+          const snippet = (await res.text().catch(() => '')).slice(0, 200);
+          console.error('[Maintenance Mode] GET /api/maintenance failed:', {
+            status: res.status,
+            statusText: res.statusText,
+            contentType,
+            body: snippet,
+          });
           return null;
         }
         const data = (await res.json()) as {
-          enabled?: unknown;
-          blocked?: unknown;
-          updatedAt?: unknown;
-          source?: unknown;
+          maintenance_mode?: unknown;
+          updated_at?: unknown;
+          updated_by?: unknown;
+          store?: unknown;
           persisted?: unknown;
         };
-        if (typeof data.enabled !== 'boolean') return null;
+        if (typeof data.maintenance_mode !== 'boolean') {
+          console.error('[Maintenance Mode] GET /api/maintenance returned invalid payload:', data);
+          return null;
+        }
         return {
-          enabled: data.enabled,
-          blocked: typeof data.blocked === 'boolean' ? data.blocked : !data.enabled,
-          updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : null,
-          source: typeof data.source === 'string' ? data.source : 'server',
-          persisted: typeof data.persisted === 'string' ? data.persisted : undefined,
+          maintenance_mode: data.maintenance_mode,
+          updated_at: typeof data.updated_at === 'string' ? data.updated_at : null,
+          updated_by: typeof data.updated_by === 'string' ? data.updated_by : null,
+          store: typeof data.store === 'string' ? data.store : undefined,
+          persisted: data.persisted !== false,
         };
       } catch (err) {
-        console.warn('[Maintenance Mode] Unable to query server status:', err);
+        console.error('[Maintenance Mode] Network error reading GET /api/maintenance:', err);
         return null;
       }
     },
 
     async resolveAuthoritativeMaintenanceState(): Promise<{
-      enabled: boolean;
-      blocked: boolean;
-      updatedAt: string | null;
-      source: 'server' | 'cloud' | 'local' | 'default';
+      maintenance_mode: boolean;
+      updated_at: string | null;
+      updated_by: string | null;
+      source: 'server' | 'local';
+      reachable: boolean;
     }> {
-      const [serverState, cloudState] = await Promise.all([
-        dataService.branding.fetchServerMaintenanceMode(),
-        dataService.branding.fetchCloudMaintenanceState(),
-      ]);
-      const validServer = serverState && serverState.source !== 'default' ? serverState : null;
-      if (validServer && cloudState) {
-        const serverMs = validServer.updatedAt ? Date.parse(validServer.updatedAt) : NaN;
-        const cloudMs = cloudState.updatedAt ? Date.parse(cloudState.updatedAt) : NaN;
-        if (Number.isFinite(cloudMs) && (!Number.isFinite(serverMs) || cloudMs > serverMs)) {
-          return {
-            enabled: cloudState.enabled,
-            blocked: !cloudState.enabled,
-            updatedAt: cloudState.updatedAt,
-            source: 'cloud',
-          };
-        }
+      const serverState = await dataService.branding.fetchMaintenanceState();
+      if (serverState) {
         return {
-          enabled: validServer.enabled,
-          blocked: !validServer.enabled,
-          updatedAt: validServer.updatedAt,
+          maintenance_mode: serverState.maintenance_mode,
+          updated_at: serverState.updated_at,
+          updated_by: serverState.updated_by,
           source: 'server',
-        };
-      }
-      if (validServer) {
-        return {
-          enabled: validServer.enabled,
-          blocked: !validServer.enabled,
-          updatedAt: validServer.updatedAt,
-          source: 'server',
-        };
-      }
-      if (cloudState) {
-        return {
-          enabled: cloudState.enabled,
-          blocked: !cloudState.enabled,
-          updatedAt: cloudState.updatedAt,
-          source: 'cloud',
+          reachable: true,
         };
       }
       const localBranding = readBrandingConfig();
-      const localEnabled = localBranding.maintenanceMode !== false;
       return {
-        enabled: localEnabled,
-        blocked: !localEnabled,
-        updatedAt: null,
+        maintenance_mode: Boolean(localBranding.maintenanceMode),
+        updated_at: null,
+        updated_by: null,
         source: 'local',
+        reachable: false,
       };
     },
 
-    async fetchServerMaintenanceAccess(email?: string, role?: Role): Promise<boolean | null> {
+    async fetchServerMaintenanceAccess(
+      email?: string,
+      role?: Role,
+      accessToken?: string | null,
+    ): Promise<boolean | null> {
       try {
         const params = new URLSearchParams();
         if (email) params.set('email', email);
         if (role) params.set('role', role);
         params.set('_ts', String(Date.now()));
+        const headers: Record<string, string> = {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
         const res = await fetch(`/api/maintenance/access?${params.toString()}`, {
           method: 'GET',
           cache: 'no-store',
-          headers: {
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
+          headers,
         });
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) return null;
@@ -3610,108 +3545,102 @@ export const dataService = {
       }
     },
 
-    async setServerMaintenanceMode(
-      enabled: boolean,
-      actorEmail: string,
-      actorRole: Role,
-      updatedAt?: string,
-    ): Promise<{
-      ok: boolean;
-      forbidden?: boolean;
-      error?: string;
-      enabled?: boolean;
-      persisted?: 'file' | 'memory' | 'fallback';
-      warning?: string;
-    }> {
+    async updateMaintenanceMode(
+      maintenance_mode: boolean,
+      accessToken?: string | null,
+    ): Promise<
+      | {
+          ok: true;
+          state: {
+            maintenance_mode: boolean;
+            updated_at: string | null;
+            updated_by: string | null;
+            store?: string;
+            persisted: boolean;
+          };
+        }
+      | {
+          ok: false;
+          status: number;
+          unauthorized?: boolean;
+          forbidden?: boolean;
+          error: string;
+        }
+    > {
       try {
-        const res = await fetch('/api/maintenance/toggle', {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
+        const res = await fetch('/api/maintenance', {
           method: 'POST',
           cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
-          body: JSON.stringify({ enabled, actorEmail, actorRole, updatedAt }),
+          headers,
+          body: JSON.stringify({ maintenance_mode }),
         });
         const contentType = res.headers.get('content-type') || '';
         const isJson = contentType.includes('application/json');
+        const rawBody = isJson ? null : await res.text().catch(() => '');
         const data = isJson
           ? ((await res.json().catch(() => ({}))) as {
-              enabled?: unknown;
-              error?: unknown;
+              maintenance_mode?: unknown;
+              updated_at?: unknown;
+              updated_by?: unknown;
+              store?: unknown;
               persisted?: unknown;
+              error?: unknown;
             })
           : {};
 
-        if (!res.ok) {
-          const fallbackSnippet = !isJson ? (await res.text().catch(() => '')).slice(0, 160) : '';
-          console.error('[Maintenance Mode] Server toggle returned non-OK response:', {
+        if (!res.ok || !isJson) {
+          const errorMessage =
+            typeof data.error === 'string' && data.error.trim()
+              ? data.error.trim()
+              : rawBody
+                ? `Server returned HTTP ${res.status} (${contentType || 'non-JSON'}): ${rawBody.slice(0, 140)}`
+                : `Server returned HTTP ${res.status} ${res.statusText}`;
+          console.error('[Maintenance Mode] POST /api/maintenance failed:', {
             status: res.status,
+            statusText: res.statusText,
             contentType,
-            error: data.error ?? (fallbackSnippet || 'Non-JSON error response'),
+            error: errorMessage,
+            body: rawBody ? rawBody.slice(0, 240) : data,
           });
-
-          if (res.status === 403) {
-            return {
-              ok: false,
-              forbidden: true,
-              error:
-                typeof data.error === 'string'
-                  ? data.error
-                  : 'Administrator authorization is required to update Maintenance Mode.',
-            };
-          }
-
-          if (res.status === 400) {
-            return {
-              ok: false,
-              error:
-                typeof data.error === 'string'
-                  ? data.error
-                  : 'Invalid Maintenance Mode configuration payload.',
-            };
-          }
-
-          // Static/read-only/serverless host without writable Express API — fall back cleanly
           return {
-            ok: true,
-            enabled,
-            persisted: 'fallback',
-            warning: `Server endpoint returned HTTP ${res.status}; saved to workspace and cloud state.`,
+            ok: false,
+            status: res.status,
+            unauthorized: res.status === 401,
+            forbidden: res.status === 403,
+            error: errorMessage,
           };
         }
 
-        if (!isJson) {
-          console.warn(
-            '[Maintenance Mode] Server returned non-JSON success response (likely SPA fallback); persisting via workspace and cloud state.',
-            { status: res.status, contentType },
-          );
+        // Re-read the persisted server state so UI always reflects real saved truth
+        const verified = await dataService.branding.fetchMaintenanceState();
+        if (!verified) {
+          console.error('[Maintenance Mode] Update succeeded but re-read GET /api/maintenance failed.');
           return {
-            ok: true,
-            enabled,
-            persisted: 'fallback',
-            warning: 'Server API unavailable; saved to workspace and cloud state.',
+            ok: false,
+            status: 503,
+            error: 'Maintenance Mode update could not be verified from the server.',
           };
         }
-
-        const persisted: 'file' | 'memory' | 'fallback' =
-          data.persisted === 'memory' ? 'memory' : 'file';
         return {
           ok: true,
-          enabled: typeof data.enabled === 'boolean' ? data.enabled : enabled,
-          persisted,
+          state: verified,
         };
       } catch (err) {
-        console.warn(
-          '[Maintenance Mode] Server toggle request failed; persisting via workspace and cloud state.',
-          err instanceof Error ? err.message : err,
-        );
+        const errorMessage =
+          err instanceof Error ? err.message : 'Unable to reach Maintenance Mode server endpoint.';
+        console.error('[Maintenance Mode] Network failure during POST /api/maintenance:', err);
         return {
-          ok: true,
-          enabled,
-          persisted: 'fallback',
-          warning: 'Server endpoint unreachable; saved to workspace and cloud state.',
+          ok: false,
+          status: 0,
+          error: errorMessage,
         };
       }
     },
@@ -3719,41 +3648,49 @@ export const dataService = {
     async checkServerMaintenanceLogin(
       email: string,
       role?: Role,
-    ): Promise<{ allowed: boolean; blocked: boolean; maintenanceMode: boolean }> {
+      accessToken?: string | null,
+    ): Promise<{ allowed: boolean; maintenance_mode: boolean; status: number }> {
       try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        };
+        if (accessToken) {
+          headers.Authorization = `Bearer ${accessToken}`;
+        }
         const res = await fetch('/api/maintenance/check-login', {
           method: 'POST',
           cache: 'no-store',
-          headers: {
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-cache',
-            Pragma: 'no-cache',
-          },
+          headers,
           body: JSON.stringify({ email, role }),
         });
         if (res.status === 403) {
-          return { allowed: false, blocked: true, maintenanceMode: true };
+          return { allowed: false, maintenance_mode: true, status: 403 };
+        }
+        if (res.status === 401) {
+          return { allowed: false, maintenance_mode: true, status: 401 };
         }
         const contentType = res.headers.get('content-type') || '';
         if (!res.ok || !contentType.includes('application/json')) {
-          return { allowed: true, blocked: false, maintenanceMode: false };
+          console.error('[Maintenance Mode] POST /api/maintenance/check-login unexpected response:', {
+            status: res.status,
+            contentType,
+          });
+          return { allowed: true, maintenance_mode: false, status: res.status };
         }
         const data = (await res.json()) as {
           allowed?: unknown;
-          blocked?: unknown;
-          maintenanceMode?: unknown;
+          maintenance_mode?: unknown;
         };
-        const blocked =
-          typeof data.blocked === 'boolean'
-            ? data.blocked
-            : data.maintenanceMode === true;
         return {
           allowed: data.allowed !== false,
-          blocked,
-          maintenanceMode: blocked,
+          maintenance_mode: data.maintenance_mode === true,
+          status: res.status,
         };
-      } catch {
-        return { allowed: true, blocked: false, maintenanceMode: false };
+      } catch (err) {
+        console.error('[Maintenance Mode] Network error during check-login:', err);
+        return { allowed: true, maintenance_mode: false, status: 0 };
       }
     },
   },
@@ -3910,7 +3847,7 @@ export const dataService = {
       maintenanceMode:
         typeof remoteMaintenanceFlag === 'boolean'
           ? remoteMaintenanceFlag
-          : baseBranding.maintenanceMode ?? true,
+          : baseBranding.maintenanceMode ?? false,
     });
 
     const masterKeyRow = sysMap.get(SYSTEM_STATE_KEYS.MASTER_KEY);
